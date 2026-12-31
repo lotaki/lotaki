@@ -110,5 +110,6 @@ Desktop.ini
 .claude/
 CLAUDE.local.md
 
-# Temporarily ignore root docs directory
+# Temporarily ignore root docs and design directories
 /docs/
+/design/
