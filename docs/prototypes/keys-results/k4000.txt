@@ -1,8 +1,0 @@
-## 4000 keys a file: 750 files, both copies 336 MB, made in 1.9 s, load 35.35 82.32 81.48
-K1 open 0.7 ms, first key 0.52 ms, memory +0.0 MB
-   checking both copies of all, 5 threads: 0.14 s
-K2 100 runs, each with a key from another file: 50th 0.52 ms, 99th 4.82 ms
-K3 destroy one: 50th 14.2 ms, worst 18.8 ms; a flush takes 3.7 ms at the 50th
-   100,000 that expired together: 0.01 s as whole files. 200 spread over files: 18.7 ms each
-K4 new root key: 7.9 s with 16 threads. A reader waits 99th 49.35 ms, worst 78.3 ms (without: 1.12 and 27.6)
-   load 36.41 80.32 80.78

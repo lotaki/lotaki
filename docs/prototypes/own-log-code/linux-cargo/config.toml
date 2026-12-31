@@ -1,4 +1,0 @@
-[source.crates-io]
-replace-with = "v"
-[source.v]
-directory = "/p/vendor"

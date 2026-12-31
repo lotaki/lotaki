@@ -1,9 +1,0 @@
-nothing changed (has to pass)                      NOT noticed  all tests pass
-a forgotten await goes unnoticed                   noticed      a_write_without_await_fails_the_block --- FAILED
-a clash isn't retried                              noticed      writes_run_again_and_carry_the_callers_errors --- FAILED
-a counter read isn't recorded                      noticed      reading_a_counter_is_noticed --- FAILED
-a hidden value is written                          noticed      hidden_and_erased --- FAILED
-the plain style builds another plan                noticed      filters_sort_limit --- FAILED
-dql! loses the schema's types                      noticed      filters_sort_limit --- FAILED
-dql! is one column off                             noticed      4 of 15 point at the right place; ### column renamed in the schema file: compiled again = True (should be True)
-dql! doesn't tell cargo about the schema file      noticed      15 of 15 point at the right place; ### column renamed in the schema file: compiled again = False (should be True)
