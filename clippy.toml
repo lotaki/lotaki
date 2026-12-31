@@ -1,0 +1,44 @@
+# What the library code of the engine may not use. `check.sh` runs clippy a second time for it, and then
+# no `#[allow]` helps. Tests may use the methods and the macros. Clippy finds all of these inside a macro
+# of your own too.
+
+# No network. Piece 5.6 moves this to the crates that have to do without.
+disallowed-types = [
+    "std::net::TcpStream",
+    "std::net::TcpListener",
+    "std::net::UdpSocket",
+    "std::os::unix::net::UnixStream",
+    "std::os::unix::net::UnixListener",
+    "std::os::unix::net::UnixDatagram",
+]
+
+disallowed-methods = [
+    "std::net::ToSocketAddrs::to_socket_addrs", # can ask a name server
+    "std::process::Command::new",               # can start a program that uses the network
+    # Library code returns an error and never ends somebody's program.
+    "std::process::abort",
+    "std::process::exit",
+    "std::panic::resume_unwind",
+    "std::panic::panic_any",
+    "std::alloc::handle_alloc_error",
+    "std::option::Option::unwrap",
+    "std::option::Option::expect",
+    "std::result::Result::unwrap",
+    "std::result::Result::expect",
+    "std::result::Result::unwrap_err",
+    "std::result::Result::expect_err",
+]
+
+# `debug_assert!` and its relatives are made from these, so they're found as well.
+disallowed-macros = [
+    "std::assert",
+    "std::assert_eq",
+    "std::assert_ne",
+    "std::assert_matches",
+    "std::debug_assert_matches",
+    "std::panic",
+    "core::panic", # another one than that of `std`
+    "std::unreachable",
+    "std::todo",
+    "std::unimplemented",
+]

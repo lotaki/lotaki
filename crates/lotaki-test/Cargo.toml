@@ -1,0 +1,14 @@
+[package]
+name = "lotaki-test"
+description = "Checks and helpers that the tests of the other crates share."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+lotaki-store = { path = "../lotaki-store" }
+
+[lints]
+workspace = true
