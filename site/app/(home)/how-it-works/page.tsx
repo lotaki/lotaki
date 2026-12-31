@@ -10,7 +10,7 @@ import { Story } from '@/components/site/story';
 export const metadata: Metadata = {
   title: 'How it works',
   description:
-    'Follow a write from your code to the disk, then see what search, live screens, undo and backups do with it. Lotaki is still in design.',
+    'Follow a write from your code to the disk, then see what search, live screens, undo and backups do with it. Lotaki is in active development.',
 };
 
 export default function HowPage() {

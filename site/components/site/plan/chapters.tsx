@@ -13,31 +13,49 @@ const PREVIEWS = [
   {
     version: '0.1',
     after: 2,
+    note: 'After phase 2',
     title: 'Embed it in a Rust program',
-    what: 'Rows, transactions, queries and migrations, inside your own process. There are no access rules yet, so your code has full access and says so.',
+    what: 'Rows, transactions, DQL/DTL queries and migrations, inside your own process. There are no access rules yet, so your code has full access and says so.',
+  },
+  {
+    version: '0.1.5',
+    after: 4,
+    note: 'After phase 4',
+    title: 'Search, access rules and live queries',
+    what: 'Embed it in Rust or use the shell with full-text search, roles, access rules, live queries, jobs, reactors, approvals and write previews.',
+  },
+  {
+    version: '0.2-local',
+    after: 5,
+    note: 'Mid-phase 5',
+    title: 'Local TypeScript and Python apps',
+    what: 'Build an app in TypeScript or Python on your own machine with live data, server actions and procedures, and coding-agent tools. No Rust and no Docker.',
   },
   {
     version: '0.2',
     after: 5,
+    note: 'After phase 5',
     title: 'Run it as a server',
-    what: 'A server with TypeScript and React clients, live data, access rules, backups and the first Studio pages.',
+    what: 'A server with TypeScript, Python and Go clients, React bindings, live data, access rules, streamed backups and Lotaki Studio.',
   },
   {
     version: '0.3',
     after: 7,
+    note: 'After phase 7',
     title: 'Connect your agents',
-    what: 'Recall, memory, limits, branches and undo, for agents you run yourself and connect from outside.',
+    what: 'Recall, memory, limits, branches, cryptographic erasure and undo, for agents you run yourself and connect from outside.',
   },
   {
     version: '0.4',
     after: 11,
+    note: 'After phase 11',
     title: 'Everything planned for 1.0',
-    what: 'Fast totals, locations, shared documents, and agents that Lotaki runs itself. This is the first one where you can build an agent in Studio.',
+    what: 'Fast totals, time series, locations, merging tables and shared documents, files, and agents that Lotaki runs itself.',
   },
 ];
 
 export function PreviewsChapter() {
-  const [picked, setPicked] = useState(2);
+  const [picked, setPicked] = useState(3);
   const preview = PREVIEWS[picked];
   const picture: Picture = {
     view: { seed: 52 },
@@ -55,7 +73,7 @@ export function PreviewsChapter() {
       picture={picture}
       title={
         <>
-          <span>You can try it four times</span> before version 1.0.
+          <span>You can try it six times</span> before version 1.0.
         </>
       }
     >
@@ -64,7 +82,7 @@ export function PreviewsChapter() {
           label="Previews"
           options={PREVIEWS.map((p) => ({
             name: `Preview ${p.version}`,
-            note: `After phase ${p.after}`,
+            note: p.note,
             tone: 'mu',
           }))}
           value={picked}
@@ -97,7 +115,7 @@ const VERSIONS = [
   ['1.1', 'Copies on other machines, automatic failover, and live queries spread over them'],
   [
     '1.2',
-    'SQL and the Postgres protocol, exports, layered summaries for agents, your own pages in Studio, and clients for Python and Go',
+    'SQL and the Postgres protocol, exports, layered summaries for agents, SAML and company directories, your own pages in Studio and native Windows',
   ],
   [
     '2.0',
@@ -206,8 +224,8 @@ const RISKS = [
     "Cheap branches, search that's always current and keeping any query live. Each one gets a prototype before anything is built on it, and each has a simpler fallback.",
   ],
   [
-    'One person has to review what matters',
-    'More than half of the pieces are critical. Fewer agents write code when the review queue grows.',
+    'Review bandwidth on critical code',
+    'More than half of the pieces are critical. Development slows down whenever the review queue grows so nothing skips a thorough review.',
   ],
   [
     'The file format turns out wrong',
@@ -269,20 +287,23 @@ export function RisksChapter() {
 const DECIDED = [
   [
     'Time series, locations, documents, files, totals and inside agents are all in 1.0',
-    'It makes the wait much longer',
+    'It makes the wait longer, so six previews ship on the way',
+  ],
+  [
+    'Apache 2.0 licence for Lotaki and servekit',
+    'Permissive core, with optional company Studio plugins separate',
+  ],
+  [
+    'TypeScript, Python and Go clients in 1.0, SQL after 1.0',
+    'With server functions in TypeScript and Python',
   ],
   ['Benchmarks decide engine choices', 'Before and after, and never a guess'],
-  [
-    'Queries get a complete text form, new steps and writing',
-    'Queries that work today keep working',
-  ],
-  ['No dates until the first pieces are measured', 'Pieces 1.1 to 1.12 set the pace'],
 ];
 const OPEN = [
-  ['Which storage engine', 'Two candidates, tested in phase 0'],
-  ['Licence', 'Apache 2.0 is the recommendation'],
-  ['When to go public', 'After phase 4 works is the recommendation'],
-  ['Where SQL goes', 'After 1.0 is the recommendation'],
+  ['Hosted Lotaki', 'Whether to run a managed service for teams who do not want a server'],
+  ['When to open the public repository', 'Planned once live queries work, after phase 4'],
+  ['Default read logging', 'On from the start, revisited once piece 3.19 measures the cost'],
+  ['Company edition of Studio', 'Which extra plugins belong in a larger-company variant'],
 ];
 
 export function SettledChapter() {

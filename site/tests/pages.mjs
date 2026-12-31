@@ -307,7 +307,7 @@ test('what the pages say', async ({ open, ok }) => {
     const words = await page.evaluate(() => `${document.title} ${document.body.innerText}`);
     ok(`${path} has no dashes`, !/[\u2013\u2014]/.test(words));
     ok(`${path} uses the right name`, !/LotakiDB/i.test(words) && /Lotaki/.test(words));
-    ok(`${path} says it isn't built`, /in design/i.test(words));
+    ok(`${path} says it is in development`, /in development/i.test(words));
     ok(
       `${path} has a title of its own`,
       path === '/' || !/^Lotaki$/.test(await page.title()),
@@ -684,7 +684,9 @@ test('the error and the phases', async ({ open, ok }) => {
   ok('the suggestion works', /1 row/.test(await error.innerText()));
   const phases = page.locator('.lay button');
   ok('fourteen phases', (await phases.count()) === 14);
-  for (let i = 0; i < 13; i++) await phases.nth(i).click();
+  for (let i = 0; i < 14; i++) {
+    if ((await phases.nth(i).getAttribute('aria-expanded')) === 'false') await phases.nth(i).click();
+  }
   ok('all of them open', (await page.locator('.lay .m:visible').count()) === 14);
   const problems = await layoutProblems(page);
   ok('and fit', !problems, problems);

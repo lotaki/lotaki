@@ -12,7 +12,7 @@ export function Footer() {
             <Mark />
             Lotaki
           </Link>
-          <p className="mu">A database in design, December 2026</p>
+          <p className="mu">A Rust database in active development, Apache 2.0</p>
         </div>
         <div>
           <h2>Lotaki</h2>

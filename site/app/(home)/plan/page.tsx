@@ -16,7 +16,7 @@ import { githubUrl } from '@/lib/shared';
 export const metadata: Metadata = {
   title: 'The plan',
   description:
-    'What gets built in Lotaki, and in what order. There are no dates, and nothing is built yet.',
+    'What gets built in Lotaki, and in what order. Phase 0 is done and phase 1 (the storage core) is underway.',
 };
 
 export default function PlanPage() {
@@ -47,8 +47,8 @@ export default function PlanPage() {
 
       <Closing
         seed={38}
-        title="It's a draft."
-        lead="Now is the cheap time to say it's wrong."
+        title="Phase 1 is underway."
+        lead="The design is open to inspect while the storage core is being built."
         actions={
           <>
             <a className="btn" href={githubUrl}>
@@ -63,11 +63,11 @@ export default function PlanPage() {
         points={[
           [
             "When you'll see the code",
-            "There isn't a public repository yet. The recommendation is to open one once live queries work, at the end of phase 4.",
+            'Phase 1 (the storage core) is underway now. The plan is to open the public repository once live queries work, at the end of phase 4.',
           ],
           [
             'Licence',
-            'Apache 2.0 is the recommendation. It gets settled before anything is published.',
+            'Apache 2.0 for the core engine and server library.',
           ],
         ]}
       />

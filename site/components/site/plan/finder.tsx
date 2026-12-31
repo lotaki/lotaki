@@ -75,7 +75,7 @@ export function Finder() {
     <>
       <Hero
         title="What gets built, and in what order."
-        lead="There are no dates. A phase is over when it passes its test, and it's in phase 0 now."
+        lead="There are no dates. A phase is over when it passes its test. Phase 0 is done and phase 1 is underway."
         action={
           <Link className="btn go" href="#yours">
             Find yours
@@ -112,7 +112,9 @@ export function Finder() {
                     style={{ '--c': color } as CSSProperties}
                   >
                     <span>{phase.name}</span>
-                    <small>{!needed ? '' : i ? 'Needed' : 'Where it is now'}</small>
+                    <small>
+                      {!needed ? '' : i === 0 ? 'Done' : i === 1 ? 'In progress' : 'Needed'}
+                    </small>
                   </li>
                 );
               })}

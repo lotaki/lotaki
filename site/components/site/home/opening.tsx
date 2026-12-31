@@ -182,8 +182,8 @@ export function Opening() {
           <h1>
             Your data, and how it got there.
             <span>
-              A Rust database for people and AI agents. It&apos;s still in design, and nothing is
-              built yet.
+              A Rust database for people and AI agents. Phase 0 is done and the storage core is
+              being built now.
             </span>
           </h1>
           <div className="row">
@@ -374,8 +374,8 @@ export function Opening() {
       <div className="cap">
         <span>
           Each sheet of paper is one record in the log. Drag back and they lift off, and the tickets
-          go back too. This is Lotaki Studio, and it&apos;s in design as well. Everything you can
-          click on this page is a simulation with example data.
+          go back too. Lotaki Studio is in early development as well, so everything you can click on
+          this page runs on example data.
         </span>
         <MotionButton />
       </div>

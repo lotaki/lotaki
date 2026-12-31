@@ -28,9 +28,9 @@ export const PHASES: { name: string; size: Size; what: string; done: string }[] 
     done: 'DQL and DTL do everything the Go versions do and pass the same test files, and random queries match SQLite once its handling of nulls is allowed for.',
   },
   {
-    name: 'Plugins, search, access rules',
-    size: 'L',
-    what: 'A plugin host, with search built on it.',
+    name: 'Plugins, search, permissions',
+    size: 'XL',
+    what: 'A plugin host with search built on it, plus roles, sharing, conditions and the access log.',
     done: 'search uses only the public plugin interface and always finds the latest write, and no test can read a hidden row.',
   },
   {
@@ -41,8 +41,8 @@ export const PHASES: { name: string; size: Size; what: string; done: string }[] 
   },
   {
     name: 'Server and clients',
-    size: 'XL',
-    what: 'The server, TypeScript and React clients, the studio and backups.',
+    size: 'XXL',
+    what: 'The server, TypeScript, Python and Go clients, server functions in TypeScript and Python, React, starter kits, Studio and backups.',
     done: 'a restored backup passes every check, and an outside security review finds no way across tenants.',
   },
   {
@@ -70,9 +70,9 @@ export const PHASES: { name: string; size: Size; what: string; done: string }[] 
     done: 'late and repeated readings end up right, and distance searches match a slow exact version, date line and poles included.',
   },
   {
-    name: 'Shared documents and files',
+    name: 'Shared documents, merging tables and files',
     size: 'XL',
-    what: 'Edits that merge, presence, folders and uploads.',
+    what: 'Edits that merge in documents and any table, presence, folders and uploads.',
     done: 'people editing at random, online and off, always end with the same document, and no file is lost or left behind.',
   },
   {
@@ -98,7 +98,8 @@ export const PHASES: { name: string; size: Size; what: string; done: string }[] 
 /** The previews, by the phase each one comes after. */
 export const PREVIEWS: { version: string; after: number; what: string }[] = [
   { version: '0.1', after: 2, what: 'Embed it in a Rust program' },
-  { version: '0.2', after: 5, what: 'Run it as a server with a web app' },
+  { version: '0.1.5', after: 4, what: 'Embed it with search, access rules, live queries and approvals' },
+  { version: '0.2', after: 5, what: 'Run it as a server with TS, Python and Go clients' },
   { version: '0.3', after: 7, what: 'Connect agents, with branches and undo' },
   { version: '0.4', after: 11, what: 'Everything planned for 1.0' },
 ];

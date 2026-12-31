@@ -127,7 +127,7 @@ allow delete
           <h2>
             What else goes into version 1.0.
             <br />
-            <span>It&apos;s all on paper so far, and any of it can still change.</span>
+            <span>The storage core is underway, and the rest lands phase by phase.</span>
           </h2>
           <ul className="nx">
             <li>
@@ -253,7 +253,7 @@ async fn refunds_once() {
         <div className="in plan">
           <div>
             <h2>
-              Nothing is built yet.{' '}
+              Phase 1 is underway.{' '}
               <span>This is the order it goes down in, from the bottom up.</span>
             </h2>
             <p>
@@ -262,11 +262,11 @@ async fn refunds_once() {
               relative effort, and they&apos;re a guess until the storage core is done.
             </p>
             <div className="bets">
-              <h3>Three ideas still have to prove themselves</h3>
+              <h3>Three big bets in the engine</h3>
               <ul>
                 <li>
                   <span>Branches that stay fast with thousands alive</span>
-                  <span>Phase 0</span>
+                  <span>Proven in Phase 0</span>
                 </li>
                 <li>
                   <span>Search that always has the latest write</span>
@@ -278,8 +278,8 @@ async fn refunds_once() {
                 </li>
               </ul>
               <p className="mu" style={{ marginTop: 16, fontSize: 16, maxWidth: '44ch' }}>
-                Each one gets a throwaway prototype first, and there&apos;s a simpler design to fall
-                back on.
+                Each one gets a throwaway prototype before anything depends on it, and there&apos;s
+                a simpler design to fall back on.
               </p>
             </div>
             <PlanRelief />
@@ -291,9 +291,8 @@ async fn refunds_once() {
             </p>
             <PhaseList />
             <p className="aft">
-              Version 1.1 adds copies on other machines and automatic failover. SQL, the Postgres
-              protocol and clients for Python and Go come in 1.2, and spreading tenants over many
-              machines waits for 2.0.
+              Version 1.1 adds copies on other machines and automatic failover. SQL and the Postgres
+              protocol come in 1.2, and spreading tenants over many machines waits for 2.0.
             </p>
           </div>
         </div>
@@ -301,8 +300,8 @@ async fn refunds_once() {
 
       <Closing
         seed={5}
-        title="There's nothing to install yet."
-        lead="There's a plan, and it's a draft you can argue with."
+        title="No release to install yet."
+        lead="Phase 1 (the storage core) is being built now, and the plan is open to inspect."
         actions={
           <>
             <a className="btn" href={githubUrl}>
@@ -324,16 +323,19 @@ async fn refunds_once() {
 let acme = db.tenant("acme")
     .as_person(jo.id);`}
               />
-              <p>It&apos;s the target the engine has to reach, and none of it runs today.</p>
+              <p>
+                It&apos;s the target the engine is being built against. The first installable
+                preview lands after phase 2.
+              </p>
             </>,
           ],
           [
-            "When you'll see the code",
-            "There isn't a public repository yet. The recommendation is to open one once live queries work, at the end of phase 4.",
+            'Where things stand',
+            'Phase 0 (design, file format specs, prototypes and benchmarks) is complete, and the storage core crates are underway. Public previews start at 0.1.',
           ],
           [
             'Licence',
-            'Apache 2.0 is the recommendation. It gets settled before anything is published.',
+            'Apache 2.0 for the core engine and server library.',
           ],
         ]}
       />

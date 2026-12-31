@@ -10,7 +10,7 @@ import { Story } from '@/components/site/story';
 export const metadata: Metadata = {
   title: 'Agents',
   description:
-    'Lotaki treats an AI agent as a user, so you can see what it read, what it believed and what it changed. It is still in design.',
+    'Lotaki treats an AI agent as a user, so you can see what it read, what it believed and what it changed. It is in active development.',
 };
 
 export default function AgentsPage() {
@@ -55,7 +55,7 @@ export default function AgentsPage() {
       <Closing
         seed={36}
         title="You can connect one in preview 0.3."
-        lead="Lotaki runs them itself from 0.4, and phase 0 is where things are now."
+        lead="Lotaki runs them itself from 0.4, and phase 1 (the storage core) is underway now."
         actions={
           <>
             <Link className="btn" href="/plan">

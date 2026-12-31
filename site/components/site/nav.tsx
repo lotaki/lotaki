@@ -32,7 +32,7 @@ export function Nav() {
           <Mark />
           Lotaki
         </Link>
-        <span className="now">In design</span>
+        <span className="now">In development</span>
         {PAGES.map(([href, name]) => (
           <Link key={href} className="x" href={href} aria-current={current(href)}>
             {name}

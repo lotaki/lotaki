@@ -14,7 +14,7 @@ import { Code } from '@/components/site/ui';
 export const metadata: Metadata = {
   title: 'Queries',
   description:
-    'Build a question one step at a time, and read it in Rust, TypeScript or DQL. Lotaki is still in design.',
+    'Build a question one step at a time, and read it in Rust, TypeScript or DQL. Lotaki is in active development.',
 };
 
 export default function QueriesPage() {

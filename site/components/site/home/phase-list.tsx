@@ -6,14 +6,14 @@ import { Relief } from '../paper/relief';
 import type { Picture } from '../paper/types';
 import { PHASES, PREVIEWS, SIZES } from '../plan/phases';
 
-/** Only the phase being worked on is paper. The rest are cut lines. */
+/** Phases done or underway are solid paper. The rest are cut lines. */
 const PICTURE: Picture = {
   view: { seed: 4 },
   sheets: PHASES.map((_, i) => ({
     id: i,
     t: 0.04 + i * 0.061,
     c: i ? RAMP[i % RAMP.length] : '#17607a',
-    outline: i > 0,
+    outline: i > 1,
   })),
 };
 export const PlanRelief = () => <Relief className="plr" picture={PICTURE} />;
@@ -34,7 +34,7 @@ const LINES = [
 ];
 
 export function PhaseList() {
-  const [open, setOpen] = useState<number[]>([0]);
+  const [open, setOpen] = useState<number[]>([1]);
   return (
     <ol className="lay" reversed start={PHASES.length - 1}>
       {PHASES.map((phase, i) => {
@@ -44,8 +44,14 @@ export function PhaseList() {
           '--h': `${SIZES[phase.size].height}px`,
           '--t': i ? LINES[i % LINES.length] : '#2a93a3',
         } as CSSProperties;
+        const status =
+          i === 0
+            ? 'Medium, done'
+            : i === 1
+              ? "Extra large, and we're here"
+              : SIZES[phase.size].name;
         return (
-          <li key={phase.name} value={i} className={i ? undefined : 'gd'} style={style}>
+          <li key={phase.name} value={i} className={i <= 1 ? 'gd' : undefined} style={style}>
             {preview && (
               <p className="pv">
                 <b>Preview {preview.version}</b>
@@ -59,7 +65,7 @@ export function PhaseList() {
               onClick={() => setOpen(isOpen ? open.filter((o) => o !== i) : [...open, i])}
             >
               <span>{phase.name}</span>
-              <span>{i ? SIZES[phase.size].name : "Medium, and we're here"}</span>
+              <span>{status}</span>
             </button>
             <div className="m" id={`phase-${i}`} hidden={!isOpen}>
               <p>{phase.what}</p>
