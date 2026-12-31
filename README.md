@@ -1,8 +1,10 @@
 <p align="center">
-  <img src="site/app/icon.svg" width="76" height="76" alt="Lotaki" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/public/brand/lotaki-wordmark-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="site/public/brand/lotaki-wordmark-light.svg" />
+    <img src="site/public/brand/lotaki-wordmark-light.svg" width="240" alt="Lotaki" />
+  </picture>
 </p>
-
-<h1 align="center">Lotaki</h1>
 
 <p align="center">
   <strong>Your data, and how it got there.</strong><br />
