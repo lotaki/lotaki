@@ -1,0 +1,23 @@
+title: The Lotaki plan
+script: plan.js
+meta: The order in which the planned Lotaki database would be built. Pick what you want to make with it and see which phases it needs and which preview you could first try it in. Also covers the four previews, what waits until after 1.0, what gets dropped first if it runs long, the biggest risks and what has been decided. There are no dates, and nothing is built yet.
+---
+<main id="home">
+<div class="in"><div class="top sub"><div><h1>What gets built, and in what order.<span>There are no dates. A phase is over when it passes its test, and it's in phase 0 now.</span></h1><div class="row"><a class="btn go" href="#yours">Find yours</a><button class="mo btn" type="button"></button></div></div><div class="hill"><canvas data-core="hero" aria-hidden="true"></canvas></div></div>
+ <section id="yours"><div class="win yr"><div><h2>What are you building?</h2><div class="try" id="uy" role="group" aria-label="What you're building"></div></div><div class="yp"><div class="yh" role="status"><b id="ut"></b><p id="un"></p></div><ol id="up"></ol></div></div></section></div>
+
+<div class="in story"><div class="sd"><nav class="idx" aria-label="On this page"><a href="#previews">Previews</a><a href="#after">After 1.0</a><a href="#cut">What goes first</a><a href="#risks">What could go wrong</a><a href="#settled">Already decided</a></nav><canvas data-side aria-hidden="true"></canvas><p class="cn"></p></div><div>
+ <section class="ch" id="previews"><h2><span>You can try it four times</span> before version 1.0.</h2><div class="mc"><canvas data-core="previews" aria-hidden="true"></canvas><p class="cn" data-cn="previews"></p></div>
+  <div class="two"><div class="try" id="vy" role="group" aria-label="Previews"></div><div><h3 id="vh"></h3><p id="vt" role="status"></p></div></div><p class="mu">The file format can still change between them, so only put data in one that you could afford to lose.</p></section>
+ <section class="ch" id="after"><h2><span>Some things wait,</span> and none of them should make you rewrite your app.</h2><div class="mc"><canvas data-core="after" aria-hidden="true"></canvas><p class="cn" data-cn="after"></p></div>
+  <div class="win fg"><table><tbody><tr><td>1.1</td><td>Copies on other machines, automatic failover, and live queries spread over them</td></tr><tr><td>1.2</td><td>SQL and the Postgres protocol, exports, layered summaries for agents, your own pages in Studio, and clients for Python and Go</td></tr><tr><td>2.0</td><td>Many machines, customers that move between them, splitting one huge customer, and apps that work offline for days</td></tr></tbody></table></div></section>
+ <section class="ch" id="cut"><h2><span>If it runs long,</span> this is the order things get dropped in.</h2><div class="mc"><canvas data-core="cut" aria-hidden="true"></canvas><p class="cn" data-cn="cut"></p></div>
+  <div class="win"><div class="scr"><label for="cx"><b id="cb"></b></label><input class="grow" type="range" id="cx" min="0" max="5" step="1" value="0"></div><ul class="mem" id="cq"></ul></div><p class="mu">Safety, keeping customers apart, access rules and the plugin interface aren't on the list at any point.</p></section>
+ <section class="ch" id="risks"><h2><span>Plenty could go wrong.</span> These are the ones worth losing sleep over.</h2><div class="mc"><canvas data-core="risks" aria-hidden="true"></canvas><p class="cn" data-cn="risks"></p></div>
+  <div class="win"><div class="try" id="ry" role="group" aria-label="Risks"></div><p class="nt" id="rt" role="status"></p></div></section>
+ <section class="ch" id="settled"><h2><span>Some of it is settled.</span> The rest is still open.</h2><div class="mc"><canvas data-core="settled" aria-hidden="true"></canvas><p class="cn" data-cn="settled"></p></div>
+  <div class="win"><div class="sg flat" id="sy" role="group" aria-label="Decisions"></div><ul class="mem" id="sl"></ul></div></section>
+</div></div>
+</main>
+
+<div class="fin"><canvas data-core="end" aria-hidden="true"></canvas><div class="cta"><div><h2>It's a draft.<span>Now is the cheap time to say it's wrong.</span></h2><div class="row"><a class="btn" href="https://github.com/xraph">{l:github}Follow xraph on GitHub</a><a class="btn al" href="index.html#plan">Every phase and its test</a></div></div><ul><li><h3>When you'll see the code</h3><p>There isn't a public repository yet. The recommendation is to open one once live queries work, at the end of phase 4.</p></li><li><h3>Licence</h3><p>Apache 2.0 is the recommendation. It gets settled before anything is published.</p></li></ul></div></div>

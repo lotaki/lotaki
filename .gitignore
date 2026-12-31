@@ -1,0 +1,111 @@
+# ==============================================================================
+# Rust / Cargo monorepo
+# ==============================================================================
+# Note: Cargo.lock is intentionally tracked because this monorepo includes
+# binaries (server, CLI, studio) and needs reproducible workspace builds.
+target/
+**/*.rs.bk
+*.pdb
+*.rlib
+*.rmeta
+
+# Local Cargo overrides (keep .cargo/config.toml tracked)
+.cargo/config.local.toml
+
+# Coverage, profiling, fuzzing, and mutation testing
+*.profraw
+*.profdata
+lcov.info
+cobertura.xml
+tarpaulin-report.*
+flamegraph.svg
+perf.data
+perf.data.old
+callgrind.out.*
+heaptrack.*
+fuzz/artifacts/
+mutants.out*/
+
+# ==============================================================================
+# Node.js / pnpm / Next.js / Fumadocs (site & JS/TS packages)
+# ==============================================================================
+node_modules/
+.pnpm-store/
+.next/
+out/
+.source/
+.turbo/
+.vercel/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Browser / E2E test outputs
+test-results/
+playwright-report/
+playwright/.cache/
+blob-report/
+
+# ==============================================================================
+# Python (design & helper scripts)
+# ==============================================================================
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# ==============================================================================
+# Local runtime data, logs, and temporary files
+# ==============================================================================
+.lotaki/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+logs/
+*.tmp
+tmp/
+
+# ==============================================================================
+# Environment & secrets
+# ==============================================================================
+.env
+.env.*
+!.env.example
+!.env.template
+*.pem
+*.key
+
+# ==============================================================================
+# OS, editors, and local tool state
+# ==============================================================================
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+Thumbs.db
+Desktop.ini
+
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+*.swp
+*.swo
+*~
+.direnv/
+
+# Local AI assistant overrides (keep shared configs like .claude/launch.json)
+.claude/settings.local.json
+CLAUDE.local.md

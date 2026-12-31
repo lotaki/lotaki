@@ -1,0 +1,69 @@
+/*
+ * Every colour that isn't data, light first and then dark. color-scheme says which of the two it is: the one
+ * your computer asks for, or the one you chose, which theme.ts writes on <html>.
+ * A plugin uses these names and no colours of its own, or it's only readable in one of the two.
+ */
+html {
+  color-scheme: light dark;
+  background: light-dark(#f7f7f8, #1c1c1e);
+}
+html[data-theme='light'] {
+  color-scheme: light;
+}
+html[data-theme='dark'] {
+  color-scheme: dark;
+}
+.studio {
+  /* an edition can have its own */
+  --accent: #86d3c6;
+  /* the page, a box on it, the menu and other low places, and what's picked */
+  --bg: light-dark(#f7f7f8, #1c1c1e);
+  --pan: light-dark(#ffffff, #161617);
+  --deep: light-dark(#eeeeef, #0c0c0d);
+  --up: light-dark(#e3e3e5, #29292b);
+  --up2: light-dark(#d6d6d9, #38383b);
+  /* where you type */
+  --well: light-dark(#ffffff, #0c0c0d);
+  /* a list that opens over the page, the head of a grid, and a field for code */
+  --pop: light-dark(#ffffff, #202022);
+  --code: light-dark(#f2f2f3, #121213);
+  /* a faint tint over whatever is there, and a stronger one */
+  --wash: light-dark(#1c1c1e0a, #ffffff0a);
+  --wash2: light-dark(#1c1c1e14, #ffffff14);
+  /* lines, from the quietest to the edge of something you can press */
+  --line: light-dark(#1c1c1e1f, #ffffff17);
+  --line2: light-dark(#1c1c1e3b, #ffffff2b);
+  --line3: light-dark(#1c1c1e85, #ffffff59);
+  /* words, quieter words, and the numbers next to code */
+  --ink: light-dark(#1c1c1e, #f1f1f3);
+  --mute: light-dark(#5a5a5e, #a3a3a9);
+  --faint: light-dark(#66666a, #88888d);
+  /* what matters most: the main button, a tip, a tick */
+  --key: light-dark(#1c1c1e, #e7e7ea);
+  --key2: light-dark(#000000, #ffffff);
+  --on-key: light-dark(#f7f7f8, #141415);
+  /* the accent of the edition. On light it has the same hue, and is dark enough to read */
+  --water: light-dark(oklch(from var(--accent) 0.46 calc(c * 1.25) h), var(--accent));
+  --on-water: light-dark(#ffffff, #10201d);
+  --sand: light-dark(#805600, #e9cf98);
+  /* the same as the ground under a number that waits for you, and the words on it */
+  --sand2: light-dark(#f5c451, #e9cf98);
+  --on-sand: #1c1608;
+  --clay: light-dark(#ad3a20, #f0a08a);
+  --sun: light-dark(#94500a, #f3b65f);
+  --plum: light-dark(#7440a3, #c9a3e6);
+  /* a row that just changed, right then and after it, and one you picked */
+  --new: light-dark(#d6ece6, #18302d);
+  --new2: light-dark(#93d1c6, #2f6f69);
+  --row-on: light-dark(#e6f1ec, #182321);
+  /* the bar that says which branch you're in */
+  --bar: light-dark(#e9e9eb, #262628);
+  /* around a square of colour, because a pale one is lost on a light page */
+  --rim: light-dark(#1c1c1e4d, transparent);
+  /* the handle on an edge you can pull */
+  --grip: light-dark(#b1b1b6, #4a4a4d);
+  /* what lies over the page and keeps you from it, and the shadow of what floats */
+  --shade: light-dark(#1c1c1e59, #00000099);
+  --fall: light-dark(#1c1c1e2e, #000000b3);
+  --edge: light-dark(#1c1c1e0f, #00000066);
+}

@@ -1,0 +1,315 @@
+# Measuring fabriq
+
+This is a tool for measuring fabriq on this machine, so that Lotaki's speed goals can be fixed before Lotaki is measured. It's piece 0.9 of the plan, and [benchmarks.md](../../docs/benchmarks.md) lists what it has to measure. It isn't a product, and nothing else may depend on it.
+
+It starts fabriq's containers, loads the test data, measures one row after another, checks every answer and writes the results as JSON lines.
+
+It hasn't produced any results yet. Everything so far was a try-out on a busy machine.
+
+## What you need
+
+- Docker, running, with at least 20 GB of memory and 40 GB of free disk space.
+- Go, and the fabriq checkout in `~/Work/TwinOS/fabriq`. `go.mod` points there. If yours is somewhere else, change the `replace` lines and pass `-fabriq`, which reads its version. The tool never changes the checkout.
+- These images. The tool never downloads one, and stops if it's missing:
+
+| Image | Used in |
+|---|---|
+| `timescale/timescaledb-ha:pg16-all` | every form |
+| `redis:7-alpine` | `full`, and as the container that the measuring runs in |
+| `falkordb/falkordb:v4.2.2` | `full` |
+| `elasticsearch:9.4.1` | `full` |
+| `clickhouse/clickhouse-server:24.3` | `totals` |
+
+## Try it out
+
+Run everything from this folder.
+
+```bash
+export GOWORK=off
+go run . rows                                                    # what there is to measure
+go run . run -try -size small -rounds 1 -length 1s -warm-up 1s -memory 6144 -form pg -only '^get/' -keep
+go run . clean                                                   # remove its containers
+```
+
+A run with `-try` ignores how busy the machine is, and takes any size and any length. It's marked in the file, and `report` won't print its numbers. Without `-try`, a run is refused when it can't give a result: that takes the full size, five rounds, halves and a warm-up of 10 seconds or more, fabriq in a container, and a limit of 3 cores or less for other programs.
+
+## The full run
+
+Close what you can first, and stop other containers. Then, one after the other:
+
+```bash
+export GOWORK=off
+go run . run -form pg -wait 15m
+go run . run -form full -wait 15m
+go run . run -form totals -wait 15m -length 60s -warm-up 30s
+go run . report results/*.jsonl
+go run . clean
+```
+
+| Command | Rows | Loading | Altogether, about |
+|---|---|---|---|
+| `-form pg` | 70 | 12 to 25 minutes | 3 to 4 hours |
+| `-form full` | 73 | 12 to 25 minutes | 3 to 4 hours |
+| `-form totals` | 4 | 3 to 6 minutes | 50 minutes |
+
+These are estimates from runs with a tenth of the data. Most rows take a little over two minutes: 10 seconds to warm up and five rounds of 20 seconds. The totals get longer rounds because one of them takes seconds in Postgres, and a few answers say nothing about the slowest one in a hundred.
+
+`report` only prints a percentile when ten calls or more were slower than it, so p99 needs 1,000 calls in every half. If a row lacks one that you need, run that row again with a longer `-length`.
+
+The rows that write have a most calls in a half, because search and the graph have to catch up after each: 50,000 for `write`, 20,000 for `move`, 5,000 for `live/delay` and 2,000 for `seen` and `typing`. A steady half still has to last 5 seconds, or a system could fall behind without anybody noticing. So if 70% of what fabriq can do would use up the calls sooner, the rate is lower, and `report` prints both. With `-rates`, such a rate is refused.
+
+To split a form, use `-keep` and `-only`. The next run then finds its data already there:
+
+```bash
+go run . run -form pg -keep -only '^(get|list|text|vector|graph|recall|board)/'
+go run . run -form pg -keep -only '^(access|sensors|hours|near)'
+go run . run -form pg -keep -only '^(write|move|seen|behind|live)'
+go run . run -form pg -only '^(correct|idle|tenant|start|restart)'
+```
+
+For `full` the second line is another one, because `typing` runs only there:
+
+```bash
+go run . run -form full -keep -only '^(get|list|text|vector|graph|recall|board)/'
+go run . run -form full -keep -only '^(access|sensors|hours|near|typing)'
+go run . run -form full -keep -only '^(write|move|seen|behind|live)'
+go run . run -form full -only '^(correct|idle|tenant|start|restart)'
+```
+
+Keep that order. The later rows add data and disturb the containers. Give all the files to `report` together, because the speeds in one count only when the correctness tests in another have passed. Use the same `-memory`, `-cores` and `-pool` each time. The tool refuses containers that were started with others, or by another version of fabriq. That includes changes in the checkout that you haven't committed.
+
+For a rehearsal, add `-try -size middle`, which has a tenth of the data.
+
+### Settings
+
+`go run . run -h` lists them all. These matter most:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `-rounds` | 5 | Fewer is only allowed with `-try` |
+| `-length`, `-warm-up` | 10s | A round is twice as long as `-length`: one half at full speed, one at a steady rate |
+| `-share` | 0.7 | The steady half sends this share of what fabriq managed in the warm-up |
+| `-rates` | | Fixed rates instead, like `get/plain/1=5000`. Use these to give Lotaki the same load later. `report` keeps such a row apart from one at another rate. A name that isn't in the run, or a rate that isn't above zero, is refused |
+| `-max-load`, `-wait` | 4, 0 | It doesn't start above this load average, and waits this long for it to come down |
+| `-max-others` | 3 | A round is noisy when other programs use more cores than this, on average or in any one second. More than 3 needs `-try`. Less is fine, and `report` prints it |
+| `-memory`, `-cores` | 16384, 0-7 | What all containers and fabriq share |
+| `-where` | inside | `host` runs fabriq on the Mac. Docker's port forwarding is slow, so use that only to see the difference |
+
+## How it's made fair
+
+- **The forms.** `pg` is Postgres alone. `full` adds Redis, FalkorDB and Elasticsearch. `totals` is Postgres and ClickHouse, for the totals only.
+- **The same resources.** The containers and the program with fabriq in it share one set of cores and one sum of memory. In `pg`, Postgres gets 85% and fabriq the rest. In `full`, Postgres gets 37%, Elasticsearch 22%, FalkorDB 20%, Redis 7% and fabriq 14%. In `totals`, Postgres gets 42%, ClickHouse 43% and the program 15%.
+- **Next to its engines.** fabriq runs in a container on the same network as the others. The head of each file has the time of a round trip to every container, because Lotaki embedded won't have one.
+- **Safe.** Postgres flushes before it answers. Redis writes its log every second, because losing it means losing events.
+- **Tuned.** Postgres gets the usual settings for its memory and for a fast disk. fabriq gets 64 connections, its worker runs in the same program, and it looks every 2 ms whether a change has arrived, where its default is 25 ms. FalkorDB lets 1,000 queries wait. Its image has 25 and refuses the rest, so some rows with 64 clients would fail. Lists have the right indexes. Every setting is in the head of the file.
+- **Both ways where it matters.** If fabriq's own way is much slower than another way a good user would find, both are measured. Rows with `as-shipped` or `toolkit` use fabriq as it comes. `tuned`, `by-hand` and `sql` are the better way.
+- **A steady rate.** In the steady half, every call has a planned start and its time counts from then, whatever made it late. A system that does less than 95% of the calls a second that it was sent has no result. Use the steady numbers for latency and the closed ones for throughput. The timer is late by itself too, so the tool measures that with calls that do nothing, and `report` prints it beside each steady time. Beside p99.9 it prints the timer's highest error as "at most", because it takes too few samples for a p99.9 of its own. For reads that take microseconds, the timer can be most of the steady time. Compare those by their closed times.
+- **What repeats.** Calls are numbered through the whole row, so a half goes on where the one before it ended. Only the `cold` rows never read a card again before the cache has forgotten it. Every other reading row comes back to the same cards or questions, many times in a long run. Apart from the `hot` rows, fabriq keeps no answers for those. But Postgres and the other engines keep the pages in memory, so their numbers are for data that is already there.
+- **Hot and cold.** What goes through a cache has two rows. `hot` reads the same 200 cards over and over. The share of reads that the cache answered is in the results, and a hot row under 95% or a cold one over 5% has no result.
+- **Right first.** The right answers come from the formulas below, never from fabriq, and every timed answer is compared with them after the clock has stopped. [What's checked](#whats-checked) says how, row by row. What a call needs is made before the clock starts. One wrong or failed answer, or a rate it can't keep up with, and the row has no numbers at all. A call that takes more than a minute has failed.
+- **Good enough.** Every answer of a vector search has to be right in itself: real cards of the right site, each once, the closest first, with the right likeness. A search may still miss some of the closest cards, and that is counted. `vector/tuned` has no result if an answer has fewer than 10 cards, or if under 95% of the right cards came back over all questions. `vector/as-shipped` and `recall` have no such limit, so the share they found is printed with their speed, and so is the share in the worst answer.
+- **Really written.** The tool reads the rows from Postgres itself, never through fabriq. For `move`, `seen` and `live/delay` it reads each card before the clock starts, and again after each half: every column has the new value, and what should have changed isn't what it was before. For `write` it compares every new comment after each half: the workspace, card, author, text and time. For `sensors` it compares every reading at the end of the row. It doesn't compare how `typing` is stored in Postgres, only the page that fabriq gives back.
+
+## Reading the results
+
+Each run writes one file in `results/`. Every line is a JSON object with one of these:
+
+| Line | What it holds |
+|---|---|
+| `head` | Machine, versions of everything, commit of fabriq, all settings, the rows that were planned, round trips, the time of a flush, the timer's own error, disk and memory after loading |
+| `round` | One round: percentiles, throughput, memory of fabriq and each container, load before and after, and the cores that others used in each half |
+| `row` | The middle, lowest and highest of all rounds, the number of calls, and what the checks found. `wrong` says why there's no result |
+| `end` | The run got to its end. A file without this line is from a run that was stopped |
+
+`report` prints the rows as a table, below the main facts of the head. It leaves out numbers that can't count:
+
+- A row that was noisy, in a round or in the warm-up. The warm-up sets the rate for the steady halves, so it matters too. Run that row again.
+- A row that couldn't keep up, or that was refused because of its rate in `-rates`. Run it again too, or give it a lower rate.
+- A row that gave a wrong answer, in any of the files, also in a try-out. A later good run doesn't change that.
+- Every row of a form that failed a correctness test, in the same way.
+- Every row of a run that isn't fit for results.
+
+Give it as many files as you like. Runs of the same version of fabriq in the same form with the same settings are one result, whatever the order of the files. If a row is there more than once, the latest good one counts. It replaces one that was noisy, too slow, stopped or missing, and `report` names the run that each row came from. Runs with other settings stay apart, and so do rows with another fixed rate.
+
+The version is the commit and, if the checkout had changes, a hash of them. So a wrong answer from one set of changes doesn't count against another. `report` says so when the checkout had changes or wasn't a release.
+
+When something is missing, it names it and ends with an error: planned rows that aren't in any file, runs that were stopped and never repeated to the end, rows that were noisy, too slow or refused, or correctness tests that haven't passed yet.
+
+The load average can't tell you whether a round was disturbed, because the tool's own work is in it. So every second the tool works out what others used: all busy cores of the Mac, less what its own containers used. It keeps the average and the highest second. What Docker needs for itself counts as others. `others` in the head is the same thing while the tool does nothing. If that's close to 3, something else is running. Close it first, because a run with a higher limit can't give results.
+
+## What's covered
+
+| Row in benchmarks.md | Cases here |
+|---|---|
+| Write one row, one user | `write/1` |
+| Write one row, 256 users | `write/one-tenant`, `write/spread` (over 100 tenants), with 64 and 256 users |
+| Update a row with 5 indexes, search and a vector, until all can be read | `seen` |
+| Write until a live client sees it | `live/delay` |
+| Read one row by ID, embedded and over the network | `get/plain`, `get/redis-cache` and `get/local-cache` hot and cold, `get/network` |
+| Filtered list of 50 with a related row | `list` |
+| Text search with a filter | `text` |
+| Vector search with a narrow filter | `vector/as-shipped`, `vector/tuned` |
+| Relationships, 2 and 3 steps | `graph/2`, `graph/3`, and `graph/sql` in `pg` |
+| Recall | `recall/toolkit`, `recall/by-hand`, see below |
+| The list with a role, a share and a condition, with Warden | `access/list-warden` |
+| The same with full access | `access/list-everything` |
+| One row by ID with roles only | `access/get-role`, next to `get/plain`. It has no hot and cold rows: Warden can remember its answers, but fabriq only asks for those before it writes |
+| A person with 100,000 shares | `access/many-shares-warden`, `access/many-shares-sql` |
+| Folders 10 deep, a million files | `access/folders`, in SQL because fabriq has no such rule |
+| 10,000 live clients on one table | `live/clients`, all in one program |
+| 10,000 mostly idle tenants | `idle/tenants`, only 500 in `full` |
+| Memory with nothing happening | `idle/memory` |
+| Add a tenant | `tenant/shared`, `tenant/schema`, `tenant/database` |
+| Start from nothing, restart after a crash | `start`, `restart` |
+| Sensor readings, average per hour | `sensors/fabriq`, `sensors/timescaledb`, `hours` |
+| Things within 1 km | `near` |
+| 50 people typing | `typing`, only in `full` |
+| Total by group, for all rows and for half | `totals/postgres`, `totals/clickhouse` |
+| The five correctness tests | `correct/...` |
+
+Three are extra. `board` and `move` come from storage-core-plan.md, and `behind` shows how fast search and the graph catch up after a burst of writes.
+
+### How good recall is
+
+A question is the title of a card and a vector close to that card's own, never equal to it. The right answer has the 10 cards of the workspace closest to the question's vector, and the cards that wait for the card, which only the graph knows. That's 14 or 15 cards. The row prints `share of the right things recalled`, an average over the questions, and how many cards an answer had, because a longer answer finds more. The card itself has to be in every answer, or there's no result.
+
+The goal for recall is a speed at the same quality or better, so compare a speed only with another one whose share is no higher.
+
+### Two that give no result
+
+That is the finding:
+
+- `access/many-shares-warden`: Warden reads at most 1,000 shares, so the list is wrong.
+- `recall/toolkit` in `pg`: fabriq's recall can't use the graph without FalkorDB.
+
+## What's checked
+
+For each timed answer, after its clock has stopped. "All" means every column that the row has, against the formulas or against what was sent.
+
+| Row | How many | Order | Whose | Values |
+|---|---|---|---|---|
+| `get`, `access/get-role` | The one card | One card has none | Workspace and ID | All |
+| `list`, `access/list`, `access/many-shares` | Yes | Yes | Workspace | All, and in `list` the person on each card |
+| `board` | Yes | Yes | Workspace and board | All |
+| `text` | Yes, each once | No (1) | Workspace and kind | All, and the word is in it |
+| `vector` | At most 10, each once, and exactly 10 in `tuned` | Yes | Workspace and site | The likeness. The search gives nothing else |
+| `graph` | Yes, exactly the right cards | No (2) | Workspace | All |
+| `recall` | No (3) | No (3) | Workspace | All, and the card itself is among them |
+| `access/folders` | Yes | Yes | By ID (4) | ID and name |
+| `write` | One new row | One row has none | Workspace (5) | Version at once, the rest after the half (5) |
+| `move` | One row | One row has none | The card's own ID (5) | Version at once, the lane, place and indexed columns after the half (5) |
+| `seen` | Exactly the one card in search and by vector | One card has none (2) | ID | The new title in search, the new edge in the graph, the vector. The indexed columns after the half (5) |
+| `live/delay` | The change that was made | Versions go up by one | ID and version | All |
+| `sensors` | At the end of the row (5) | Each reading has its time | Workspace and sensor (5) | Time and value (5) |
+| `hours` | Every hour | Yes | One sensor, so its averages say it | Hour and average |
+| `near` | Yes | Yes | By ID (4) | The distance |
+| `typing` | All 50 people got it, each counted once | Checked at the end (6) | The page, and who typed | The letter, and at the end the whole page |
+| `totals` | Every group once | No, the question doesn't ask for one | One workspace has all rows | Group, number of rows and sum |
+
+1. Which 20 cards come first is up to each engine's ranking, and the engines don't agree on one.
+2. The question asks for no order, and neither fabriq nor Cypher promises one. In `seen` other cards may wait for the same one, so there the graph only has to have the card.
+3. A recall may bring more than what was asked for and leave some out, and fabriq promises no order. So the share it found is printed, with the size of an answer. More than 1,000 cards or one twice is wrong.
+4. The answer has no workspace in it. The ID says which file or card it is, and only those of the right workspace are among the right answers.
+5. The answer of a write only has the ID and version. The rest is read from Postgres, for every row that was written, outside the time of any call. Readings give no answer at all.
+6. All 50 people type at the end of their own text, so there's no one order for the letters. All are an x, and the page has to have exactly as many as were typed.
+
+These rows have no single timed answers:
+
+| Row | What's checked in a round |
+|---|---|
+| `behind` | The same as `move`, for every write of the burst |
+| `live/clients` | Every view starts with the right 50 cards of its board, in order, all columns. Everybody on the board gets the change, all columns |
+| `idle/tenants`, `tenant/shared`, `start`, `restart` | The first card of a new tenant reads back as it was written, all columns. After `restart`, every write that was acknowledged is there |
+| `tenant/schema`, `tenant/database` | The tenant is ready and has tables of its own |
+| `idle/memory` | Nothing. It asks fabriq for nothing |
+| `correct/...` | What the test is about. They aren't timed |
+
+## What fabriq can't do
+
+| Row | Why it isn't here |
+|---|---|
+| Reading with everything logged, one read that waits for its log entry, logging against a build without it | fabriq doesn't log reads |
+| Writing with `edits` on, against off | It has no such setting |
+| May I move this folder, or add someone to this team | It has no such question |
+| The rows for agents | It doesn't run agents. Piece 11.17 measures them |
+| Typing together in `pg` | Its live fan-out for documents needs Redis |
+| Average per hour with its own function | `RangeQuery.Bucket` isn't built, so `hours` uses SQL |
+| Totals through fabriq | It writes to ClickHouse but can't ask it anything, so `totals` asks the databases directly |
+
+Files get correctness tests in the plan and no speed goal, so they aren't here either.
+
+## What isn't fair on this machine
+
+- `get/network` doesn't leave its container. The client and fabriq's server are two programs that talk over the container's own loopback. That has the cost of gRPC in it and not the cost of a network.
+- The plan wants a server with Linux. Here, containers run in a virtual machine on a Mac. Flushing to disk goes through that, so compare writes only with Lotaki running in the same place.
+- The round with four times more data than memory isn't here. The virtual machine shares its memory with the Mac, which keeps files in memory too, so you'd measure that.
+- Killing a container isn't pulling the plug. What Linux still had to put on the disk gets there.
+- 10,000 idle tenants don't fit in `full`. Each has an index in Elasticsearch and more than a megabyte in FalkorDB. It adds 500 and gives bytes a tenant.
+- The 10,000 live clients are channels in one program, without 10,000 network connections.
+- fabriq runs from the checkout. The plan wants a released version, so check out a release tag before the run that counts. The file says which commit it was and whether it was clean.
+
+## Limits of this tool
+
+- `move` goes through all cards outside the largest workspace and then starts again, and `seen` through cards that only it changes. Both read a card's old place from Postgres before each half, not from what they wrote themselves.
+- There are 40 questions of each kind. That gives 36 different lists for `list`, and only 8 for `access/list-warden` and `access/list-everything`, because those ask by kind alone. They repeat thousands of times, so all they need is in memory, for fabriq and for Lotaki.
+- `idle/memory` depends on `-memory`. Postgres uses a quarter of its share for `shared_buffers` and keeps what it has read there. At the small size that was 145 of its 170 MB. Compare it only with Lotaki after the same rows, with the same `-memory`.
+- `start` waits for the tables that fabriq and the task board need. Warden's tables aren't in it, because fabriq works without Warden.
+- `write/spread` takes the 100 workspaces in turn. At the small size there are only 10.
+- fabriq runs with one worker. More wouldn't help here, because one relay leads and each projection goes through its events in order.
+- Rows that only add comments drop the backlog of the relay between rounds. Search and the graph have no use for comments, and catching up takes far longer than writing. `behind` measures that on its own.
+- In `full`, fabriq's graph writer can panic when FalkorDB goes away in `restart`. The tool then starts that part again, the way a service manager would start fabriq again.
+- Checking an answer isn't part of the latency, but the next call waits for it, and checking uses the cores that fabriq runs on. So the throughput of the closed half is lower than it could be. That's little for most rows and a lot for reads that take microseconds, like `get/local-cache/hot`. Measure Lotaki with the same checks.
+- A steady call that starts late because of a check counts the wait too, so at a high rate the check is in the latency of the fastest reads.
+
+## The data
+
+Everything comes from the seed 20261229, so it's the same every time. To write it to files, for the Rust program or to look at:
+
+```bash
+go run . data -size full -out ~/lotaki-data          # about 1.2 GB
+go run . data -size full -out ~/lotaki-data -facts   # with the 100 million rows for totals, 2 GB more
+```
+
+| Size | Workspaces | Cards | In the largest workspace | Facts |
+|---|---|---|---|---|
+| `small` | 10 | 5,000 | 3,200 | 200,000 |
+| `middle` | 100 | 100,000 | 40,000 | 10 million |
+| `full` | 1,000 | 1 million | 200,000 | 100 million |
+
+The formats:
+
+- **Tables** are CSV as in RFC 4180, in UTF-8, with a line of names first. An empty field means there's no value.
+- **Vectors** are in `vectors.f32`: 768 numbers for each card of workspace 0, in the order of the cards, as 32-bit little-endian floats with nothing between them. `question_vectors.f32` has one for each question, and `recall_vectors.f32` one for each question of recall.
+- **Questions and right answers** are in `questions.json`.
+- **`manifest.json`** has the sizes, and the rows, bytes and SHA-256 of every file.
+
+Read the files in Rust, and don't work the values out again. Logarithms and cosines can differ in the last digit between languages, and then the vectors do too.
+
+If you do want the formulas, they're in `internal/data/data.go`. Random number `k` of row `i` in stream `s` is `mix(mix(mix(seed + s*g) + i*g) + k*g)`, where `g` is `0x9e3779b97f4a7c15` and `mix` is the last step of SplitMix64. Everything wraps at 64 bits. A fraction is the top 53 bits divided by 2^53.
+
+The cards that the `get` rows read aren't in the files, because there's no end to them. Call `n` of a row, counted from 0 through the warm-up and all rounds, reads this card of workspace 0, which has `C` cards:
+
+| Rows | Card |
+|---|---|
+| `get/plain`, `get/network`, `access/get-role` | `mix(n) mod C` |
+| `.../cold` | `n * 7919 mod C`, and at most `C` calls in a half |
+| `.../hot` | `(mix(n) mod 200) * 7919 mod C` |
+
+The other reading rows go through their questions in order and start again after the last one. `board` takes `mix(mix(mix(seed + 8*g) + n*g) + g) mod B` of the `B` boards.
+
+## Containers
+
+Every container and the network start with `lotaki-bench-fabriq-`, every container has the label `lotaki.bench=fabriq`, and `clean` never touches one without both. A run removes its own at the end unless you use `-keep`. If one was interrupted, use `go run . clean`.
+
+Only one run measures at a time, wherever fabriq runs in it. While it does, `clean` refuses to work. `go run . clean -running` removes the containers anyway, and ends that run.
+
+## Tests
+
+```bash
+go test ./...       # needs Docker running, but starts no containers
+./cover.sh all      # tests and small runs together, about 20 minutes on a quiet machine
+```
+
+Most of this tool only does something with fabriq's containers running, so coverage counts the tests and small runs together. It reaches every statement: 2,949 of 2,949. The tests alone reach 2,400. The rest logs in to Postgres or Redis, starts and kills containers, or runs in a program that gets killed. Go doesn't count branches.
+
+The checks of the answers are functions of their own, and the tests give each of them wrong answers. Most rows also run as a whole against a stand-in for all the engines. It makes one mistake at a time, and the row mustn't have a number then, or it's slow in one place, and the tests look whether that's in the time. The SHA-256 of every data file at the small size is pinned, so you'll notice when a formula changes.

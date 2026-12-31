@@ -1,0 +1,27 @@
+[data-share~='tables'] {
+  .vl .cho,
+  .vl.sealed {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .vl.sealed,
+  .vl.none {
+    color: var(--mute);
+  }
+  .vl.sealed .i {
+    width: 13px;
+    height: 13px;
+  }
+  .set {
+    display: inline-flex;
+    gap: 5px;
+  }
+  .set span {
+    padding: 0 7px;
+    font-size: 13.5px;
+    --lh: 22px;
+    background: var(--wash2);
+    border-radius: 4px;
+  }
+}

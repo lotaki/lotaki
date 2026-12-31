@@ -1,0 +1,802 @@
+/*
+ * A Fumadocs theme that looks like the Lotaki site: charcoal and paper, ruled boxes, and an index
+ * with small squares. Import it after `fumadocs-ui/css/preset.css`.
+ */
+@theme {
+  --color-fd-background: #f3f0e7;
+  --color-fd-foreground: #1b1917;
+  --color-fd-muted: #e9e5da;
+  --color-fd-muted-foreground: #5d574d;
+  --color-fd-popover: #faf8f2;
+  --color-fd-popover-foreground: #1b1917;
+  --color-fd-card: #faf8f2;
+  --color-fd-card-foreground: #1b1917;
+  --color-fd-border: #1b191724;
+  --color-fd-primary: #0b5c52;
+  --color-fd-primary-foreground: #faf8f2;
+  --color-fd-secondary: #e9e5da;
+  --color-fd-secondary-foreground: #1b1917;
+  --color-fd-accent: #e4dfd2;
+  --color-fd-accent-foreground: #1b1917;
+  --color-fd-ring: #0b5c52;
+
+  /* nothing on the site is smaller than 13px or very round */
+  --text-xs: 13px;
+  --radius-lg: 7px;
+  --radius-xl: 7px;
+  --radius-2xl: 7px;
+}
+
+.dark {
+  --color-fd-background: #1d1d1c;
+  --color-fd-foreground: #f3f1ea;
+  --color-fd-muted: #161616;
+  --color-fd-muted-foreground: #a6a49d;
+  --color-fd-popover: #161616;
+  --color-fd-popover-foreground: #f3f1ea;
+  --color-fd-card: #161616;
+  --color-fd-card-foreground: #f3f1ea;
+  --color-fd-border: #ffffff1f;
+  --color-fd-primary: #86d3c6;
+  --color-fd-primary-foreground: #08211e;
+  --color-fd-secondary: #2a2a29;
+  --color-fd-secondary-foreground: #f3f1ea;
+  --color-fd-accent: #2a2a29;
+  --color-fd-accent-foreground: #f3f1ea;
+  --color-fd-ring: #86d3c6;
+}
+
+[data-square] {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: var(--color-fd-foreground);
+}
+
+html:not(.dark) [data-square] {
+  filter: brightness(0.72) saturate(1.4);
+}
+
+#nd-docs-layout {
+  --fd-banner-height: 78px;
+  --fd-layout-width: 1440px;
+  --gap: clamp(16px, 2.8vw, 40px);
+  padding-top: var(--fd-banner-height);
+  -webkit-font-smoothing: antialiased;
+
+  :focus-visible {
+    outline: 2px solid var(--color-fd-ring);
+    outline-offset: 3px;
+  }
+}
+html:has(#nd-docs-layout) {
+  scroll-padding-top: 0;
+}
+
+/* ---------- the bar across the top ---------- */
+
+#lotaki-bar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 30;
+  background: var(--color-fd-background);
+  border-bottom: 1px solid var(--color-fd-border);
+  /* the page keeps room for a scrollbar, and so does this */
+  scrollbar-gutter: stable;
+
+  nav {
+    display: flex;
+    align-items: center;
+    gap: 26px;
+    height: calc(var(--fd-banner-height) - 1px);
+    max-width: 1440px;
+    margin-inline: auto;
+    padding-inline: var(--gap);
+    font-size: 15px;
+  }
+  a,
+  button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+  }
+  a:hover,
+  [data-site-link][aria-current] {
+    color: var(--color-fd-primary);
+  }
+  [data-brand] {
+    gap: 11px;
+    font-size: 19px;
+    font-weight: 550;
+    letter-spacing: -0.03em;
+
+    svg {
+      width: 30px;
+      height: 30px;
+    }
+  }
+  [data-stage] {
+    margin-right: auto;
+    margin-left: -8px;
+    padding-left: 18px;
+    border-left: 1px solid var(--color-fd-border);
+    line-height: 20px;
+    color: var(--color-fd-muted-foreground);
+  }
+  [data-search-full] {
+    width: 210px;
+    padding-inline: 12px 8px;
+    font-size: 15px;
+    background: var(--color-fd-card);
+  }
+  [data-search] {
+    display: none;
+
+    svg {
+      width: 20px;
+      height: 20px;
+    }
+  }
+  /* the switch is one button, so the whole of it is the target */
+  [data-theme-toggle] {
+    justify-content: center;
+    padding: 0;
+    border: 0;
+
+    svg {
+      display: none;
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      background: none;
+    }
+    svg:last-child {
+      display: block;
+    }
+  }
+  [aria-controls='nd-sidebar-mobile'] {
+    display: none;
+    place-items: center;
+    border: 1px solid var(--color-fd-border);
+    border-radius: 7px;
+
+    svg {
+      width: 20px;
+      height: 20px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+    }
+  }
+}
+.dark #lotaki-bar [data-theme-toggle] svg {
+  display: block;
+}
+.dark #lotaki-bar [data-theme-toggle] svg:last-child {
+  display: none;
+}
+
+/* ---------- the index at the side ---------- */
+
+#nd-sidebar {
+  background: none;
+  font-size: 15px;
+}
+#nd-sidebar,
+#nd-sidebar-mobile {
+  [data-site-links] {
+    display: none;
+    flex-direction: column;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--color-fd-border);
+  }
+  [data-site-link] {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding-inline: 8px;
+  }
+  /* what a group is called */
+  p {
+    margin: 22px 0 2px;
+    padding-inline: 8px !important;
+    font-size: 14px;
+    color: var(--color-fd-muted-foreground);
+  }
+  a[data-active] {
+    gap: 11px;
+    min-height: 36px;
+    padding: 6px 8px !important;
+    line-height: 1.35;
+    color: var(--color-fd-muted-foreground);
+    background: none;
+    border-radius: 4px;
+  }
+  a[data-active]:hover,
+  a[data-active='true'] {
+    color: var(--color-fd-foreground);
+  }
+  a[data-active='true'] {
+    background: var(--color-fd-accent);
+  }
+  a [data-square] {
+    transform: scale(0.45);
+    transition: transform 0.25s;
+  }
+  a:hover [data-square],
+  a[data-active='true'] [data-square] {
+    transform: none;
+  }
+}
+
+/* ---------- a page ---------- */
+
+#nd-page:focus {
+  outline: none;
+}
+#nd-page {
+  gap: 0;
+
+  [data-page-head] {
+    padding-bottom: clamp(28px, 3vw, 44px);
+
+    > p {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-height: 44px;
+      margin-bottom: 14px;
+      font-size: 15px;
+      color: var(--color-fd-muted-foreground);
+    }
+    button {
+      min-height: 44px;
+      margin-left: auto;
+      padding-inline: 14px;
+      font-size: 14px;
+      background: none;
+      border: 1px solid var(--color-fd-border);
+    }
+    button:hover {
+      background: var(--color-fd-accent);
+    }
+  }
+  h1 {
+    font-size: clamp(30px, 2.7vw, 40px);
+    font-weight: 450;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+
+    span {
+      display: block;
+      color: var(--color-fd-muted-foreground);
+    }
+  }
+}
+
+#nd-page > .prose {
+  font-size: 16.5px;
+  line-height: 1.68;
+  color: var(--color-fd-foreground);
+
+  p,
+  li {
+    max-width: 72ch;
+    text-wrap: pretty;
+  }
+  h2,
+  h3,
+  h4 {
+    font-weight: 500;
+    line-height: 1.25;
+    letter-spacing: -0.018em;
+    /* below the bar, and below the page index on small screens */
+    scroll-margin-top: calc(var(--fd-banner-height) + var(--fd-toc-popover-height, 0px) + 26px);
+  }
+  h2 {
+    margin: 56px 0 16px;
+    padding-top: 26px;
+    border-top: 1px solid var(--color-fd-border);
+    font-size: 25px;
+    font-weight: 450;
+  }
+  h3 {
+    margin: 40px 0 10px;
+    font-size: 19px;
+  }
+  h4 {
+    margin: 28px 0 8px;
+    font-size: 16.5px;
+  }
+  a:not([data-card]) {
+    font-weight: inherit;
+    text-decoration: underline;
+    text-decoration-color: var(--color-fd-primary);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 4px;
+  }
+  a:not([data-card]):hover {
+    color: var(--color-fd-primary);
+    opacity: 1;
+  }
+  strong {
+    font-weight: 600;
+  }
+  ul > li::marker {
+    color: var(--color-fd-primary);
+  }
+  :not(pre) > code {
+    padding: 2px 5px;
+    font-size: max(13px, 0.86em);
+    font-weight: 400;
+    background: var(--color-fd-muted);
+    border: 1px solid var(--color-fd-border);
+    border-radius: 4px;
+    overflow-wrap: anywhere;
+  }
+
+  /* how far along a document is, in a ruled box before the text starts */
+  [data-status] {
+    position: relative;
+    max-width: none;
+    margin: 0 0 30px;
+    padding: 18px 22px 20px 212px;
+    border: 1px solid var(--color-fd-border);
+    font-size: 15px;
+    line-height: 1.55;
+    min-height: 84px;
+    color: var(--color-fd-muted-foreground);
+    text-wrap: wrap;
+  }
+  [data-status]::before {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    left: 190px;
+    border-left: 1px solid var(--color-fd-border);
+  }
+  [data-status-part] {
+    position: absolute;
+    top: 42px;
+    left: 22px;
+    max-width: 150px;
+  }
+  [data-status-hidden] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* the draft comes second, after a hidden "Status: " */
+  [data-status-part]:nth-child(2) {
+    top: 18px;
+    color: var(--color-fd-foreground);
+    text-transform: capitalize;
+  }
+  [data-status-part]:first-child {
+    position: static;
+    display: block;
+    max-width: none;
+    color: var(--color-fd-foreground);
+  }
+  [data-status]:has([data-status-part]:first-child) {
+    min-height: 0;
+    padding-left: 22px;
+  }
+  [data-status]:has([data-status-part]:first-child)::before {
+    display: none;
+  }
+
+  /* tables are ruled boxes too */
+  div:has(> table) {
+    margin: 26px 0 30px;
+    border: 1px solid var(--color-fd-border);
+  }
+  table {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    font-size: 15px;
+    line-height: 1.5;
+    white-space: normal;
+  }
+  th,
+  td {
+    min-width: 110px;
+    padding: 11px 16px;
+    text-align: left;
+    vertical-align: top;
+    border: 0;
+    border-left: 1px solid var(--color-fd-border);
+    overflow-wrap: break-word;
+  }
+  th:first-child,
+  td:first-child {
+    border-left: 0;
+  }
+  th {
+    font-weight: 400;
+    color: var(--color-fd-muted-foreground);
+    background: var(--color-fd-muted);
+  }
+  td {
+    border-top: 1px solid var(--color-fd-border);
+  }
+
+  figure.shiki {
+    margin: 24px 0 28px;
+    border-radius: 0;
+    background: var(--color-fd-card);
+  }
+  figure.shiki pre {
+    font-size: 13.5px;
+    line-height: 1.75;
+  }
+  /* a document that can't be a page like the others */
+  [data-as-written] {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* previous and next */
+#nd-page > div:last-child:not(.prose) {
+  margin-top: 72px;
+  gap: 0;
+  border: 1px solid var(--color-fd-border);
+
+  > a {
+    padding: 20px 22px;
+    border: 0;
+    border-radius: 0;
+    font-size: 15px;
+  }
+  > a + a {
+    border-left: 1px solid var(--color-fd-border);
+  }
+}
+
+/* what's on this page */
+:is(#nd-toc, [data-toc-popover]) code {
+  font-size: 13px;
+}
+#nd-toc {
+  h3 {
+    margin-bottom: 4px;
+    font-size: 14px;
+  }
+  h3 svg {
+    display: none;
+  }
+}
+
+/* ---------- the front page ---------- */
+
+#nd-page[data-front] {
+  max-width: none;
+  padding-inline: var(--gap);
+}
+[data-front-head] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 24px;
+  min-height: 400px;
+
+  [data-relief] {
+    position: relative;
+  }
+  canvas {
+    position: absolute;
+    inset: -40px 0 0 -40px;
+    width: calc(100% + 60px);
+    height: calc(100% + 60px);
+    pointer-events: none;
+  }
+  button {
+    position: absolute;
+    right: 0;
+    bottom: 6px;
+    min-height: 44px;
+    padding-inline: 14px;
+    font-size: 14px;
+    border: 1px solid var(--color-fd-border);
+    border-radius: 7px;
+    background: var(--color-fd-background);
+    cursor: pointer;
+  }
+  button:hover {
+    background: var(--color-fd-accent);
+  }
+}
+[data-shelf] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.6fr);
+  gap: 20px 40px;
+  margin-top: 64px;
+
+  h2 {
+    font-size: 21px;
+    font-weight: 450;
+    letter-spacing: -0.018em;
+    line-height: 1.3;
+  }
+  p {
+    margin-top: 6px;
+    max-width: 30ch;
+    font-size: 15px;
+    line-height: 1.5;
+    color: var(--color-fd-muted-foreground);
+  }
+  ul {
+    border: 1px solid var(--color-fd-border);
+  }
+  li + li {
+    border-top: 1px solid var(--color-fd-border);
+  }
+  a {
+    display: grid;
+    grid-template-columns: 7px minmax(0, 1fr) minmax(0, 1.45fr) 84px;
+    gap: 4px 14px;
+    align-items: baseline;
+    padding: 17px 20px;
+    font-size: 15px;
+    line-height: 1.45;
+    transition: background 0.2s;
+  }
+  a:hover {
+    background: var(--color-fd-card);
+  }
+  a:focus-visible {
+    outline-offset: -2px;
+  }
+  [data-square] {
+    align-self: start;
+    margin-top: 7px;
+  }
+  b {
+    font-size: 16px;
+    font-weight: 500;
+  }
+  a > span:not([data-square]),
+  small {
+    color: var(--color-fd-muted-foreground);
+  }
+  small {
+    font-size: 14px;
+    text-align: right;
+  }
+  small::first-letter {
+    text-transform: uppercase;
+  }
+}
+/* the pale panel every Lotaki page ends on */
+[data-first-read] {
+  margin-top: 80px;
+  padding: clamp(24px, 3.4vw, 48px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 28px 60px;
+  background: #e9e5da;
+  color: #161412;
+
+  h2 {
+    font-size: clamp(24px, 2.2vw, 30px);
+    font-weight: 450;
+    letter-spacing: -0.025em;
+    line-height: 1.18;
+  }
+  h2 span {
+    display: block;
+    color: #5d574d;
+  }
+  li + li {
+    border-top: 1px solid #0002;
+  }
+  a {
+    display: block;
+    padding-block: 16px;
+  }
+  li:first-child a {
+    padding-top: 2px;
+  }
+  a:hover b {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  b {
+    font-size: 18px;
+    font-weight: 500;
+  }
+  a span {
+    display: block;
+    margin-top: 2px;
+    font-size: 15px;
+    color: #5d574d;
+  }
+  #nd-docs-layout & :focus-visible {
+    outline-color: #0b5c52;
+  }
+}
+/* on paper the pale panel would disappear */
+html:not(.dark) [data-first-read] {
+  background: #ddd7c7;
+}
+
+/* ---------- search ---------- */
+
+#fd-search-list code {
+  font-size: 13px;
+}
+
+/* ---------- room for a finger ---------- */
+
+@media (max-width: 1279px), (pointer: coarse) {
+  :is(#nd-sidebar, #nd-sidebar-mobile) a[data-active] {
+    min-height: 44px;
+  }
+  [data-toc-popover],
+  [data-toc-popover] button {
+    height: 44px;
+  }
+  :is(#nd-toc, [data-toc-popover]) a {
+    min-height: 44px;
+    padding-block: 11px;
+  }
+  #nd-docs-layout {
+    /* the button that copies a link only shows when you point at it, which a finger can't do */
+    .prose :is(h2, h3, h4, h5, h6) button {
+      display: none;
+    }
+    figure.shiki button {
+      width: 44px;
+      height: 44px;
+      margin: -10px -6px;
+    }
+  }
+  #fd-search-dialog-content :is(input, button, [role='option']) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* a heading links to itself */
+  #nd-page > .prose :is(h1, h2, h3, h4, h5, h6) > a {
+    display: inline-block;
+    min-width: 44px;
+    padding-block: 12px;
+    margin-block: -12px;
+  }
+}
+
+/* ---------- smaller screens ---------- */
+
+@media (max-width: 1180px) {
+  #lotaki-bar [data-site-link] {
+    display: none;
+  }
+  :is(#nd-sidebar, #nd-sidebar-mobile) [data-site-links] {
+    display: flex;
+  }
+  [data-shelf] {
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 52px;
+
+    p {
+      max-width: none;
+    }
+  }
+}
+@media (max-width: 980px) {
+  [data-front-head] {
+    grid-template-columns: minmax(0, 1fr);
+
+    [data-relief] {
+      height: clamp(240px, 60vw, 360px);
+    }
+    canvas {
+      inset: -10px 0 0 -10px;
+      width: calc(100% + 20px);
+      height: calc(100% + 20px);
+    }
+  }
+}
+@media (max-width: 767px) {
+  #nd-docs-layout {
+    --fd-banner-height: 66px;
+  }
+  #lotaki-bar {
+    nav {
+      gap: 6px;
+    }
+    [data-brand] {
+      margin-right: auto;
+    }
+    [data-stage] {
+      display: none;
+    }
+    [data-search-full] {
+      display: none;
+    }
+    [data-search] {
+      display: inline-flex;
+    }
+    [aria-controls='nd-sidebar-mobile'] {
+      display: grid;
+    }
+  }
+  #nd-sidebar-mobile {
+    font-size: 16px;
+
+    button {
+      min-width: 44px;
+      min-height: 44px;
+      justify-content: center;
+    }
+  }
+  #nd-page > .prose {
+    [data-status] {
+      padding: 16px 18px 18px;
+    }
+    [data-status]::before {
+      display: none;
+    }
+    [data-status-part] {
+      position: static;
+      display: inline-block;
+      max-width: none;
+      margin: 0 14px 6px 0;
+    }
+    /* what follows the date starts on its own line */
+    [data-status-part]:nth-child(4) + [data-status-hidden] {
+      position: static;
+      display: block;
+      width: 100%;
+      height: 0;
+    }
+    /* a wide table scrolls, which beats columns of one word */
+    table {
+      width: max-content;
+      min-width: 100%;
+    }
+    td {
+      max-width: 270px;
+    }
+    h2 {
+      margin-top: 48px;
+      font-size: 23px;
+    }
+  }
+  #nd-page > div:last-child:not(.prose) > a + a {
+    border-top: 1px solid var(--color-fd-border);
+    border-left: 0;
+  }
+  [data-shelf] a {
+    grid-template-columns: 7px minmax(0, 1fr) auto;
+
+    > span:not([data-square]) {
+      grid-column: 2 / -1;
+      grid-row: 2;
+    }
+  }
+  [data-first-read] {
+    grid-template-columns: minmax(0, 1fr);
+    margin-inline: calc(-1 * var(--gap));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* there's no motion to pause */
+  [data-relief] button {
+    display: none;
+  }
+  #nd-docs-layout * {
+    transition: none !important;
+  }
+}

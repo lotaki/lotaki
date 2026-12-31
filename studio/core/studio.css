@@ -1,0 +1,2924 @@
+/*
+ * The look of Studio, and the classes any screen may use. The names are the ones the website uses, so a
+ * screen can move here with its markup. A plugin's own styles go in its folder, inside
+ * [data-plugin='its-id'] { }.
+ */
+/* the lines of an icon. Each of them counts as 1 long, whatever its size */
+@keyframes run {
+  to {
+    stroke-dashoffset: -1;
+  }
+}
+@keyframes shimmer {
+  from {
+    stroke-dashoffset: 0.4;
+  }
+  70%,
+  to {
+    stroke-dashoffset: -1.1;
+  }
+}
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1.1;
+  }
+}
+@keyframes pulse {
+  from {
+    opacity: 0.9;
+  }
+  70%,
+  to {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+@keyframes shake {
+  20%,
+  60% {
+    transform: translateX(-2px);
+  }
+  40%,
+  80% {
+    transform: translateX(2px);
+  }
+}
+@keyframes tip {
+  from {
+    opacity: 0;
+  }
+}
+body {
+  margin: 0;
+}
+.studio {
+  & {
+    --mono: var(--font-jetbrains), ui-monospace, monospace;
+    --side: clamp(16px, round(2.4vw, 1px), 36px);
+    /* how tall a button or a field is: enough for a finger, and lower when there's a mouse */
+    --h: 44px;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--ink);
+    /*
+     * How high a line of text is. It's always a whole number of pixels, so the lines and the boxes under it
+     * are never between two. Say `--lh: 1.4em` where you would say `line-height: 1.4`.
+     */
+    --lh: 1.5em;
+    font:
+      17px/round(var(--lh), 1px) var(--font-instrument),
+      system-ui,
+      sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  @media (pointer: fine) {
+    & {
+      --h: 36px;
+    }
+  }
+  * {
+    line-height: round(var(--lh), 1px);
+    box-sizing: border-box;
+    min-width: 0;
+    scrollbar-width: none;
+  }
+  h1,
+  h2,
+  h3,
+  p,
+  ul,
+  ol,
+  pre,
+  dl,
+  dd {
+    margin: 0;
+    padding: 0;
+  }
+  ul,
+  ol {
+    list-style: none;
+  }
+  h1,
+  h2 {
+    font-weight: 450;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  a {
+    color: inherit;
+    text-underline-offset: 4px;
+    text-decoration-color: var(--line2);
+  }
+  button,
+  input,
+  textarea {
+    font: inherit;
+    line-height: round(var(--lh), 1px);
+    color: inherit;
+  }
+  button {
+    cursor: pointer;
+    border: 0;
+    background: none;
+    padding: 0;
+    text-align: inherit;
+  }
+  code,
+  pre {
+    font-family: var(--mono);
+    font-size: 13.5px;
+  }
+  pre {
+    overflow-x: auto;
+    padding: 18px 20px;
+    --lh: 1.75em;
+  }
+  pre b {
+    font-weight: 400;
+    color: var(--water);
+  }
+  pre i {
+    font-style: normal;
+    color: var(--mute);
+  }
+  pre u {
+    text-decoration: none;
+    color: var(--clay);
+  }
+  /* code in its colours: a comment, a word of the language, a text, and a type or a parameter */
+  :is(pre, code) .no {
+    color: var(--mute);
+  }
+  :is(pre, code) .wo {
+    color: var(--water);
+  }
+  :is(pre, code) .va {
+    color: var(--sand);
+  }
+  :is(pre, code) .pa {
+    color: var(--plum);
+  }
+  kbd {
+    font: 13px var(--mono);
+    color: var(--mute);
+  }
+  :focus-visible {
+    outline: 2px solid var(--water);
+    outline-offset: 3px;
+  }
+  main:focus {
+    outline: 0;
+  }
+
+  /* small things */
+  .mu {
+    color: var(--mute);
+  }
+  .i {
+    width: 18px;
+    height: 18px;
+    flex: none;
+    display: block;
+  }
+  /* an icon that moves is drawn twice: how it stays, and on top the lines that move */
+  .mvs {
+    overflow: visible;
+  }
+  .mvl {
+    color: var(--mv, currentColor);
+  }
+  [data-moves='run'] > :first-child {
+    opacity: 0.28;
+  }
+  [data-moves='run'] .mvl {
+    stroke-dasharray: 0.3 0.7;
+    animation: run var(--pace, 1.1s) linear infinite;
+  }
+  [data-moves='shimmer'] .mvl {
+    stroke-dasharray: 0.24 2;
+    animation: shimmer var(--pace, 2.2s) ease-in-out infinite;
+  }
+  [data-moves='pulse'] {
+    color: var(--mv, currentColor);
+  }
+  [data-moves='pulse'] .mvl {
+    transform-origin: 12px 12px;
+    animation: pulse var(--pace, 2s) ease-out infinite;
+  }
+  :is([data-moves='draw'], [data-moves='shake']) > :first-child {
+    opacity: 0.18;
+  }
+  :is([data-moves='draw'], [data-moves='shake']) .mvl {
+    stroke-dasharray: 1.05 2;
+    animation: draw var(--pace, 0.6s) ease-out;
+  }
+  [data-moves='shake'] {
+    animation: shake 0.4s 0.45s;
+  }
+  .ln {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .from {
+    display: contents;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: var(--h);
+    padding: 0 15px;
+    border-radius: 7px;
+    background: var(--up);
+    border: 1px solid var(--line);
+    font-size: 14.5px;
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background 0.2s;
+  }
+  .btn .i {
+    width: 16px;
+    height: 16px;
+  }
+  .btn:hover {
+    background: var(--up2);
+  }
+  .btn.go {
+    background: var(--key);
+    color: var(--on-key);
+    border-color: var(--key);
+  }
+  .btn.go:hover {
+    background: var(--key2);
+  }
+  .btn:disabled {
+    cursor: default;
+    color: var(--mute);
+    background: none;
+    border-color: var(--line);
+  }
+  /* a button with only an icon, and its name */
+  .ib {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: var(--h);
+    height: var(--h);
+    padding: 0;
+    border-radius: 7px;
+    color: var(--mute);
+    transition:
+      color 0.2s,
+      background 0.2s;
+  }
+  .ib .i {
+    width: 17px;
+    height: 17px;
+  }
+  .ib:not(:disabled):hover {
+    color: var(--ink);
+    background: var(--wash2);
+  }
+  .ib:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  .btn.ib {
+    color: var(--ink);
+  }
+  .btn.go.ib,
+  .btn.go.ib:not(:disabled):hover {
+    color: var(--on-key);
+    background: var(--key);
+  }
+  .tip {
+    position: fixed;
+    z-index: 30;
+    translate: -50% -100%;
+    padding: 5px 10px;
+    border-radius: 6px;
+    background: var(--key);
+    color: var(--on-key);
+    font-size: 13.5px;
+    --lh: 1.35em;
+    white-space: nowrap;
+    pointer-events: none;
+    animation: tip 0.14s;
+  }
+  .tip.below {
+    translate: -50% 0;
+  }
+  .tip.right {
+    translate: 0 -50%;
+    width: max-content;
+    max-width: 250px;
+    white-space: normal;
+  }
+
+  /* a box that scrolls: no scrollbar, and an edge fades when there's more past it */
+  .sbx {
+    --more: 34px;
+    /* its own edges, and not the ones of a box around it */
+    --up1: 0px;
+    --down1: 0px;
+    --left1: 0px;
+    --right1: 0px;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .sbx > div {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    scroll-padding-block: 30px;
+  }
+  .sbx::after {
+    content: '';
+    position: absolute;
+    z-index: 3;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    --c1: var(--fade, var(--bg));
+    background:
+      linear-gradient(var(--c1), transparent) 0 var(--under, 0px),
+      linear-gradient(transparent, var(--c1)) 0 100%,
+      linear-gradient(90deg, var(--c1), transparent) var(--beside, 0px) 0,
+      linear-gradient(90deg, transparent, var(--c1)) 100% 0;
+    background-repeat: no-repeat;
+    background-size:
+      100% var(--up1, 0px),
+      100% var(--down1, 0px),
+      var(--left1, 0px) 100%,
+      var(--right1, 0px) 100%;
+    transition: background-size 0.2s;
+  }
+  .sbx[data-more~='up'] {
+    --up1: var(--more);
+  }
+  .sbx[data-more~='down'] {
+    --down1: var(--more);
+  }
+  .sbx[data-more~='left'] {
+    --left1: var(--more);
+  }
+  .sbx[data-more~='right'] {
+    --right1: var(--more);
+  }
+
+  /* the frame */
+  .app-shell {
+    display: grid;
+    grid-template-columns: 272px minmax(0, 1fr);
+    min-height: 100vh;
+    overflow-x: clip;
+  }
+  .stage {
+    padding: 0 var(--side) 48px;
+  }
+  .vw {
+    max-width: 1440px;
+    margin-inline: auto;
+  }
+  /* a page as tall as the window. What's in it scrolls by itself */
+  .fills .stage {
+    padding-bottom: 0;
+  }
+  .fills .vw {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 560px;
+    padding-bottom: 20px;
+  }
+  /* a page with the whole window. The heading is only there for a screen reader */
+  .full {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .full .rail,
+  .full .bars {
+    display: none;
+  }
+  .full .stage {
+    padding-inline: 14px;
+  }
+  .full .vw {
+    max-width: none;
+    padding-block: 12px 4px;
+  }
+  .full .hd1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .alone {
+    display: grid;
+    gap: 24px;
+    align-content: center;
+    justify-items: start;
+    min-height: 100vh;
+    padding: 24px clamp(20px, 8vw, 120px);
+  }
+  .skip {
+    position: absolute;
+    left: 14px;
+    top: -100px;
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 18px;
+    border-radius: 7px;
+    background: var(--key);
+    color: var(--on-key);
+    font-size: 15px;
+    white-space: nowrap;
+    z-index: 9;
+  }
+  .skip:focus {
+    top: 14px;
+  }
+  .rail {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    height: 100dvh;
+    background: var(--deep);
+    border-right: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    z-index: 8;
+  }
+  .rail :focus-visible {
+    outline-offset: -3px;
+  }
+  .rh {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px 10px 24px;
+  }
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-height: var(--h);
+    font-size: 18px;
+    font-weight: 550;
+    letter-spacing: -0.03em;
+  }
+  .logo svg {
+    flex: none;
+    width: 28px;
+    height: 28px;
+  }
+  /* only a phone has it */
+  .rg {
+    display: none;
+  }
+  .rs svg {
+    grid-area: 1/1;
+    transition:
+      opacity 0.15s,
+      scale 0.15s;
+  }
+  .rs svg:not(.i) {
+    display: none;
+    width: 25px;
+    height: 25px;
+  }
+  .rn {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 0 14px 14px;
+  }
+  /* only the pages scroll, so the lists of the scope can stick out */
+  .rn nav {
+    overflow-y: auto;
+  }
+
+  /* the scope: the tenant with what plugins put under it, and a list for each of them */
+  .scp {
+    flex: none;
+    position: relative;
+    z-index: 2;
+    margin-bottom: 6px;
+  }
+  .scp summary,
+  .scp button {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr) 15px;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    font-weight: 500;
+    font-size: 14.5px;
+    --lh: 1.25em;
+    overflow-wrap: anywhere;
+  }
+  /* one line, as high as a button */
+  .scp summary {
+    list-style: none;
+    grid-template-columns: 20px minmax(0, 1fr) 13px;
+    padding: 0 9px;
+    min-height: var(--h);
+    border: 1px solid var(--line2);
+    border-radius: 8px;
+    background: var(--pan);
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  .scp summary::-webkit-details-marker {
+    display: none;
+  }
+  .scp summary:hover,
+  .scp[open] summary {
+    background: var(--up);
+  }
+  .scp summary .tm {
+    width: 20px;
+    height: 20px;
+  }
+  .scp summary > .i {
+    width: 13px;
+    height: 13px;
+  }
+  .scp summary > span {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .scp summary :is(b, small) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* the tenant matters most, so the branch gives way first */
+  .scp summary b {
+    flex: none;
+    max-width: 65%;
+    font-weight: 500;
+  }
+  .scp summary small .i {
+    display: inline-block;
+    width: 13px;
+    height: 13px;
+    margin-right: 5px;
+    vertical-align: -2px;
+  }
+  .tm {
+    display: block;
+    width: 28px;
+    height: 28px;
+  }
+  /* each sheet lies on the one below it */
+  .tm path {
+    filter: drop-shadow(0 1px 1px var(--fall));
+  }
+  .scp small {
+    display: block;
+    color: var(--mute);
+    font-size: 13px;
+    font-weight: 400;
+  }
+  .scp button .i {
+    color: var(--water);
+  }
+  .scp > div {
+    --list: min(420px, 60dvh);
+    position: absolute;
+    inset: 0 auto auto calc(100% + 24px);
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 272px;
+    max-height: calc(100dvh - 140px);
+    overflow-y: auto;
+  }
+  .scp section {
+    min-width: 0;
+    padding: 5px;
+  }
+  .scp section + section {
+    border-left: 1px solid var(--line);
+  }
+  .scp .sbx > div {
+    max-height: var(--list);
+  }
+  .scp p {
+    padding: 6px 8px 5px;
+    font-size: 13px;
+    --lh: 1.4em;
+    color: var(--mute);
+  }
+  .scp p:last-child {
+    margin-top: 5px;
+    padding-top: 9px;
+    border-top: 1px solid var(--line);
+  }
+  .scp button {
+    padding: 5px 8px;
+    min-height: calc(var(--h) + 9px);
+    border-radius: 6px;
+  }
+  .scp button:hover,
+  .scp [aria-pressed='true'] {
+    background: var(--wash);
+  }
+  /* a scope that stopped working */
+  .bad {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px;
+    font-size: 13.5px;
+    --lh: 1.35em;
+    color: var(--clay);
+  }
+
+  /* the menu */
+  .fnd,
+  .rail li a {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    width: 100%;
+    min-height: var(--h);
+    padding: 0 12px;
+    border-radius: 7px;
+    text-decoration: none;
+    color: var(--mute);
+    font-size: 14.5px;
+    transition:
+      color 0.2s,
+      background 0.2s;
+  }
+  .fnd {
+    flex: none;
+  }
+  .fnd kbd {
+    margin-left: auto;
+  }
+  .fnd:hover,
+  .rail li a:hover {
+    color: var(--ink);
+  }
+  .rail li [aria-current] {
+    background: var(--up);
+    color: var(--ink);
+  }
+  .rail nav .i,
+  .fnd .i {
+    width: 17px;
+    height: 17px;
+  }
+  .rail nav h2 {
+    padding: 9px 12px 4px;
+    font-size: 13.5px;
+    font-weight: 400;
+    --lh: 1.3em;
+    letter-spacing: 0;
+    color: var(--mute);
+    overflow-wrap: anywhere;
+  }
+  .rail nav h2 span {
+    color: var(--ink);
+  }
+  .rail li small,
+  .rail li em {
+    flex: none;
+    min-width: 24px;
+    font-variant-numeric: tabular-nums;
+  }
+  .rail li small {
+    text-align: center;
+    font-size: 13.5px;
+    color: var(--mute);
+  }
+  .rail li em {
+    display: grid;
+    place-items: center;
+    height: 24px;
+    border-radius: 5px;
+    background: var(--sand2);
+    color: var(--on-sand);
+    font-size: 13px;
+    font-style: normal;
+    font-weight: 500;
+  }
+  .rail li a > span + * {
+    margin-left: auto;
+  }
+  .rf {
+    margin-top: auto;
+    padding: 16px 12px 0;
+    font-size: 13px;
+    --lh: 1.45em;
+    color: var(--mute);
+  }
+  /* the two buttons share a line, because the menu above them needs the height */
+  .rail .rf {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 12px;
+    padding-right: 0;
+  }
+  .rail .rf p {
+    flex: 1 0 100%;
+    padding-right: 12px;
+  }
+  .mo {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: var(--h);
+    font-size: 14px;
+    color: var(--mute);
+  }
+  .mo:hover {
+    color: var(--ink);
+  }
+  .mo .i {
+    width: 15px;
+    height: 15px;
+  }
+  /* the menu has these words, and on a phone the menu is closed */
+  .stage .rf {
+    display: none;
+  }
+  /* in a low window the menu needs the room, so the page has them. Zooming in makes a window low */
+  @media (min-width: 761px) and (max-height: 620px) {
+    .rail .rf p {
+      display: none;
+    }
+    .stage .rf {
+      display: block;
+    }
+  }
+
+  /* the line along the menu is a handle */
+  .grip {
+    position: absolute;
+    z-index: 1;
+    inset: 0 -7px 0 auto;
+    width: 13px;
+    display: grid;
+    place-items: center;
+    cursor: w-resize;
+    touch-action: none;
+  }
+  .slim .grip {
+    cursor: e-resize;
+  }
+  .grip::before {
+    content: '';
+    position: absolute;
+    inset: 0 6px;
+    background: var(--water);
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  .grip::after {
+    content: '';
+    position: relative;
+    width: 5px;
+    height: 34px;
+    border-radius: 3px;
+    background: var(--grip);
+    border: 1px solid var(--deep);
+    transition:
+      background 0.15s,
+      height 0.15s;
+  }
+  .grip:hover::before {
+    opacity: 0.7;
+  }
+  .grip:hover::after {
+    height: 48px;
+    background: var(--water);
+  }
+
+  /* folded: only the icons. A phone has no room for it, see small.css */
+  @media (min-width: 761px) {
+    .slim {
+      --w: max(var(--h), 40px);
+      grid-template-columns: calc(var(--w) + 25px) minmax(0, 1fr);
+    }
+    .slim .rh {
+      justify-content: center;
+      padding: 14px 0 10px;
+    }
+    /* the mark, until you point at it */
+    .slim .logo {
+      display: none;
+    }
+    .slim .rs {
+      width: var(--w);
+      height: var(--w);
+    }
+    .slim .rs svg:not(.i) {
+      display: block;
+    }
+    .slim .rs .i,
+    .slim .rs:is(:hover, :focus-visible) svg:not(.i) {
+      opacity: 0;
+      scale: 0.8;
+    }
+    .slim .rs:is(:hover, :focus-visible) .i {
+      opacity: 1;
+      scale: 1;
+    }
+    .slim .rn {
+      padding-inline: 12px;
+    }
+    /* a screen reader still gets the words */
+    .slim .rail :is(li a > span, li small, .fnd span, .mo span, .scp > summary > span, nav h2) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .slim .rail :is(.rf p, .fnd kbd, .scp > summary > .i) {
+      display: none;
+    }
+    .slim .scp:not([open], :hover) summary {
+      background: none;
+    }
+    .slim .scp summary .tm {
+      width: 26px;
+      height: 26px;
+    }
+    .slim .scp summary {
+      grid-template-columns: 26px;
+      justify-content: center;
+      padding: 0;
+      min-height: var(--w);
+      border-color: transparent;
+      border-radius: 7px;
+    }
+    /* in a branch, a dot on the tenant says so */
+    .slim .inb summary::after {
+      content: '';
+      position: absolute;
+      right: 4px;
+      bottom: 5px;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--ink);
+      box-shadow: 0 0 0 2px var(--deep);
+    }
+    .slim .rail :is(.fnd, li a) {
+      position: relative;
+      justify-content: center;
+      padding: 0;
+    }
+    /* the groups are a line apart, without their names */
+    .slim .rail nav section + section {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--line);
+    }
+    .slim .rail li em {
+      position: absolute;
+      top: 6px;
+      right: 7px;
+      min-width: 0;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      box-shadow: 0 0 0 2px var(--deep);
+      /* the number is in its tip */
+      color: transparent;
+      overflow: hidden;
+    }
+    .slim .rail .rf {
+      display: grid;
+      justify-items: center;
+      padding: 8px 0 0;
+    }
+    .slim .mo {
+      justify-content: center;
+      width: var(--w);
+    }
+  }
+
+  /* what a screen is made of */
+  .hd1 {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px 24px;
+    align-items: flex-start;
+    padding: clamp(24px, 3.4vw, 46px) 0 clamp(22px, 2.6vw, 36px);
+  }
+  /* what you can do stands together on the right */
+  .hd1 > h1 + * {
+    margin-left: auto;
+  }
+  .hd1 h1 {
+    flex: 1 1 300px;
+  }
+  .hd1 h1,
+  .alone h1 {
+    font-size: clamp(27px, 2.5vw, 36px);
+    --lh: 1.18em;
+    max-width: 22em;
+  }
+  h1 span {
+    color: var(--mute);
+  }
+  .win {
+    --fade: var(--pan);
+    position: relative;
+    background: var(--pan);
+    border: 1px solid var(--line);
+    font-size: 15px;
+    --lh: 1.4em;
+  }
+  .wh {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 54px;
+    padding: 8px 22px;
+    border-bottom: 1px solid var(--line);
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: 0;
+  }
+  .nt {
+    padding: 16px 22px;
+  }
+  .emp {
+    border: 1px solid var(--line);
+    background: var(--pan);
+    padding: 24px 22px;
+    font-size: 15px;
+    color: var(--mute);
+  }
+  /* an icon that says how it went, in front of the first line */
+  :is(.emp, .said > span):has(> .mvs) {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr);
+    gap: 10px;
+    align-items: start;
+  }
+  :is(.emp, .said > span) > .mvs {
+    margin-top: calc((round(1.4em, 1px) - 18px) / 2);
+  }
+  .crash.emp > .mvs {
+    grid-row: 1 / 3;
+  }
+  .win .emp {
+    border: 0;
+  }
+  .crash {
+    display: grid;
+    gap: 16px;
+    justify-items: start;
+  }
+  .fg table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .fg th,
+  .fg td {
+    padding: 10px 12px;
+    border-top: 1px solid var(--line);
+    text-align: left;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    height: 54px;
+  }
+  .fg thead th {
+    color: var(--mute);
+    font-size: 14px;
+    border-top: 0;
+    height: 42px;
+  }
+  .fg tr > :first-child {
+    padding-left: 22px;
+  }
+  .fg tr > :last-child {
+    padding-right: 22px;
+  }
+  :is(.fg, .lks, .bdh p) .lk {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--h);
+    min-width: var(--h);
+  }
+  .fg s {
+    color: var(--mute);
+  }
+  .fg .ids td:first-child {
+    font: 14px var(--mono);
+    white-space: nowrap;
+  }
+  .fg .act td:last-child {
+    text-align: right;
+  }
+  .sw {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr);
+    gap: 14px;
+    align-items: center;
+    min-height: 62px;
+    padding: 12px 22px;
+    border-top: 1px solid var(--line);
+    cursor: pointer;
+    font-size: 15px;
+    --lh: 1.35em;
+  }
+  .wh + .sw,
+  .wh + .from > .sw:first-child {
+    border-top: 0;
+  }
+  .sw:hover {
+    background: var(--wash);
+  }
+  /* a tick with words next to it, or on its own in a table */
+  :is(.sw, .tk) input {
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    border: 1.5px solid var(--line3);
+    border-radius: 4px;
+    display: grid;
+    place-items: center;
+    cursor: inherit;
+  }
+  :is(.sw, .tk) input:checked {
+    background: var(--key);
+    border-color: var(--key);
+  }
+  :is(.sw, .tk) input:checked::after {
+    content: '';
+    box-sizing: content-box;
+    width: 5px;
+    height: 10px;
+    border: solid var(--on-key);
+    border-width: 0 2px 2px 0;
+    transform: translateY(-1px) rotate(45deg);
+  }
+  :is(.sw, .tk):has(:disabled) {
+    cursor: default;
+  }
+  :is(.sw, .tk) input:disabled {
+    opacity: 0.45;
+  }
+
+  /* a link or a button in the middle of words */
+  .lk {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    text-decoration-color: var(--line2);
+  }
+  .lk:hover {
+    text-decoration-color: currentColor;
+  }
+  /* the way back to the list you came from */
+  .bk {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: var(--h);
+    color: var(--mute);
+    text-decoration: none;
+    font-size: 15px;
+  }
+  .bk .i {
+    width: 15px;
+    height: 15px;
+  }
+  .bk:hover {
+    color: var(--ink);
+  }
+  /* a small tag for a word of code */
+  .pfk {
+    flex: none;
+    padding: 0 5px;
+    --lh: 18px;
+    font: 13px/round(var(--lh), 1px) var(--mono);
+    letter-spacing: -0.3px;
+    color: var(--ink);
+    border: 1px solid var(--line2);
+    border-radius: 4px;
+    white-space: nowrap;
+  }
+
+  /* a field with its name over it */
+  .fl {
+    display: grid;
+    gap: 8px;
+  }
+  .fl > :is(label, span) {
+    font-size: 15px;
+    color: var(--mute);
+  }
+  /* as high as the buttons next to them */
+  .fl input,
+  .fl textarea,
+  .fl .slt {
+    width: 100%;
+    min-height: var(--h);
+    padding-inline: 12px;
+    border: 1px solid var(--line2);
+    border-radius: 7px;
+    background: var(--well);
+    font-size: 14.5px;
+    transition: border-color 0.15s;
+  }
+  .fl .slt {
+    padding-right: 9px;
+  }
+  .fl textarea {
+    min-height: 78px;
+    padding-block: 7px;
+    resize: vertical;
+  }
+  .fl :is(input, textarea, .slt):hover {
+    border-color: var(--line3);
+  }
+  .fl [aria-invalid='true'] {
+    border-color: var(--clay);
+  }
+
+  /* choices side by side */
+  .sg {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border: 1px solid var(--line2);
+    border-radius: 7px;
+    overflow: hidden;
+    gap: 1px;
+    background: var(--line2);
+  }
+  .sg.tri {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .sg.ics {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+  }
+  .sg.ics button {
+    width: var(--h);
+    padding: 0;
+  }
+  .ics .i {
+    width: 17px;
+    height: 17px;
+  }
+  .sg button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: var(--h);
+    padding: 0 10px;
+    background: var(--well);
+    font-size: 14.5px;
+    color: var(--mute);
+    transition:
+      background 0.2s,
+      color 0.2s;
+  }
+  .sg button:hover:not(:disabled, [aria-pressed='true']) {
+    color: var(--ink);
+  }
+  .sg [aria-pressed='true'] {
+    background: var(--key);
+    color: var(--on-key);
+  }
+  .sg button:disabled {
+    cursor: default;
+  }
+  .sg [aria-pressed='true']:disabled {
+    background: var(--sand2);
+  }
+  .sg :focus-visible,
+  .try :focus-visible {
+    outline-offset: -3px;
+  }
+  .sg [aria-pressed='true']:focus-visible {
+    outline-color: var(--on-water);
+  }
+
+  /* choices under each other */
+  .try button {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: center;
+    width: 100%;
+    min-height: 48px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--line);
+    font-size: 14.5px;
+    color: var(--mute);
+  }
+  .try button:last-child {
+    border-bottom: 0;
+  }
+  .try button:hover,
+  .try [aria-pressed='true'] {
+    color: var(--ink);
+  }
+  .try [aria-pressed='true'] {
+    background: var(--up);
+  }
+  .try span {
+    overflow-wrap: anywhere;
+  }
+  .try em {
+    font-style: normal;
+    font-size: 14px;
+  }
+  .try .k {
+    color: var(--water);
+  }
+  .try .n {
+    color: var(--clay);
+  }
+  .try .a {
+    color: var(--sand);
+  }
+
+  /* a slider with its value */
+  .bud {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 4px 20px;
+    border-block: 1px solid var(--line);
+    font-size: 14.5px;
+  }
+  .bud label,
+  .bud output {
+    flex: none;
+  }
+  .bud output {
+    font: 14px var(--mono);
+    white-space: nowrap;
+  }
+  .bud input {
+    min-width: 46px;
+  }
+  input[type='range'] {
+    appearance: none;
+    width: 100%;
+    height: 44px;
+    margin: 0;
+    background: none;
+    cursor: pointer;
+  }
+  input[type='range']::-webkit-slider-runnable-track {
+    height: 2px;
+    background: var(--line3);
+  }
+  input[type='range']::-moz-range-track {
+    height: 2px;
+    background: var(--line3);
+  }
+  input[type='range']::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 20px;
+    height: 20px;
+    margin-top: -9px;
+    border-radius: 4px;
+    background: var(--key);
+  }
+  input[type='range']::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+    border: 0;
+    border-radius: 4px;
+    background: var(--key);
+  }
+
+  /* everything that opens on top of the page */
+  .scp > div,
+  .cl > .sbx,
+  .mnu,
+  .pkr {
+    --fade: var(--pop);
+    background: var(--pop);
+    border: 1px solid var(--line2);
+    border-radius: 9px;
+    box-shadow:
+      0 0 0 1px var(--edge),
+      0 14px 34px var(--fall);
+  }
+
+  /* the lists of the scope have it themselves, so the line between them runs from edge to edge */
+  .cl > .sbx,
+  .mnu,
+  .pkr {
+    padding: 5px;
+  }
+
+  /* a button with a box under it */
+  .cl {
+    flex: none;
+    position: relative;
+  }
+  .cl summary {
+    list-style: none;
+    cursor: pointer;
+  }
+  .cl summary::-webkit-details-marker {
+    display: none;
+  }
+  /* with a word next to its icon it's as wide as that */
+  .cl summary:where(:has(> span)) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: auto;
+    padding: 0 14px;
+    font-size: 14.5px;
+  }
+  .cl > .sbx {
+    position: absolute;
+    z-index: 6;
+    right: 0;
+    top: calc(100% + 5px);
+    width: 236px;
+    max-height: min(400px, 60vh);
+  }
+  .cl .sw {
+    min-height: calc(var(--h) + 2px);
+    padding: 4px 9px;
+    font-size: 14.5px;
+    border: 0;
+    border-radius: 6px;
+  }
+  .cl h3 {
+    margin: 16px 0 5px;
+    font-size: 13.5px;
+    font-weight: 400;
+    color: var(--mute);
+  }
+  .cl h3:first-child {
+    margin-top: 0;
+    font-size: 15px;
+    color: var(--ink);
+  }
+  .cl p {
+    color: var(--mute);
+  }
+
+  /* a choice has a small square of its color */
+  .cho {
+    /* on the line of the words next to it, and not a quarter of a pixel under it */
+    vertical-align: bottom;
+  }
+  .cho::before {
+    content: '';
+    flex: none;
+    width: 9px;
+    height: 9px;
+    background: var(--c);
+  }
+  :is(.mnu, .pkr) .cho {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+
+  /* what you can do with the thing you right-clicked */
+  .mnu,
+  .pkr {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    font-size: 14.5px;
+    --lh: 1.4em;
+    color: var(--ink);
+  }
+  .mnu {
+    width: 292px;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow: auto;
+  }
+  .mnu > div + div {
+    margin-top: 5px;
+    padding-top: 5px;
+    border-top: 1px solid var(--line);
+  }
+  .mnu h3,
+  .mnu p {
+    padding: 6px 9px 4px;
+    font-size: 13.5px;
+    font-weight: 400;
+    color: var(--mute);
+  }
+  .mnu p {
+    padding-top: 0;
+    color: var(--ink);
+  }
+  .mnu button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: var(--h);
+    padding: 0 9px;
+    border-radius: 6px;
+    outline: 0;
+  }
+  .mnu button:focus {
+    background: var(--wash2);
+  }
+  .mnu button:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--water);
+  }
+  .scp .i,
+  .mnu .i,
+  .pkr .i {
+    width: 15px;
+    height: 15px;
+    color: var(--mute);
+  }
+  .mnu span,
+  .pko > span,
+  .slt > span {
+    flex: 1;
+  }
+  /* what a screen says at its end */
+  .lim {
+    max-width: 64ch;
+    margin-top: 20px;
+    font-size: 15.5px;
+  }
+  /* words that stay on one line, and end in dots when there's no room */
+  .ln1,
+  .mnu span,
+  .pko > span,
+  .slt > span,
+  :is(.sdk, .edb) .tll a > span:first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mnu small {
+    font-size: 13.5px;
+    color: var(--mute);
+    font-variant-numeric: tabular-nums;
+  }
+  .mnu kbd {
+    flex: none;
+  }
+  .mnu button > i {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border: 1px solid var(--line2);
+    border-radius: 4px;
+  }
+  .mnu [aria-checked='true'] > i {
+    background: var(--water);
+    border-color: var(--water);
+  }
+  .mnu [aria-checked='true'] > i .i {
+    width: 13px;
+    height: 13px;
+    color: var(--on-water);
+  }
+
+  /* one choice out of a list */
+  .slt {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: var(--h);
+    padding: 0 8px 0 10px;
+    border-radius: 5px;
+  }
+  .slt > .none {
+    color: var(--mute);
+  }
+  .slt > .i {
+    width: 13px;
+    height: 13px;
+    color: var(--mute);
+  }
+  .slt[aria-expanded='true'] {
+    background: var(--wash2);
+  }
+  .pkr {
+    width: max-content;
+    min-width: 190px;
+    max-width: min(340px, calc(100vw - 16px));
+    padding: 0;
+    overflow: hidden;
+    font-weight: 400;
+    white-space: nowrap;
+  }
+  .pks {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .pks input {
+    flex: 1;
+    min-height: var(--h);
+    background: none;
+    border: 0;
+    outline: 0;
+  }
+  .pks:focus-within {
+    border-color: var(--water);
+  }
+  .pkl > div {
+    max-height: min(286px, 44vh);
+    padding: 5px;
+    outline: 0;
+  }
+  .pkr h3 {
+    padding: 8px 9px 3px;
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--mute);
+  }
+  .pko {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: var(--h);
+    padding: 0 9px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .pko.at {
+    background: var(--wash2);
+  }
+  .pko code {
+    font-size: 13px;
+    color: var(--mute);
+  }
+  .pkr > p {
+    padding: 7px 14px;
+    font-size: 13px;
+    color: var(--mute);
+    border-top: 1px solid var(--line);
+  }
+  .pkr > p:empty {
+    display: none;
+  }
+
+  /* what just happened */
+  .said {
+    position: fixed;
+    right: var(--side);
+    bottom: 24px;
+    max-width: min(420px, 100vw - 2 * var(--side));
+    padding: 13px 18px;
+    background: var(--up);
+    border: 1px solid var(--line2);
+    border-left: 3px solid var(--water);
+    box-shadow: 0 18px 40px var(--fall);
+    font-size: 15px;
+    --lh: 1.4em;
+    z-index: 10;
+  }
+  .said:has([data-moves='shake']) {
+    border-left-color: var(--clay);
+  }
+  .said:has(button) {
+    display: flex;
+    align-items: start;
+    gap: 6px;
+  }
+  .said button {
+    flex: none;
+    min-height: var(--h);
+    margin: calc((round(1.4em, 1px) - var(--h)) / 2) -8px;
+    padding: 0 8px;
+    font-weight: 500;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    text-decoration-color: var(--line3);
+  }
+  .said button:hover {
+    text-decoration-color: currentColor;
+  }
+  /* it stays in the page, or a screen reader misses the first words */
+  .said.none {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* go to */
+  .cmd {
+    width: min(560px, 100vw - 32px);
+    max-height: min(560px, 80dvh);
+    margin: 12dvh auto auto;
+    padding: 0;
+    border: 1px solid var(--line2);
+    border-radius: 10px;
+    background: var(--pan);
+    color: var(--ink);
+    box-shadow: 0 24px 70px var(--fall);
+  }
+  .cmd[open] {
+    display: flex;
+    flex-direction: column;
+  }
+  .cmd::backdrop {
+    background: var(--shade);
+  }
+  .cmd :focus-visible {
+    outline-offset: -3px;
+  }
+  .cmd input {
+    width: 100%;
+    min-height: 58px;
+    padding: 0 20px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    background: none;
+    font-size: 17px;
+  }
+  .cmd input::placeholder {
+    color: var(--mute);
+  }
+  .cmd ul {
+    overflow-y: auto;
+    padding: 6px;
+  }
+  .cmd li button {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+    min-height: 46px;
+    padding: 6px 14px;
+    border-radius: 6px;
+    font-size: 15px;
+  }
+  .cmd li button:hover,
+  .cmd li button:focus {
+    background: var(--up);
+  }
+  .cmd small {
+    flex: none;
+    font-size: 13.5px;
+    color: var(--mute);
+  }
+  .cmd p {
+    padding: 4px 20px 20px;
+    font-size: 15px;
+    color: var(--mute);
+  }
+
+  /* the end of a box: a few words, and what you can do about them */
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  .ft {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 20px;
+    align-items: center;
+    padding: 14px 22px;
+    min-height: 68px;
+  }
+  .ft p {
+    flex: 1 1 280px;
+    font-size: 15px;
+  }
+  .win > .ft {
+    /* one more for its line, so a button in the middle is on whole pixels */
+    min-height: 69px;
+    border-top: 1px solid var(--line);
+  }
+
+  /* what was done, one step after another */
+  .tr {
+    display: grid;
+  }
+  .tr li {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 0 12px 26px;
+    border-top: 1px solid var(--line);
+    position: relative;
+    font-size: 15.5px;
+    --lh: 1.4em;
+  }
+  .tr li::before {
+    content: '';
+    position: absolute;
+    left: 2px;
+    top: 18px;
+    width: 10px;
+    height: 10px;
+    background: var(--c);
+  }
+  .tr li.nw {
+    transition:
+      opacity 0.45s var(--ease),
+      transform 0.45s var(--ease);
+    @starting-style {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
+  }
+  .tr li > span {
+    overflow-wrap: anywhere;
+  }
+  .tr em {
+    font-style: normal;
+    font-size: 14px;
+    flex: none;
+  }
+  .tr .k {
+    color: var(--water);
+  }
+  .tr .n {
+    color: var(--clay);
+  }
+  .win .tr {
+    padding: 0 22px;
+  }
+  .win .tr li:first-child {
+    border: 0;
+  }
+
+  /* a slider over moments, on top of a box */
+  .scr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 22px;
+    align-items: center;
+    padding: 10px 20px;
+    border-bottom: 1px solid var(--line);
+  }
+  .scr label {
+    font-size: 15px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  .scr input {
+    flex: 1 1 220px;
+  }
+  /* rows of words in a box, each with what you can do with it */
+  .mem li {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    align-items: center;
+    padding: 13px 22px;
+    min-height: 66px;
+    font-size: 15px;
+  }
+  .mem li + li {
+    border-top: 1px solid var(--line);
+  }
+  .mem .btn {
+    flex: none;
+  }
+
+  /* something to pick on the left, and what you picked next to it */
+  .bx {
+    border: 1px solid var(--line);
+    background: var(--pan);
+  }
+  .spl {
+    display: grid;
+    flex: 1;
+    /* on whole pixels, so its lines are too */
+    grid-template: minmax(0, 1fr) / round(calc((100% - 24px) / 2.3), 1px) minmax(0, 1fr);
+    gap: 24px;
+    min-height: 0;
+  }
+  .spt {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 0;
+  }
+  .spt > .bx {
+    --fade: var(--pan);
+    min-height: 0;
+  }
+  /* quieter than what you can do on the page, and as high as the field over it */
+  .spt .sg [aria-pressed='true'] {
+    background: var(--up);
+    color: var(--ink);
+  }
+  .spt .sg small {
+    color: var(--mute);
+    font-size: 13px;
+  }
+  @media (pointer: fine) {
+    .spt .sg button {
+      min-height: calc(var(--h) - 2px);
+    }
+  }
+  /* the parts of what's open */
+  .dtv {
+    display: flex;
+    min-height: calc(var(--h) + 1px);
+    padding: 0 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .dtl {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  /* the heading of a box */
+  .win > .bdh {
+    flex-wrap: nowrap;
+    padding: 14px 22px;
+    border-bottom: 1px solid var(--line);
+  }
+  .win > .bdh .hd2 {
+    font-size: 17px;
+  }
+  /* the cross itself stands where the words end */
+  .dtl > .bdh > .row {
+    margin: -3px -10px 0 0;
+  }
+  .dtl .fg {
+    border-bottom: 1px solid var(--line);
+  }
+  .dtl > .sbx {
+    flex: 1;
+  }
+  /* nothing is open, or there is nothing */
+  .nth {
+    display: grid;
+    flex: 1;
+    align-content: center;
+    justify-items: center;
+    gap: 5px;
+    padding: 40px 22px;
+    color: var(--mute);
+    text-align: center;
+  }
+  .nth > .i {
+    width: 26px;
+    height: 26px;
+    margin-bottom: 9px;
+  }
+  .nth > .btn {
+    margin-top: 9px;
+  }
+  .nth h2 {
+    color: var(--ink);
+    font-size: 17px;
+    font-weight: 500;
+  }
+  .nth p {
+    max-width: 44ch;
+    text-wrap: balance;
+  }
+  .spt > .bx button {
+    min-height: 54px;
+    padding-block: 9px;
+  }
+
+  /* following changes, on or off */
+  .lvb {
+    color: var(--mute);
+  }
+  .lvb[aria-pressed='true'] {
+    color: var(--ink);
+  }
+  .lvb[aria-pressed='true'] .i {
+    color: var(--water);
+  }
+  .lvb:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  /* a box that asks once more */
+  .cfm > .sbx > div {
+    padding: 9px 11px 11px;
+  }
+  .cfm h3 {
+    font-weight: 500;
+  }
+  .cfm p {
+    margin: 4px 0 0;
+    font-size: 14px;
+    --lh: 1.5em;
+  }
+  .cfm .sbx .btn {
+    margin-top: 12px;
+    width: 100%;
+  }
+
+  /* the small words in one of these are a line of their own */
+  :is(.sub, .sw) small {
+    display: block;
+    color: var(--mute);
+    font-size: 13.5px;
+  }
+  :is(.try, .tr, .mem) small {
+    display: block;
+    color: var(--mute);
+    font-size: 14px;
+  }
+  /* a button under a list, for the ones that aren't shown yet */
+  .lk.shw {
+    min-height: var(--h);
+    margin-top: 4px;
+    font-size: 14.5px;
+  }
+
+  /* a field with an icon in it, to find something */
+  .in1 {
+    position: relative;
+  }
+  .in1 .i {
+    position: absolute;
+    left: 12px;
+    top: calc(50% - 8px);
+    width: 16px;
+    height: 16px;
+    color: var(--mute);
+    pointer-events: none;
+  }
+  .in1 input {
+    padding-left: 37px;
+  }
+  /* on the page itself */
+  .in1.low input {
+    background: var(--pan);
+  }
+
+  /* a list to go through, with a field on top. Tabs would run out of room */
+  .tls {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 14px 0 0;
+  }
+  .tll {
+    flex: 1;
+    min-height: 0;
+    margin: 6px 0 20px;
+  }
+  .tll h2 {
+    padding: 12px 10px 5px;
+    font-size: 13.5px;
+    font-weight: 400;
+    --lh: 1.3em;
+    letter-spacing: 0;
+    color: var(--mute);
+  }
+  .tll li {
+    display: flex;
+    border-radius: 7px;
+    position: relative;
+  }
+  .tll li:hover {
+    background: var(--wash);
+  }
+  .tll .on:not(.ib) {
+    background: var(--up);
+  }
+  .tll li > :is(button, a):first-child {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: var(--h);
+    padding: 0 12px 0 10px;
+    border-radius: 7px;
+    font-size: 15px;
+    --lh: 1.3em;
+    color: var(--mute);
+  }
+  .tll li:hover > :is(button, a):first-child,
+  .tll li > [aria-current]:first-child,
+  .tll [aria-current] {
+    color: var(--ink);
+  }
+  .tll small {
+    flex: none;
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--mute);
+  }
+  /* the pin takes the place of the number */
+  .tll .ib {
+    position: absolute;
+    right: 0;
+    opacity: 0;
+    background: none;
+  }
+  .tll li:hover .ib,
+  .tll .ib:focus-visible {
+    opacity: 1;
+  }
+  .tll li:is(:hover, :has(.ib:focus-visible)) small {
+    visibility: hidden;
+  }
+  .tll .ib.on .i {
+    fill: currentColor;
+  }
+  .tll :focus-visible {
+    outline-offset: -3px;
+  }
+  .kdi {
+    display: flex;
+    flex: none;
+    margin-right: auto;
+    color: var(--mute);
+  }
+  .kdi .i {
+    width: 14px;
+    height: 14px;
+  }
+  @media (hover: none) {
+    .tll .ib {
+      position: static;
+      opacity: 1;
+    }
+    .tll li:is(:hover, :has(.ib:focus-visible)) small {
+      visibility: visible;
+    }
+  }
+  .chd {
+    flex: none;
+    margin-right: auto;
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    background: var(--sand2);
+  }
+  .tll > div {
+    overscroll-behavior: contain;
+  }
+
+  /* the list next to what you opened */
+  .sds {
+    container: deck / inline-size;
+  }
+  .sdk {
+    display: grid;
+    grid-template-columns: 216px minmax(0, 1fr);
+    gap: 28px;
+    align-items: start;
+  }
+  .sdk .tls {
+    position: sticky;
+    top: 14px;
+    padding: 0;
+    max-height: calc(100vh - 28px);
+  }
+  .sdk .tll {
+    margin-bottom: 0;
+  }
+  :is(.sdk, .edb) .tll a {
+    text-decoration: none;
+  }
+  :is(.sdk, .edb) .tll a > .i {
+    width: 14px;
+    height: 14px;
+    color: var(--mute);
+  }
+  :is(.sdk, .edb) .tll p {
+    padding: 10px;
+    font-size: 14.5px;
+    color: var(--mute);
+  }
+  .sdt {
+    min-width: 0;
+  }
+  .sdt > .emp {
+    margin-top: 22px;
+  }
+  /* a phone has room for one of them, and the page scrolls */
+  [data-room='open'] > :first-child {
+    display: none;
+  }
+  @media (max-width: 760px) {
+    .sdk {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    :is(.sdk, .spl) {
+      gap: 6px;
+    }
+    .sdk .tls {
+      position: static;
+      max-height: none;
+    }
+  }
+
+  /* the button that opens a list, with the name of what's in it */
+  .tlb {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 12px;
+    min-height: var(--h);
+    max-width: 100%;
+    padding: 0 12px 0 4px;
+    border-radius: 7px;
+    font-size: 19px;
+    font-weight: 500;
+    letter-spacing: -0.015em;
+  }
+  .tlb:focus-visible {
+    outline-offset: -3px;
+  }
+  .tlb .i {
+    color: var(--mute);
+  }
+  .tlb:hover .i {
+    color: var(--ink);
+  }
+
+  /*
+   * An editor takes the whole page, so its lines go from edge to edge and meet. The lines are see-through,
+   * and two on top of each other would be a brighter one. So each is one pixel and has one owner: a part
+   * draws the line under it or on its right, and stops where another part's line begins.
+   */
+  .stage:has(.edr) {
+    padding-inline: 0;
+  }
+  .stage:has(.edr) > .rf {
+    padding-inline: var(--side);
+  }
+  .vw:has(.edr) {
+    max-width: none;
+    padding-block: 0;
+  }
+  .edr {
+    /* how wide the list is. The rest keeps what it needs in a small window */
+    --l: min(var(--list), 100% - 321px);
+    --open: var(--well);
+    /* where everything in it starts, from the left */
+    --in: 18px;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  /* as wide as their words, on a whole pixel. A browser that can't do this yet draws them there anyway */
+  .edr :is(.tab, .btn:not(.ib)),
+  [data-folded] .edc {
+    width: calc-size(max-content, round(up, size, 1px));
+  }
+  .edh {
+    position: relative;
+    display: flex;
+    flex: none;
+    align-items: stretch;
+    height: 53px;
+    padding-bottom: 1px;
+  }
+  .edh::before {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: 1px;
+    background: var(--line2);
+  }
+  /* as wide as the list, so its line goes on in the one you can move */
+  .edc {
+    display: flex;
+    flex: none;
+    align-items: center;
+    width: calc(var(--l) + 1px);
+    padding: 0 10px;
+    border-right: 1px solid var(--line2);
+  }
+  .edc .tlb {
+    padding: 0 10px;
+    font-size: 16px;
+  }
+  .edh .btn.ib {
+    color: var(--mute);
+    background: none;
+    border-color: transparent;
+  }
+  .edh .btn.ib:hover {
+    color: var(--ink);
+    background: var(--wash2);
+  }
+  .edh > .ib {
+    align-self: center;
+    margin: 0 8px;
+  }
+  .eda {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    padding: 0 10px 0 14px;
+  }
+  /* how things stand, with a yellow square when something isn't saved */
+  .ste {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-right: 8px;
+    font-size: 14px;
+    color: var(--mute);
+    white-space: nowrap;
+  }
+  .ste.dif::before {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    background: var(--sand2);
+  }
+  @media (max-width: 1280px) {
+    .ste {
+      display: none;
+    }
+  }
+
+  /* what's open. The one you're in covers the line under it, so it's one with what's below */
+  .tbl {
+    flex: 0 1 auto;
+    margin-bottom: -1px;
+  }
+  .tbl::after {
+    bottom: 1px;
+  }
+  .tbl > div {
+    overflow-y: hidden;
+  }
+  .tbl [role='tablist'] {
+    display: flex;
+    width: max-content;
+    height: 53px;
+  }
+  .tab {
+    position: relative;
+    display: flex;
+    flex: none;
+    align-items: center;
+    padding: 0 1px 1px 0;
+    color: var(--mute);
+  }
+  .tab::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 1px auto;
+    width: 1px;
+    background: var(--line2);
+  }
+  .tab.on {
+    color: var(--ink);
+    background: var(--open);
+  }
+  .tab.on::before {
+    bottom: 0;
+  }
+  .tab > [role='tab'] {
+    display: flex;
+    align-items: center;
+    align-self: stretch;
+    gap: 9px;
+    padding: 0 16px;
+    font-size: 14.5px;
+    white-space: nowrap;
+  }
+  .tab > [role='tab']:not(:last-child) {
+    padding-right: 2px;
+  }
+  .tab > [role='tab']:hover {
+    color: var(--ink);
+  }
+  .tab :focus-visible {
+    outline-offset: -3px;
+  }
+  .tab b {
+    font: 13.5px var(--mono);
+    letter-spacing: -0.2px;
+  }
+  .tab > [role='tab'] .i {
+    width: 15px;
+    height: 15px;
+  }
+  .tab .ib {
+    margin-right: 4px;
+    opacity: 0;
+  }
+  .tab .ib .i {
+    width: 14px;
+    height: 14px;
+  }
+  .tab:is(:hover, .on) .ib {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .tab .ib {
+      opacity: 1;
+    }
+  }
+
+  /* the list, the line, and what's open */
+  .edb {
+    display: grid;
+    flex: 1;
+    grid-template: minmax(0, 1fr) / var(--l) 1px minmax(0, 1fr);
+    min-height: 0;
+  }
+  .edb > .tls {
+    padding: 10px 10px 0;
+  }
+  .edb > .bk:focus-visible {
+    outline-offset: -3px;
+  }
+  .edb .tll {
+    margin-bottom: 0;
+  }
+  .edb .tll > div {
+    padding-bottom: 12px;
+  }
+  /* the line of the menu is there already, so a folded list has none of its own */
+  [data-folded] .edb {
+    grid-template-columns: 0 0 minmax(0, 1fr);
+  }
+  [data-folded] .tls {
+    visibility: hidden;
+    padding: 0;
+    overflow: hidden;
+  }
+  .edm {
+    --fade: var(--open);
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    min-height: 0;
+    background: var(--open);
+  }
+  .edm .emp {
+    border: 0;
+    background: none;
+    padding: 22px var(--in);
+  }
+
+  /* a line between two parts that you can move */
+  .dv {
+    position: relative;
+    z-index: 5;
+    background: var(--line2);
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .dv.ac {
+    height: 1px;
+    cursor: row-resize;
+  }
+  /* what you can take hold of is wider than the line */
+  .dv::before {
+    content: '';
+    position: absolute;
+    inset: 0 -6px;
+  }
+  .dv.ac::before {
+    inset: -6px 0;
+  }
+  .dv::after {
+    content: '';
+    position: absolute;
+    left: -2px;
+    top: calc(50% - 17px);
+    width: 5px;
+    height: 34px;
+    border-radius: 3px;
+    background: var(--water);
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  .dv.ac::after {
+    left: calc(50% - 17px);
+    top: -2px;
+    width: 34px;
+    height: 5px;
+  }
+  .dv:is(:hover, .held, :focus-visible) {
+    background: var(--water);
+  }
+  .dv:is(:hover, .held, :focus-visible)::after {
+    opacity: 1;
+  }
+  .dv:focus-visible {
+    outline-offset: 0;
+  }
+  .dv.shut {
+    background: none;
+    cursor: e-resize;
+  }
+  /* the menu has its own line to take hold of, right before this one */
+  .dv.shut::before {
+    inset: 0 -14px 0 2px;
+  }
+  .dv.shut::after {
+    left: 5px;
+    background: var(--grip);
+    opacity: 1;
+  }
+  .dv.shut:is(:hover, .held, :focus-visible)::after {
+    background: var(--water);
+  }
+  .dv > span {
+    position: absolute;
+    left: 14px;
+    translate: 0 -50%;
+    padding: 4px 9px;
+    border-radius: 6px;
+    background: var(--key);
+    color: var(--on-key);
+    --lh: 1.35em;
+    font: 13px/round(var(--lh), 1px) var(--mono);
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .dv.ac > span {
+    top: 12px;
+    translate: -50% 0;
+  }
+
+  /* a part of an editor, with several things to look at */
+  .pne {
+    --fade: var(--pan);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--pan);
+  }
+  .pnh {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 16px;
+    height: 49px;
+    padding: 0 10px;
+    border-bottom: 1px solid var(--line2);
+  }
+  .vwb {
+    flex: 0 1 auto;
+    align-self: stretch;
+    min-width: 0;
+    /* over the line under it, where the one you see has a line of its own */
+    margin-bottom: -1px;
+    --fade: var(--well);
+  }
+  .vwb > div,
+  .vws {
+    display: flex;
+  }
+  .vws {
+    flex: none;
+    gap: 4px;
+  }
+  .vws button {
+    position: relative;
+    min-width: var(--h);
+    padding: 0 8px;
+    font-size: 14.5px;
+    color: var(--mute);
+    white-space: nowrap;
+  }
+  .vws :is(button:hover, [aria-pressed='true']) {
+    color: var(--ink);
+  }
+  .vws [aria-pressed='true']::after {
+    content: '';
+    position: absolute;
+    inset: auto 8px 0;
+    height: 2px;
+    background: var(--ink);
+  }
+  .vws :focus-visible {
+    outline-offset: -3px;
+  }
+  .vws small {
+    margin-left: 6px;
+    font-size: 13px;
+    color: var(--mute);
+  }
+  .ols {
+    flex: 1;
+    min-width: 0;
+  }
+  .ols p {
+    width: max-content;
+    font-size: 14px;
+    --lh: 1.5em;
+    white-space: nowrap;
+    color: var(--mute);
+  }
+  /* a table in it goes from edge to edge, and its head stays */
+  .pne .fg {
+    --under: 41px;
+    flex: 1;
+    background: none;
+    border: 0;
+  }
+  .pne .fg table {
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  .pne .fg :is(th, td) {
+    padding-inline: 12px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .pne .fg thead th {
+    position: sticky;
+    z-index: 2;
+    top: 0;
+    height: 41px;
+    background: var(--code);
+  }
+  .pne .fg tr > :first-child {
+    padding-left: var(--in);
+  }
+  .pne .fg tbody tr:hover {
+    background: var(--wash);
+  }
+  .pne .ft {
+    flex: none;
+    padding: 10px 10px 10px var(--in);
+    min-height: 0;
+    border: 0;
+    border-top: 1px solid var(--line2);
+  }
+
+  /* the line of facts at the bottom */
+  .sts {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 22px;
+    height: calc(var(--h) + 1px);
+    padding: 0 10px 0 var(--in);
+    border-top: 1px solid var(--line2);
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--mute);
+  }
+  .sts p {
+    font-size: 13.5px;
+  }
+  .kyp > .btn.ib {
+    color: var(--mute);
+    background: none;
+    border-color: transparent;
+  }
+  .kyp > .btn.ib:hover {
+    color: var(--ink);
+  }
+  .cl.kyp > .sbx {
+    top: auto;
+    bottom: calc(100% + 6px);
+    width: 340px;
+  }
+  .kys {
+    display: grid;
+    gap: 9px;
+    padding: 8px 10px;
+    font-size: 14px;
+    --lh: 1.4em;
+  }
+  .kys div {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr);
+  }
+  .kys dd {
+    margin: 0;
+  }
+  .kys kbd {
+    color: var(--ink);
+  }
+  @media (max-width: 760px) {
+    .edr {
+      --in: var(--side);
+      display: block;
+    }
+    .edb[data-room='list'] {
+      padding-inline: var(--side);
+    }
+    .edr > div:has(> .hd1):not(.sr) {
+      padding-inline: var(--side);
+    }
+    .edb {
+      display: block;
+    }
+    .edb > .tls {
+      padding: 0 0 16px;
+    }
+    .edb > .bk {
+      padding-inline: var(--side);
+    }
+    .edh {
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      height: auto;
+      padding: 2px var(--side) 13px;
+    }
+    .edh .hd2 {
+      flex: 1 1 auto;
+      align-self: center;
+      font-size: 19px;
+    }
+    .eda {
+      flex: 0 1 auto;
+      flex-wrap: wrap;
+      margin-left: 0;
+      padding: 0;
+    }
+    .ste {
+      display: flex;
+    }
+    .edm {
+      display: block;
+    }
+    .pne .fg {
+      flex: none;
+    }
+    /* what comes next has a line on top */
+    .pne .fg tbody tr:last-child td {
+      border-bottom: 0;
+    }
+    /* here a row is a box, and it starts where the rest does */
+    .pne .fg .act tr {
+      padding-left: var(--in);
+    }
+    .pne .fg .act tr > :first-child {
+      padding-left: 0;
+    }
+    .pnh {
+      padding-inline: calc(var(--side) - 8px);
+    }
+  }
+
+  /* the name of one thing in a list, over what it is */
+  .hd2 {
+    font-size: 21px;
+    font-weight: 500;
+    --lh: 1.3em;
+    letter-spacing: -0.01em;
+    overflow-wrap: anywhere;
+  }
+  /* the heading over what you opened */
+  .bdh {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px 24px;
+  }
+  .bdh > div {
+    flex: 1 1 300px;
+    min-width: 0;
+  }
+  .bdh > div > p {
+    max-width: 70ch;
+    margin-top: 3px;
+    font-size: 14.5px;
+    --lh: 1.5em;
+    color: var(--mute);
+  }
+  .bdh p .lk {
+    margin: calc((21px - var(--h)) / 2) 0 calc((21px - var(--h)) / 2) 7px;
+    color: var(--ink);
+  }
+  /* what to know before you go on */
+  .bnt {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    margin-top: 16px;
+    padding: 10px 16px;
+    font-size: 14.5px;
+    --lh: 1.5em;
+    color: var(--mute);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  .bnt > span {
+    flex: 1;
+    min-width: 0;
+  }
+  .bnt .i {
+    flex: none;
+    width: 16px;
+    height: 16px;
+  }
+  .bnt .lk {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--h);
+    margin: -8px 0;
+    color: var(--ink);
+  }
+  .bnt.ask {
+    color: var(--ink);
+    border-color: color-mix(in srgb, var(--sand) 33%, transparent);
+  }
+  .bnt.ask .i {
+    color: var(--sand);
+  }
+  @media (max-width: 760px) {
+    .bnt {
+      flex-wrap: wrap;
+    }
+    .bnt > span {
+      flex-basis: 70%;
+    }
+  }
+
+  /* the heading of a part, and the lines in it */
+  .prt {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin: 28px 0 9px;
+    font-size: 15.5px;
+    font-weight: 500;
+    --lh: 1.35em;
+  }
+  .prt small {
+    font-size: 13.5px;
+    font-weight: 400;
+    color: var(--mute);
+  }
+  .lns {
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--pan);
+  }
+  .lns > li + li {
+    border-top: 1px solid var(--line);
+  }
+
+  @media (max-width: 760px) {
+    .fills .vw {
+      height: auto;
+      min-height: 0;
+    }
+    .fg table {
+      min-width: 520px;
+    }
+    .bud {
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0 18px;
+      padding-top: 12px;
+    }
+    .bud input {
+      order: 3;
+    }
+    .fg th,
+    .fg td {
+      padding-inline: 8px;
+    }
+    .wh,
+    .win > .bdh,
+    .nt,
+    .sw,
+    .emp,
+    .ft,
+    .scr,
+    .mem li {
+      padding-inline: 16px;
+    }
+    .win .tr {
+      padding: 0 16px;
+    }
+    .ft .row:not(:empty) {
+      width: 100%;
+    }
+    .ft .row .btn {
+      flex: 1;
+    }
+    .spl {
+      grid-template: none / minmax(0, 1fr);
+    }
+    .dtv {
+      padding-inline: 8px;
+    }
+    .fg tr > :first-child {
+      padding-left: 16px;
+    }
+    /* with something to press on every line, a line is a small stack, so the button is always there */
+    .fg .act {
+      display: block;
+      min-width: 0;
+    }
+    .act thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .act tbody {
+      display: block;
+    }
+    .act tbody tr {
+      display: grid;
+      grid-template-columns: 92px minmax(0, 1fr) auto;
+      gap: 3px 10px;
+      padding: 11px 10px 12px 16px;
+    }
+    .act tbody tr + tr {
+      border-top: 1px solid var(--line);
+    }
+    .fg .act tbody td {
+      display: grid;
+      grid-column: 1 / 3;
+      grid-template-columns: subgrid;
+      height: auto;
+      padding: 0;
+      border: 0;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .act tbody td:not(:first-child, :last-child)::before {
+      content: attr(data-head) / '';
+      color: var(--mute);
+    }
+    .fg .act tbody td:first-child {
+      display: block;
+      margin-bottom: 4px;
+      font-size: 15px;
+    }
+    .fg .act tbody td:last-child {
+      display: block;
+      grid-area: 1 / 3 / span 2;
+    }
+    .said {
+      left: var(--side);
+      bottom: 16px;
+    }
+  }
+  /* motion is off: you paused it, or your computer asks for less */
+  .still .mvl {
+    stroke-dasharray: none;
+  }
+  .still :is([data-moves='shimmer'], [data-moves='pulse']) .mvl {
+    display: none;
+  }
+  .still,
+  .still * {
+    &,
+    &::before,
+    &::after {
+      transition: none !important;
+      animation: none !important;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .mo:not(.thm) {
+      display: none;
+    }
+    .btn {
+      transition: none;
+    }
+  }
+}

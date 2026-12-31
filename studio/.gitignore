@@ -1,0 +1,8 @@
+/node_modules
+/.next
+/.dev
+/.cover
+/out
+/test-results
+*.tsbuildinfo
+next-env.d.ts

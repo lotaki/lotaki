@@ -1,0 +1,251 @@
+/*
+ * The frame on small screens. The widths are the ones in size.ts.
+ * In the middle the menu is only its icons, and opens over the page. On a phone it's the bar at the bottom.
+ */
+.studio {
+  /* the words under a page. Elsewhere the menu has them */
+  @media (max-width: 980px) {
+    /* one list under the other */
+    :is(.rail.open, .rh) .scp > div {
+      --list: 31dvh;
+      grid-auto-flow: row;
+      grid-auto-columns: auto;
+    }
+    :is(.rail.open, .rh) .scp section + section {
+      border-width: 1px 0 0;
+      border-style: solid;
+      border-color: var(--line);
+    }
+    .stage .rf {
+      display: block;
+      padding-inline: 0;
+    }
+  }
+
+  @media (min-width: 761px) and (max-width: 980px) {
+    .app-shell:not(.full) {
+      --w: max(var(--h), 40px);
+      grid-template-columns: calc(var(--w) + 25px) minmax(0, 1fr);
+    }
+    .rail.open {
+      width: 272px;
+      box-shadow: 0 0 50px var(--fall);
+    }
+    /* the shade over the page. A click on it closes the menu */
+    .rail.open::before {
+      content: '';
+      position: fixed;
+      inset: 0 0 0 272px;
+      background: var(--shade);
+    }
+    /* its lists open under it, because there may be no room beside it */
+    .rail.open .scp > div {
+      inset: calc(100% + 6px) 0 auto;
+    }
+  }
+
+  @media (max-width: 760px) {
+    .app-shell {
+      --foot: 60px;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto 1fr;
+    }
+    .app-shell.full {
+      --foot: 0px;
+    }
+    .stage {
+      padding-bottom: calc(24px + var(--foot));
+    }
+    .fills .stage {
+      padding-bottom: var(--foot);
+    }
+    .said {
+      bottom: calc(12px + var(--foot));
+    }
+
+    /* the bar at the top: where you are, and a way to anything */
+    .rail {
+      height: auto;
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .rh {
+      position: relative;
+      gap: 6px;
+      padding: 6px 6px 6px var(--side);
+    }
+    .logo > span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .rs,
+    .grip,
+    .fnd {
+      display: none;
+    }
+    .rg {
+      display: grid;
+      flex: none;
+      width: 44px;
+      height: 44px;
+      margin-left: auto;
+    }
+    .rh .scp {
+      flex: 0 1 auto;
+      position: static;
+      min-width: 0;
+      margin: 0 0 0 4px;
+    }
+    .rh .scp summary {
+      display: flex;
+      min-height: 44px;
+      padding: 0 8px;
+      border: 0;
+    }
+    .rh .scp:not([open], :hover) summary {
+      background: none;
+    }
+    .rh .scp summary > :not(span) {
+      flex: none;
+    }
+    .rh .scp > div {
+      inset: calc(100% + 1px) var(--side) auto;
+      max-height: calc(100dvh - var(--foot) - 80px);
+    }
+
+    /* the bar at the bottom */
+    .dock {
+      position: fixed;
+      z-index: 1;
+      inset: auto 0 0;
+      height: var(--foot);
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(0, 1fr);
+      padding: 0 4px;
+      background: var(--deep);
+      border-top: 1px solid var(--line);
+    }
+    .dock > * {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      color: var(--mute);
+      font-size: 13px;
+      --lh: 1.3em;
+      letter-spacing: -0.01em;
+      text-decoration: none;
+    }
+    .dock > * > span {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dock .i {
+      width: 20px;
+      height: 20px;
+    }
+    .dock [aria-current],
+    .dock .on {
+      color: var(--ink);
+    }
+    .dock [aria-current]::before,
+    .dock .on::before {
+      content: '';
+      position: absolute;
+      inset: -1px 25% auto;
+      height: 2px;
+      background: var(--water);
+    }
+    .dock small {
+      display: none;
+    }
+    /* how many wait for you, on the corner of the icon */
+    .dock em {
+      position: absolute;
+      top: 5px;
+      left: calc(50% + 5px);
+      min-width: 18px;
+      padding: 0 4px;
+      border-radius: 9px;
+      background: var(--sand2);
+      box-shadow: 0 0 0 2px var(--deep);
+      color: var(--on-sand);
+      font-size: 13px;
+      font-style: normal;
+      font-weight: 550;
+      --lh: 18px;
+      text-align: center;
+    }
+
+    /* the menu, between the two bars */
+    .rn {
+      position: fixed;
+      inset: 57px 0 var(--foot);
+      padding: 4px var(--side) 14px;
+      background: var(--deep);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    .rail:not(.open) .rn {
+      display: none;
+    }
+    .rn nav {
+      flex: none;
+      overflow: visible;
+    }
+    .rn ul {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .rail li a {
+      min-height: 50px;
+      border: 1px solid var(--line);
+      background: var(--pan);
+      color: var(--ink);
+    }
+    .rail nav h2 {
+      padding-inline: 2px;
+    }
+    .rn .rf {
+      padding-inline: 2px;
+    }
+
+    /* a heading: its name next to what you can do, and the rest small under it */
+    .hd1 {
+      flex-wrap: nowrap;
+      align-items: flex-start;
+      gap: 12px;
+      padding-block: 18px 16px;
+    }
+    .hd1 h1 {
+      flex: 1 1 0;
+      font-size: 25px;
+    }
+    .hd1 h1 > span {
+      display: block;
+      margin-top: 3px;
+      font-size: 15px;
+      --lh: 1.4em;
+      letter-spacing: 0;
+      text-wrap: pretty;
+    }
+    .hd1 > h1 + * {
+      flex: none;
+    }
+  }
+}
+/* the page under the open menu stays where it is */
+@media (max-width: 980px) {
+  html:has(.studio .rail.open) {
+    overflow: hidden;
+  }
+}

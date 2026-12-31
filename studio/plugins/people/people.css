@@ -1,0 +1,167 @@
+[data-plugin='people'] {
+  /* the parts of what's open, one under the other */
+  .dtl section {
+    padding: 18px 22px 22px;
+  }
+  .dtl section + section {
+    border-top: 1px solid var(--line);
+  }
+  .dtl .prt {
+    margin-top: 0;
+  }
+  .dtl .fg {
+    margin: 0 -22px -22px;
+    border-bottom: 0;
+  }
+  .dtl .fg :is(th, td) {
+    height: calc(var(--h) + 5px);
+    padding-block: 0;
+    font-size: 14.5px;
+  }
+
+  /* the question */
+  .ask {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.3fr);
+    gap: 8px;
+  }
+  .ask .slt {
+    border: 1px solid var(--line2);
+    border-radius: 7px;
+    background: var(--well);
+    font-size: 14.5px;
+  }
+  .ask .slt:hover {
+    border-color: var(--line3);
+  }
+  .ans {
+    min-height: 116px;
+    margin-top: 14px;
+  }
+  .ans em {
+    font-style: normal;
+    font-weight: 500;
+  }
+  .ans .k {
+    color: var(--water);
+  }
+  .ans .n {
+    color: var(--clay);
+  }
+  .ans .a {
+    color: var(--sand);
+  }
+  .ans .tr {
+    margin-top: 6px;
+    padding: 0;
+  }
+  .ans .tr li {
+    padding-block: 8px;
+    font-size: 14.5px;
+  }
+  .ans .tr li::before {
+    top: 15px;
+  }
+  .ans code {
+    font: 13px var(--mono);
+    font-style: normal;
+  }
+  .ans .mu {
+    margin: 12px 0 8px;
+    font-size: 14px;
+  }
+
+  /* names you can press */
+  .wls a {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--h);
+    min-height: var(--h);
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    font-size: 14px;
+    text-decoration: none;
+  }
+  .wls a:hover {
+    border-color: var(--line2);
+    background: var(--up);
+  }
+  .wls span {
+    color: var(--mute);
+    font-size: 14px;
+  }
+
+  /* what somebody may do, a line for each table */
+  .mtx :is(th, td):not(:first-child) {
+    width: 74px;
+    padding-inline: 4px;
+    text-align: center;
+  }
+  .mtx td > span {
+    display: grid;
+    place-items: center;
+    min-height: 24px;
+    color: var(--water);
+  }
+  .mtx .some {
+    color: var(--sand);
+  }
+  .mtx .i {
+    width: 16px;
+    height: 16px;
+  }
+  .mtx .no::before {
+    content: '';
+    width: 8px;
+    height: 1px;
+    background: var(--line3);
+  }
+  .mtx .chk {
+    position: relative;
+    margin: auto;
+    color: transparent;
+  }
+  .mtx .chk::before {
+    content: '';
+    position: absolute;
+    inset: calc(50% - 9px);
+    border: 1px solid var(--line3);
+    border-radius: 5px;
+  }
+  .mtx .chk[aria-pressed='true'] {
+    color: var(--water);
+  }
+  .mtx .chk:hover::before {
+    border-color: var(--ink);
+  }
+
+  /* giving a role takes the place of the words at the end */
+  .gvr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: end;
+  }
+  .gvr .row {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+  @media (max-width: 760px) {
+    .dtl section {
+      padding-inline: 16px;
+    }
+    .dtl .fg {
+      margin-inline: -16px;
+    }
+    .ask,
+    .gvr {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .fg .mtx {
+      min-width: 0;
+    }
+    .mtx :is(th, td):not(:first-child) {
+      width: 58px;
+    }
+  }
+}

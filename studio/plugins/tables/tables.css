@@ -1,0 +1,1273 @@
+[data-plugin='tables'] {
+  .rv,
+  .gb {
+    --fade: var(--pan);
+  }
+  .tbs {
+    container: tables / inline-size;
+    display: grid;
+    min-height: 0;
+  }
+  .tbw {
+    display: grid;
+    min-height: 0;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  /* the grid, a line you can move, and the row you opened */
+  .two2 {
+    grid-template-columns: minmax(0, 1fr) 1px min(var(--row-width), 100% - 421px);
+  }
+  :is(.tll, .rvb, .gb) > div {
+    overscroll-behavior: contain;
+  }
+  .grd {
+    container: grid / inline-size;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  /* one line, as high as the one over a row, so the two are one */
+  .gt {
+    position: relative;
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    height: 49px;
+    padding: 0 10px;
+    border-bottom: 1px solid var(--line2);
+  }
+  .gt .fl {
+    flex: 0 1 340px;
+    min-width: 0;
+  }
+  /* one line, so the grid stays where it is when a row opens next to it */
+  .fc {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .fc > div {
+    display: flex;
+    gap: 8px;
+  }
+  .fc :focus-visible {
+    outline-offset: -3px;
+  }
+  .gb {
+    flex: 1;
+    min-height: 0;
+    background: var(--pan);
+    --under: 45px;
+    --beside: calc(48px + var(--key));
+  }
+  .gb > div {
+    scroll-padding: 75px 30px 30px calc(var(--beside) + 12px);
+  }
+  .gb table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 14.5px;
+    --lh: 1.35em;
+  }
+  .gb th,
+  .gb td {
+    height: 45px;
+    padding: 0 14px;
+    text-align: left;
+    font-weight: 400;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-bottom: 1px solid var(--line);
+    background: var(--row, var(--pan));
+  }
+  .gb thead :is(th, td) {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    height: 45px;
+    padding: 0;
+    background: var(--code);
+    color: var(--mute);
+  }
+  .gb thead :is(button, div) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    height: 44px;
+    padding: 0 14px;
+  }
+  .gb thead button:hover,
+  .gb thead [aria-sort] {
+    color: var(--ink);
+  }
+  .gb thead .i {
+    width: 14px;
+    height: 14px;
+  }
+  .gb thead span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .gb .tcb {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    padding: 0;
+  }
+  .gb .ky {
+    position: sticky;
+    left: 48px;
+    z-index: 1;
+    font: 14px var(--mono);
+    border-right: 1px solid var(--line);
+  }
+  .gb thead .ky {
+    font: inherit;
+  }
+  .gb thead :is(.tcb, .ky) {
+    z-index: 3;
+  }
+  .gb .amt {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .gb .amt button {
+    justify-content: flex-end;
+  }
+  .gb tbody tr {
+    cursor: pointer;
+  }
+  .gb tbody tr:hover {
+    --row: var(--bg);
+  }
+  .gb tbody [aria-selected='true'] {
+    --row: var(--row-on);
+  }
+  .gb tbody .on {
+    --row: var(--up);
+  }
+  .gb tbody .on .tcb {
+    box-shadow: inset 2px 0 var(--water);
+  }
+  .gb .sp {
+    cursor: default;
+  }
+  .gb .sp td {
+    height: auto;
+    padding: 0;
+    border: 0;
+  }
+  .gb td:focus-visible,
+  .gb thead :focus-visible {
+    outline-offset: -2px;
+  }
+  .tcb label {
+    display: grid;
+    place-items: center;
+    height: 44px;
+    cursor: pointer;
+  }
+  .tcb input {
+    appearance: none;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    border: 1.5px solid var(--line3);
+    border-radius: 4px;
+    display: grid;
+    place-items: center;
+    cursor: inherit;
+  }
+  .tcb input:is(:checked, :indeterminate) {
+    background: var(--water);
+    border-color: var(--water);
+  }
+  .tcb input:checked::after {
+    content: '';
+    width: 4px;
+    height: 9px;
+    border: solid var(--on-water);
+    border-width: 0 2px 2px 0;
+    transform: translateY(-1px) rotate(45deg);
+  }
+  .tcb input:indeterminate::after {
+    content: '';
+    width: 9px;
+    height: 2px;
+    background: var(--on-water);
+  }
+  .rz {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 11px;
+    height: 100%;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .rz::after {
+    content: '';
+    position: absolute;
+    inset: 12px 0 12px auto;
+    width: 1px;
+    background: var(--line2);
+  }
+  /* the column that stays has a line already */
+  .ky .rz:not(:hover, .on)::after {
+    content: none;
+  }
+  .rz:hover::after,
+  .rz.on::after {
+    inset-block: 0;
+    width: 2px;
+    background: var(--water);
+  }
+  .ed {
+    font: inherit;
+    color: var(--ink);
+    width: 100%;
+    min-height: max(36px, var(--h));
+    padding: 0 9px;
+    background: var(--well);
+    border: 1px solid var(--water);
+    border-radius: 5px;
+  }
+  /* the ring lies on the border, so it covers nothing next to it */
+  .ed:focus-visible {
+    outline-offset: -1px;
+  }
+  .ed[aria-invalid] {
+    border-color: var(--clay);
+    outline-color: var(--clay);
+  }
+  .rvf dd:has(> .ed) small {
+    margin-top: 12px;
+  }
+  .gb .ing {
+    padding: 0 5px;
+  }
+  .gn0 {
+    position: sticky;
+    left: 0;
+    display: grid;
+    justify-items: start;
+    gap: 16px;
+    padding: 28px;
+    color: var(--mute);
+    font-size: 15.5px;
+  }
+  .gn0 .btn {
+    color: var(--ink);
+  }
+  .gf {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    gap: 0 20px;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .gf > .ib {
+    margin-left: -10px;
+  }
+  /* what kind of table it is, and more about that where there's room for all of it */
+  .gf .hint {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    gap: 5px;
+    container: hint / inline-size;
+  }
+  .mre {
+    display: none;
+  }
+  @container hint (min-width: 960px) {
+    .mre {
+      display: inline;
+    }
+  }
+  .gf > [role='status'],
+  .gf > .lsn {
+    flex: none;
+  }
+  .gf .lsn {
+    margin-left: auto;
+    font: 13px var(--mono);
+  }
+  /* whether edits of a column merge */
+  .mgs {
+    display: flex;
+    flex: none;
+    color: var(--water);
+  }
+  .gb thead span:is(.pfk, .mgs) {
+    overflow: visible;
+  }
+  .rvf dt .pfk {
+    --lh: 16px;
+  }
+  /* the bar over the grid */
+  .kdp summary {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: auto;
+    padding: 0 10px;
+    font-size: 13.5px;
+    font-weight: 400;
+    color: var(--mute);
+  }
+  .kdp summary {
+    background: none;
+  }
+  :is(.kdp summary:hover, .kdp[open] summary) {
+    color: var(--ink);
+  }
+  .kdp summary .i {
+    width: 15px;
+    height: 15px;
+  }
+  .cl.kdp {
+    margin-left: 0;
+  }
+  .kdp > .sbx {
+    right: auto;
+    left: 0;
+    width: 310px;
+  }
+  .kdp > .sbx > div,
+  .pst > .sbx > div {
+    padding: 14px 16px 16px;
+    font-size: 14.5px;
+    --lh: 1.45em;
+  }
+  .cl .mono {
+    font: 13.5px var(--mono);
+    color: var(--ink);
+  }
+  .kdp dl div {
+    display: grid;
+    grid-template-columns: 84px minmax(0, 1fr);
+    gap: 12px;
+    padding: 3px 0;
+  }
+  .kdp dd {
+    color: var(--mute);
+  }
+  .kdp li button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: calc(100% + 16px);
+    min-height: var(--h);
+    margin: 0 -8px;
+    padding: 0 8px;
+    border-radius: 6px;
+    text-align: left;
+  }
+  .kdp li button:hover {
+    background: var(--wash2);
+  }
+  .kdp li small {
+    margin-left: 8px;
+    font-size: 13.5px;
+    color: var(--mute);
+  }
+  .kdp li em {
+    flex: none;
+    font-style: normal;
+    font-size: 13.5px;
+    color: var(--mute);
+  }
+  /* how many conditions there are goes next to the icon */
+  .ftp summary:has(small) {
+    grid-auto-flow: column;
+    gap: 6px;
+    width: auto;
+    padding: 0 9px;
+  }
+  .ftp summary small {
+    min-width: 20px;
+    padding: 0 5px;
+    font-size: 13px;
+    --lh: 20px;
+    text-align: center;
+    color: var(--on-water);
+    background: var(--water);
+    border-radius: 4px;
+  }
+  .ftp[open] summary {
+    background: var(--up);
+  }
+  .gt .pst {
+    margin-left: auto;
+  }
+  .gt .pst ~ .cl {
+    margin-left: 0;
+  }
+  .pst > .sbx {
+    width: 290px;
+  }
+  .pst .bud {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+    align-items: center;
+    padding: 6px 0 10px;
+    border: 0;
+  }
+  .pst .bud input {
+    grid-area: 2 / 1 / 3 / 3;
+    width: 100%;
+    direction: rtl;
+  }
+  /* what you filter by */
+  .fcc {
+    display: flex;
+    flex: none;
+    align-items: center;
+    padding-left: 11px;
+    color: var(--ink);
+    background: var(--up);
+    border-radius: 6px;
+    box-shadow: inset 0 0 0 1px var(--line2);
+  }
+  .fc .fcc .ib {
+    display: grid;
+    place-items: center;
+    width: var(--h);
+    min-height: 0;
+    height: var(--h);
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .fcc .ib .i {
+    width: 14px;
+    height: 14px;
+  }
+  .fcc.past {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sun) 50%, transparent);
+  }
+  .pst.old summary {
+    color: var(--sun);
+    border-color: color-mix(in srgb, var(--sun) 50%, transparent);
+  }
+  /* how the choices in a column are split, in its header */
+  .gb thead th:has(.shr) > button:first-child {
+    padding-right: 48px;
+  }
+  .gb thead .shr {
+    position: absolute;
+    top: 0;
+    right: 6px;
+    gap: 1px;
+    width: 44px;
+    padding: 0 6px;
+  }
+  .shr i {
+    flex: 0 1 0;
+    height: 6px;
+    transition: flex-grow 0.4s, opacity 0.2s;
+  }
+  .shr:hover i {
+    height: 9px;
+  }
+  .shr .off {
+    opacity: 0.25;
+  }
+  .fpk {
+    display: grid;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .fpk > div {
+    display: grid;
+    grid-template-columns: 66px minmax(0, 1fr);
+  }
+  .fpk > div > span {
+    padding-left: 4px;
+    --lh: var(--h);
+    color: var(--mute);
+  }
+  .fpk > div > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 2px;
+  }
+  .fpk small {
+    font-size: 13.5px;
+    color: var(--mute);
+    font-variant-numeric: tabular-nums;
+  }
+  .gb .mnc {
+    box-shadow: inset 0 0 0 2px var(--water);
+  }
+  .rvx {
+    display: grid;
+    justify-items: start;
+    gap: 14px;
+    padding: 28px 22px;
+  }
+  /* it lies over the grid, starts at its button and stays between the edges */
+  .cl.ftp {
+    position: static;
+    margin-left: 0;
+  }
+  .cl.ftp > .sbx {
+    --w: min(620px, 100% - 20px);
+    right: auto;
+    left: max(10px, min(var(--x), 100% - 10px - var(--w)));
+    top: calc(100% - 5px);
+    width: var(--w);
+    max-height: min(560px, 64vh);
+  }
+  .cl.ftp > .sbx > div {
+    padding: 0;
+  }
+  .fpn {
+    font-size: 14px;
+  }
+  @media (pointer: fine) {
+    .ftp > .sbx {
+      --h: 34px;
+    }
+  }
+  .fgr {
+    display: grid;
+    align-content: start;
+    gap: 6px;
+    min-width: 0;
+    padding: 10px 10px 6px;
+  }
+  /* the word that joins it to the one before, the condition, and the cross */
+  .frw {
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr) auto;
+    align-items: start;
+  }
+  .frw > .ib {
+    width: var(--h);
+    min-height: var(--h);
+    color: var(--mute);
+  }
+  .fwd {
+    padding: 0 4px;
+    --lh: var(--h);
+    color: var(--mute);
+  }
+  .frw > .slt.fwd {
+    justify-self: start;
+    width: auto;
+    min-width: 44px;
+    padding: 0 4px;
+    color: var(--water);
+  }
+  .fwd > .i {
+    display: none;
+  }
+  .fwd > span {
+    text-decoration: underline dotted;
+    text-underline-offset: 4px;
+  }
+  .frw.grp > .fgr {
+    padding: 6px 0 2px 4px;
+    background: var(--wash);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+  .fga {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    padding-left: 4px;
+    color: var(--mute);
+  }
+  .fga .clr {
+    justify-content: center;
+    min-width: 52px;
+    margin-left: auto;
+  }
+  .fga {
+    gap: 0 18px;
+  }
+  .fga .lk {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-height: var(--h);
+    text-decoration: none;
+  }
+  .fga .i {
+    width: 15px;
+    height: 15px;
+  }
+  /* one strip: the column, how it compares, and with what */
+  .fru {
+    display: grid;
+    grid-template-columns: 150px 116px minmax(0, 1fr);
+    background: var(--well);
+    border: 1px solid var(--line2);
+    border-radius: 6px;
+  }
+  .slt.ed {
+    min-height: max(36px, var(--h));
+    background: var(--well);
+  }
+  .fru input {
+    width: 100%;
+    min-width: 0;
+    min-height: var(--h);
+    padding: 0 10px;
+    font: inherit;
+    color: var(--ink);
+    background: none;
+    border: 0;
+    border-radius: 5px;
+  }
+  .fru :is(.slt, input):focus-visible {
+    outline-offset: -2px;
+  }
+  /* choices get a line of their own */
+  .fru.many {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fru.many > .fvs.fvs {
+    grid-column: 1 / 3;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .fru > .slt + .slt {
+    color: var(--mute);
+  }
+  .fru > * + * {
+    border-left: 1px solid var(--line);
+  }
+  .fvs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    min-width: 0;
+    color: var(--mute);
+  }
+  .fvs > :is(.slt, input) {
+    flex: 1 1 80px;
+  }
+  /* a choice you tick. Only the ones you ticked have a box */
+  .fch {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-height: var(--h);
+    padding: 0 9px;
+    color: var(--mute);
+    border-radius: 6px;
+  }
+  .fch:hover,
+  .fch[aria-pressed='true'] {
+    color: var(--ink);
+  }
+  .fch[aria-pressed='true'] {
+    background: var(--wash2);
+    background-clip: padding-box;
+  }
+  .fdq {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    padding: 3px 4px 3px 14px;
+    background: var(--well);
+    border-top: 1px solid var(--line);
+    border-radius: 0 0 5px 5px;
+    color: var(--mute);
+  }
+  .fdq pre {
+    margin: 0;
+    padding: 7px 0;
+    --lh: 20px;
+    font: 13px/round(var(--lh), 1px) var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--ink);
+    background: none;
+    border: 0;
+  }
+  .fdq p {
+    grid-column: 1 / 3;
+    padding: 0 10px 8px 0;
+    font-size: 13px;
+    --lh: 1.45em;
+  }
+  /* a value somebody else just wrote, with their name */
+  .gb .fsh {
+    position: relative;
+    isolation: isolate;
+  }
+  .gb .fsh::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--new2);
+    opacity: 0;
+    transition: opacity 2.2s ease-out;
+    @starting-style {
+      opacity: 1;
+    }
+  }
+  .gb .fsh.ky {
+    position: sticky;
+  }
+  .gb .nwr {
+    --row: var(--new);
+  }
+  .by {
+    position: absolute;
+    top: 50%;
+    right: 8px;
+    padding: 0 7px;
+    --lh: 22px;
+    font: 13px/round(var(--lh), 1px) var(--sans, inherit);
+    color: var(--on-water);
+    background: var(--water);
+    border-radius: 4px;
+    transform: translateY(-50%);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.6s 1.6s;
+    @starting-style {
+      opacity: 1;
+    }
+  }
+  .gb .amt .by {
+    right: auto;
+    left: 8px;
+  }
+  .still & .gb .fsh {
+    background: var(--new);
+  }
+  .still & .by {
+    opacity: 1;
+  }
+  /* links to one row, and how many rows link here */
+  .fkl {
+    display: inline-block;
+    max-width: 100%;
+    min-width: 44px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    --lh: 44px;
+    vertical-align: top;
+    text-decoration: underline;
+    text-decoration-color: var(--line3);
+    text-underline-offset: 4px;
+  }
+  .fkl:hover {
+    text-decoration-color: currentColor;
+  }
+  .rlc {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .rlc .i {
+    width: 14px;
+    height: 14px;
+    color: var(--mute);
+  }
+  td:hover > .rlc .i,
+  [aria-expanded='true'] > .rlc .i {
+    color: var(--water);
+  }
+  /* what unfolds starts at the left edge, so nothing fades there */
+  .gb:has(.unf)::after {
+    --left1: 0px;
+  }
+  .gb .unf {
+    cursor: default;
+  }
+  .gb .unf td {
+    overflow: visible;
+    padding: 0;
+    background: var(--well);
+  }
+  .rel2 {
+    position: sticky;
+    left: 0;
+    width: min(760px, 100cqw);
+    height: 100%;
+    padding: 8px 16px 10px 62px;
+    box-shadow: inset 2px 0 var(--water);
+  }
+  .rlh {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    height: 44px;
+    color: var(--mute);
+  }
+  .rlh .lk {
+    min-height: 44px;
+  }
+  .rlh b {
+    font-weight: 400;
+    color: var(--ink);
+  }
+  .rlh > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .rel2 li a {
+    display: grid;
+    grid-template-columns: 84px minmax(0, 1fr) auto auto;
+    gap: 16px;
+    align-items: center;
+    height: 44px;
+    padding: 0 8px;
+    margin: 0 -8px;
+    border-radius: 5px;
+    text-decoration: none;
+  }
+  .rel2 li a:hover {
+    background: var(--wash);
+  }
+  .rel2 code {
+    font: 13.5px var(--mono);
+    color: var(--mute);
+  }
+  .rel2 li a > span:not(.cho) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .rel2 small {
+    font-size: 13.5px;
+    color: var(--mute);
+  }
+  .lvn {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--water);
+  }
+  /* one row */
+  .rv {
+    outline: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--pan);
+    font-size: 15px;
+    --lh: 1.45em;
+  }
+  .rvh {
+    display: flex;
+    align-items: center;
+    flex: none;
+    height: 49px;
+    padding: 0 10px 0 var(--in);
+    border-bottom: 1px solid var(--line2);
+    color: var(--mute);
+    font-size: 14.5px;
+  }
+  .rvh .bk {
+    display: none;
+  }
+  .rvn,
+  .rvh small {
+    white-space: nowrap;
+  }
+  .rvn {
+    margin-right: auto;
+  }
+  .rvh code {
+    color: var(--ink);
+    padding-left: 4px;
+  }
+  .rvh small {
+    font-size: 13.5px;
+    padding-right: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .rvb {
+    flex: 1;
+    min-height: 0;
+  }
+  .rvt {
+    padding: 0 var(--in) 20px;
+  }
+  /* each part ends on the line of a row, so the lines on both sides meet */
+  .rvb > div > * {
+    height: calc-size(auto, round(up, size, 45px));
+  }
+  /* the line under it belongs to the next part */
+  .rvb > div > .rvt {
+    height: calc-size(auto, round(up, size + 1px, 45px) - 1px);
+  }
+  .rvt canvas {
+    display: block;
+    width: 100%;
+    height: 190px;
+    cursor: pointer;
+  }
+  .rvt h2 {
+    font-size: 23px;
+    --lh: 1.22em;
+    overflow-wrap: anywhere;
+    outline: 0;
+  }
+  .rvt h2 span {
+    color: var(--mute);
+  }
+  .rvs {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 46px;
+  }
+  .rvs .lk {
+    min-height: var(--h);
+  }
+  .rvf,
+  .rvl {
+    padding: 0 var(--in) 14px;
+    border-top: 1px solid var(--line);
+  }
+  .rvl h3 {
+    padding: 14px 0 8px;
+  }
+  .rv h3 {
+    font-size: 15.5px;
+  }
+  .rvf.past {
+    background: var(--wash);
+  }
+  .rvf dl > div {
+    display: grid;
+    grid-template-columns: 128px minmax(0, 1fr);
+    gap: 14px;
+    align-items: start;
+    padding: 2px 0;
+    transition: background 0.3s;
+  }
+  .rvf .hot {
+    box-shadow: -10px 0 var(--wash2), 10px 0 var(--wash2);
+    background: var(--wash2);
+  }
+  .rvf dt {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: var(--h);
+    color: var(--mute);
+  }
+  .rvf dt .i {
+    width: 14px;
+    height: 14px;
+  }
+  .rvf dd {
+    display: grid;
+    align-content: center;
+    min-height: var(--h);
+    padding: 7px 0;
+    overflow-wrap: anywhere;
+  }
+  .rvf dd .lk {
+    justify-self: start;
+    margin-block: -8px;
+  }
+  /* a link to go to, and a button to pick another one */
+  .ch2 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  /* its pencil is under the ones of the other fields */
+  .ch2 .ib {
+    margin: -8px calc(7px - var(--h) / 2) -8px 0;
+  }
+  .ch2 .ib .i {
+    width: 14px;
+    height: 14px;
+    opacity: 0.6;
+  }
+  .ch2 .ib:hover .i {
+    opacity: 1;
+  }
+  .rvf dd :is(.ed, .slt) {
+    width: auto;
+    margin: -8px -10px;
+  }
+  .rvf textarea.ed {
+    display: block;
+    max-height: 260px;
+    padding: 7px 9px;
+    resize: none;
+    field-sizing: content;
+  }
+  .ch1 {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 14px;
+    gap: 10px;
+    align-items: center;
+    min-height: var(--h);
+    margin: -8px -10px;
+    padding: 6px 10px;
+    border-radius: 6px;
+  }
+  .ch1 .i {
+    width: 14px;
+    height: 14px;
+    color: var(--mute);
+    opacity: 0.6;
+  }
+  .ch1:hover {
+    background: var(--wash);
+  }
+  .ch1:hover .i {
+    opacity: 1;
+  }
+  .rvl ol {
+    margin: 0 -10px;
+  }
+  .rvl ol li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border-radius: 6px;
+    position: relative;
+  }
+  .rvl ol li::before {
+    content: '';
+    position: absolute;
+    left: 10px;
+    top: 15px;
+    width: 10px;
+    height: 10px;
+    background: var(--c);
+  }
+  /* a record that hadn't been written yet */
+  .rvl ol .off::before {
+    background: none;
+    box-shadow: inset 0 0 0 1.5px var(--c);
+  }
+  .rvl .off span {
+    color: var(--mute);
+  }
+  .rvl ol .lit {
+    background: var(--wash);
+  }
+  .rvl ol button:first-child {
+    flex: 1;
+    min-height: var(--h);
+    padding: 9px 10px 9px 34px;
+  }
+  .rvl ol [aria-pressed='true'] span {
+    color: var(--sand);
+  }
+  .rda li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 16px;
+    min-height: var(--h);
+    border-top: 1px solid var(--line);
+  }
+  .rda li:first-child {
+    border: 0;
+  }
+  .rda span {
+    color: var(--mute);
+    font-size: 14.5px;
+  }
+  @container tables (max-width: 860px) {
+    /* the row takes the place of the grid, which keeps its size and scroll position */
+    .two2 {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .two2 > :is(.grd, .rv) {
+      grid-area: 1 / 1;
+    }
+    .two2 .grd {
+      visibility: hidden;
+    }
+    .two2 > .dv {
+      display: none;
+    }
+    .rvh .bk {
+      display: flex;
+      margin-right: 16px;
+    }
+    .rvh .cls {
+      display: none;
+    }
+  }
+  @container grid (max-width: 620px) {
+    .fru {
+      grid-template-columns: minmax(0, 4fr) minmax(0, 3fr);
+    }
+    .fru .slt {
+      gap: 5px;
+      padding: 0 6px 0 9px;
+    }
+    .fvs {
+      grid-column: 1 / 3;
+    }
+    .fru > .fvs {
+      border-left: 0;
+      border-top: 1px solid var(--line);
+    }
+    .fru > .fvs:empty {
+      display: none;
+    }
+    /* the words go, so it stays on one line */
+    .gt .fl {
+      flex: 1 1 100px;
+    }
+    .gt > .kdp summary span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .gt > .kdp summary {
+      gap: 0;
+      width: var(--h);
+      padding: 0;
+      justify-content: center;
+    }
+  }
+  @container grid (max-width: 480px) {
+    .rel2 {
+      padding-inline: 14px;
+    }
+    .rel2 li a {
+      grid-template-columns: 74px minmax(0, 1fr) auto;
+      gap: 10px;
+    }
+    .rel2 small {
+      display: none;
+    }
+    /* the word and the cross on one line, and the condition under them */
+    .frw {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .frw > :is(.fru, .fgr) {
+      grid-area: 2 / 1 / 3 / 3;
+    }
+    .frw > .ib {
+      grid-area: 1 / 2;
+    }
+    .frw.grp > .fgr {
+      padding: 0 6px 2px;
+    }
+    .gf:has(.fc) .lsn,
+  .gf:has(.fc) .hint {
+      display: none;
+    }
+    .fpk > div {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+  }
+  @media (max-width: 760px) {
+    .gb {
+      flex: none;
+      height: max(320px, 100dvh - 312px - var(--foot, 0px));
+      --beside: var(--key);
+    }
+    .gt {
+      height: calc(var(--h) + 13px);
+      padding-inline: calc(var(--side) - 6px);
+    }
+    .gt .kdp {
+      position: static;
+    }
+    .gt .kdp > .sbx {
+      right: auto;
+      left: 10px;
+      top: calc(100% - 5px);
+      width: min(310px, 100% - 20px);
+    }
+    /* how many there are, and the buttons you need least, where your thumb is */
+    .sts:has(.gf) {
+      height: calc(var(--h) + 13px);
+      padding-inline: var(--side) calc(var(--side) - 6px);
+    }
+    .gf {
+      position: relative;
+      gap: 8px;
+    }
+    .gf .cl {
+      position: static;
+    }
+    .gf .pst {
+      margin-left: auto;
+    }
+    .gf .cl > .sbx {
+      top: auto;
+      bottom: calc(100% - 3px);
+      max-height: 50dvh;
+    }
+    .fc {
+      flex: 1 1 0;
+    }
+    .gf .hint {
+      display: none;
+    }
+    /* two columns that stick would leave no room for the others */
+    .gb :is(th, td).tcb {
+      left: auto;
+      z-index: 0;
+    }
+    .gb thead .tcb {
+      z-index: 2;
+    }
+    .gb .ky {
+      left: 0;
+    }
+    /* the page scrolls, so the row is as long as it is */
+    .tbw {
+      position: relative;
+    }
+    .two2 .grd {
+      position: absolute;
+      inset: 0 0 auto;
+    }
+    /* the row has its own name and its own way back */
+    .edr:has(.rv) :is(.edh, .edb > .bk, .sts) {
+      display: none;
+    }
+    .rvb > div {
+      overflow: visible;
+    }
+    .rvf dl > div {
+      grid-template-columns: 136px minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 480px) {
+    .rvh small {
+      display: none;
+    }
+  }
+  /* a cell the branch changed */
+  .gb td.dif::before {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 3px;
+    background: var(--sand2);
+  }
+  .gb td.dif:not(.ky) {
+    position: relative;
+  }
+}

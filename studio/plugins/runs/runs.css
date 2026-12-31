@@ -1,0 +1,37 @@
+[data-plugin='runs'] {
+  .rd {
+    padding: 16px 22px;
+    border-top: 1px solid var(--line);
+  }
+  .rd h3 {
+    --lh: 1.35em;
+    font-size: 14px;
+    font-weight: 400;
+    color: var(--mute);
+    margin-bottom: 10px;
+  }
+  .rd p {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .rd a {
+    display: flex;
+    align-items: center;
+    min-height: var(--h);
+    text-decoration: none;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 5px 13px;
+    font-size: 14px;
+  }
+  .rd a:hover {
+    border-color: var(--line2);
+    background: var(--up);
+  }
+  @media (max-width: 760px) {
+    .rd {
+      padding-inline: 16px;
+    }
+  }
+}

@@ -1,0 +1,29 @@
+[data-share~='schema'] {
+  .pln {
+    margin-bottom: 24px;
+  }
+  .pln li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 9px 8px 9px 14px;
+    font-size: 14.5px;
+    --lh: 1.45em;
+  }
+  .pln li > span {
+    flex: 1;
+    min-width: 0;
+  }
+  .pln li > .i {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--water);
+  }
+  .pln .loses > .i {
+    color: var(--sand);
+  }
+  .pln .sw {
+    margin-top: 10px;
+  }
+}

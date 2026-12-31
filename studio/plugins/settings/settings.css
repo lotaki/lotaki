@@ -1,0 +1,332 @@
+[data-plugin='settings'] {
+  .sdm {
+    max-width: 860px;
+  }
+  .sdm > .win {
+    margin-top: 20px;
+  }
+  .bnt + .win {
+    margin-top: 14px;
+  }
+
+  /* the list: everything, or what you're looking for */
+  .stl {
+    position: relative;
+  }
+  /* it stands at the end of the first line, which is as high as the button */
+  .stl .ch {
+    position: absolute;
+    top: 0;
+    right: 0;
+    opacity: 1;
+  }
+  .stl .ch:is([aria-pressed='true'], [aria-pressed='true']:hover) {
+    background: var(--up);
+    color: var(--water);
+  }
+  .stl .ch + section h2 {
+    display: flex;
+    align-items: end;
+    min-height: var(--h);
+    padding-right: calc(var(--h) + 8px);
+  }
+  .stl .ch + p {
+    min-height: var(--h);
+    padding-right: calc(var(--h) + 8px);
+  }
+  .sdk .stl li > a:first-child > span:first-child {
+    white-space: normal;
+  }
+  .stl li > a:first-child:has(small) {
+    padding-block: 8px;
+  }
+  .stl a small {
+    display: block;
+    --lh: 1.35em;
+  }
+
+  /*
+   * One setting: what it is on the left, what you do on the right, and where it comes from under both. When
+   * there's no room for that, what you do comes under what it is.
+   */
+  .set {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 28px;
+    align-items: start;
+    padding: 18px 22px 14px;
+    scroll-margin: 80px;
+    outline-offset: -3px;
+  }
+  .set + .set {
+    border-top: 1px solid var(--line);
+  }
+  .set.on {
+    background: var(--row-on);
+  }
+  .set h3 {
+    font-size: 15px;
+    font-weight: 500;
+    --lh: 1.4em;
+  }
+  .set h3 + p {
+    max-width: 58ch;
+    margin-top: 2px;
+    font-size: 14.5px;
+    --lh: 1.5em;
+    color: var(--mute);
+  }
+  .set > * {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
+  .set > :first-child {
+    flex: 1 1 260px;
+  }
+  .set > .fl {
+    flex: none;
+    max-width: 100%;
+  }
+  .set .fl > .sg {
+    grid-auto-columns: 1fr;
+    min-width: 200px;
+  }
+  .set .sg.tri {
+    min-width: 320px;
+  }
+  .set .fl > input {
+    width: 170px;
+  }
+  .set .fl > .long,
+  .set .fl > .slt {
+    width: 230px;
+  }
+  .set .fl > .lkd,
+  .set .fl > .onf {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: var(--h);
+    font-size: 15px;
+    color: var(--ink);
+  }
+  .lkd .i {
+    width: 14px;
+    height: 14px;
+    color: var(--mute);
+  }
+  /* on is to the right, and has a colour. The word is before it, so they all end at the same edge */
+  .set .onf {
+    flex-direction: row-reverse;
+    min-width: 88px;
+    cursor: pointer;
+  }
+  .set .onf input {
+    appearance: none;
+    flex: none;
+    width: 40px;
+    min-height: 24px;
+    height: 24px;
+    margin: 0;
+    padding: 0;
+    border: 1.5px solid var(--line3);
+    border-radius: 12px;
+    background: var(--well);
+    cursor: inherit;
+    transition:
+      background 0.15s,
+      border-color 0.15s;
+  }
+  .set .onf input::before {
+    content: '';
+    display: block;
+    width: 15px;
+    height: 15px;
+    margin: 3px;
+    border-radius: 50%;
+    background: var(--mute);
+    transition:
+      transform 0.15s,
+      background 0.15s;
+  }
+  .set .onf input:checked {
+    background: var(--water);
+    border-color: var(--water);
+  }
+  .set .onf input:checked::before {
+    transform: translateX(16px);
+    background: var(--on-water);
+  }
+
+  .wrg {
+    font-size: 14.5px;
+    color: var(--clay);
+  }
+  .set .bnt {
+    margin: 8px 0 4px;
+  }
+  .set .ask > span:first-of-type {
+    flex: 1 1 260px;
+  }
+  .set .ask > .row {
+    flex: none;
+  }
+  .set .ask {
+    flex-wrap: wrap;
+  }
+  .frm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 14px;
+    min-height: 30px;
+    font-size: 14px;
+    --lh: 1.5em;
+    color: var(--mute);
+  }
+  .frm .lk {
+    min-height: var(--h);
+    margin: calc((21px - var(--h)) / 2) 0;
+    color: var(--ink);
+  }
+  .frm .pfk {
+    margin-left: auto;
+    color: var(--mute);
+    border-color: var(--line);
+  }
+  .usd {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 4px;
+    font-size: 14px;
+    --lh: 1.4em;
+    font-variant-numeric: tabular-nums;
+  }
+  .usd > span {
+    flex: 0 1 220px;
+    height: 6px;
+    background: linear-gradient(var(--water), var(--water)) 0 0 / calc(var(--p) * 100%) 100% no-repeat var(--up2);
+  }
+
+  /* the line for lotaki.toml */
+  .lin {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    font-size: 14px;
+    color: var(--mute);
+  }
+  /* the button stays with its line, also where that goes under the words */
+  .lin > span:last-child {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .lin code {
+    padding: 4px 10px;
+    border: 1px solid var(--line);
+    background: var(--code);
+    font-size: 13.5px;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
+  .lin .ib {
+    flex: none;
+    margin-block: -6px;
+  }
+
+  /* a provider of models: its key, a field for another one, and the prices */
+  .set .kst {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .kst .i {
+    flex: none;
+    width: 15px;
+    height: 15px;
+    color: var(--water);
+  }
+  .kst.no .i {
+    color: var(--sand);
+  }
+  .kyf {
+    display: grid;
+    gap: 12px;
+    max-width: 480px;
+    padding: 6px 0 14px;
+  }
+  .set .kyf .fl > input {
+    width: 100%;
+  }
+  .kyf p {
+    color: var(--mute);
+    font-size: 14px;
+  }
+  .kyf .wrg {
+    color: var(--clay);
+  }
+  .prc li {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 7px 0;
+    border-top: 1px solid var(--line);
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .abt > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 28px;
+    padding: 14px 22px;
+    font-size: 14.5px;
+  }
+  .abt > div + div {
+    border-top: 1px solid var(--line);
+  }
+  .abt dt {
+    flex: 0 0 160px;
+    color: var(--mute);
+  }
+  .abt dd {
+    flex: 1 1 260px;
+    margin: 0;
+  }
+
+  .kpt li {
+    padding: 13px 22px;
+    border-bottom: 1px solid var(--line);
+  }
+  /* the box opens to the right, because its button is on the left */
+  .lft > .sbx {
+    left: 0;
+    right: auto;
+  }
+
+  /* on a phone the control is under what it's for */
+  @media (max-width: 760px) {
+    .set {
+      padding-inline: 16px;
+      gap: 10px;
+    }
+    .set > :is(:first-child, .fl) {
+      flex-basis: 100%;
+    }
+    .set .fl > :is(input, .long, .slt),
+    .set .sg.tri {
+      width: 100%;
+      min-width: 0;
+    }
+    .set .onf {
+      justify-content: flex-end;
+    }
+    :is(.kpt li, .abt > div) {
+      padding-inline: 16px;
+    }
+  }
+}

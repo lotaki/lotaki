@@ -1,0 +1,41 @@
+{
+  "name": "@lotaki/studio",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18 <23 || >=23.6 <27"
+  },
+  "exports": {
+    ".": "./core/index.ts",
+    "./ui": "./core/ui.ts",
+    "./paper": "./core/paper/index.ts",
+    "./standard": "./editions/standard/index.ts",
+    "./plugins/*": "./plugins/*/index.ts",
+    "./connections/*": "./connections/*/index.ts"
+  },
+  "scripts": {
+    "dev": "next dev -p 3418",
+    "dev:example": "STUDIO_EDITION=example next dev -p 3438",
+    "build": "next build",
+    "build:example": "STUDIO_EDITION=example next build",
+    "start": "node scripts/serve.mjs standard 3418",
+    "start:example": "node scripts/serve.mjs example 3438",
+    "check": "node scripts/check.mjs standard example",
+    "types:check": "next typegen && tsc --noEmit",
+    "test": "node tests/all.mjs"
+  },
+  "dependencies": {
+    "@tanstack/react-table": "^9.3.8",
+    "@tanstack/react-virtual": "^3.15.5",
+    "next": "16.5.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.1.2"
+  }
+}

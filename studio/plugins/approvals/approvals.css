@@ -1,0 +1,28 @@
+[data-plugin='approvals'] {
+  .dtl .c {
+    color: var(--water);
+  }
+  .apv {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    outline: 0;
+  }
+  @media (max-width: 760px) {
+    /* three short columns fit on a phone */
+    .dtl table {
+      min-width: 0;
+      font-size: 14px;
+    }
+    .dtl :is(th, td) {
+      padding-inline: 5px;
+    }
+    .dtl tr > :first-child {
+      padding-left: 16px;
+    }
+    .dtl tr > :last-child {
+      padding-right: 10px;
+    }
+  }
+}

@@ -1,0 +1,242 @@
+[data-plugin='queries'] {
+  .qls li + li {
+    margin-top: 2px;
+  }
+  .edb .qls li > a:first-child {
+    min-height: 54px;
+  }
+  .qls b {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    --lh: 1.5em;
+    font: 13.5px/round(var(--lh), 1px) var(--mono);
+    letter-spacing: -0.2px;
+  }
+  .edb .qls small {
+    display: block;
+    white-space: normal;
+    --lh: 1.35em;
+  }
+  .edb .qls li > a:first-child {
+    padding-block: 7px;
+  }
+  /* ---- queries ---- */
+  /* the text, what you fill in, a line you can move, and what it found */
+  .qry {
+    display: grid;
+    grid-template: min(var(--high), 100% - 201px) auto 1px minmax(0, 1fr) / minmax(0, 1fr);
+    min-height: 0;
+  }
+  .qpr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 22px;
+    min-height: 49px;
+    padding: 6px 10px 6px var(--in);
+    border-top: 1px solid var(--line2);
+  }
+  .qpr input:not([type='checkbox']),
+  .qpa .slt {
+    width: 170px;
+    min-height: var(--h);
+    padding: 0 11px;
+    font: inherit;
+    font-size: 14.5px;
+    color: inherit;
+    background: var(--pan);
+    border: 1px solid var(--line2);
+    border-radius: 7px;
+  }
+  .qpa .slt {
+    width: 220px;
+  }
+  .qnm,
+  .qpa {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .qpr .qnm input {
+    width: 220px;
+    font: 14px var(--mono);
+  }
+  .qnm p {
+    font-size: 14px;
+    color: var(--clay);
+  }
+  .qpa > :is(label, span) {
+    font: 13.5px var(--mono);
+    color: var(--plum);
+  }
+  /* the parts of a date have the focus one by one */
+  .qpa input:focus-within {
+    outline: 2px solid var(--water);
+    outline-offset: 2px;
+  }
+  .qmy {
+    margin-left: auto;
+  }
+  :is(.qmy, .qau) .sw {
+    gap: 10px;
+    min-height: var(--h);
+    padding: 0;
+    font-size: 14.5px;
+    white-space: nowrap;
+    border: 0;
+  }
+  .qau .sw {
+    font-size: 13.5px;
+  }
+  .qan.old .scx {
+    opacity: 0.55;
+  }
+  .qan .scx td {
+    height: 42px;
+    padding-block: 0;
+    max-width: 460px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .qan .scx .lk {
+    min-height: 40px;
+  }
+  @media (max-width: 760px), (pointer: coarse) {
+    .qan .scx td {
+      height: 46px;
+    }
+    .qan .scx .lk {
+      min-height: 44px;
+    }
+  }
+  .shw {
+    flex: none;
+    min-height: calc(var(--h) + 1px);
+    padding: 0 var(--in);
+    font-size: 14.5px;
+    border-top: 1px solid var(--line2);
+  }
+  .qup {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  /* the times you ran it */
+  .qrn {
+    flex: 1;
+  }
+  .qrn li {
+    display: flex;
+    align-items: center;
+    padding-right: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  .qrn li:hover {
+    background: var(--wash);
+  }
+  .qrn .on {
+    background: var(--up);
+  }
+  .qrn li > button:first-child {
+    display: grid;
+    flex: 1;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    min-height: max(var(--h), 42px);
+    padding: 0 10px 0 var(--in);
+  }
+  .qrn time {
+    font: 13px var(--mono);
+    color: var(--mute);
+  }
+  .qrn small {
+    font-size: 13.5px;
+    color: var(--mute);
+  }
+  .qrn :focus-visible {
+    outline-offset: -3px;
+  }
+  .tot {
+    display: block;
+    min-width: 140px;
+    padding: 2px 8px;
+    font-variant-numeric: tabular-nums;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--water) 22%, transparent) var(--p), transparent 0);
+    border-radius: 3px;
+  }
+  .qex {
+    flex: 1;
+  }
+  .qex > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: start;
+    gap: 20px 64px;
+    padding: 20px var(--in);
+    font-size: 14.5px;
+    --lh: 1.5em;
+  }
+  .qex :is(ol, ul) {
+    flex: 1 1 320px;
+    max-width: 560px;
+  }
+  .qex ol li {
+    position: relative;
+    padding: 0 0 14px 26px;
+  }
+  .qex ol li::before {
+    content: '';
+    position: absolute;
+    left: 2px;
+    top: 7px;
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    background: var(--water);
+  }
+  .qex ol li:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    left: 6px;
+    top: 20px;
+    bottom: -4px;
+    border-left: 1px solid var(--line2);
+  }
+  .qex ul {
+    display: grid;
+    gap: 12px;
+    align-content: start;
+    color: var(--mute);
+  }
+  .qex ul li {
+    display: flex;
+    gap: 11px;
+  }
+  .qex ul .i {
+    flex: none;
+    width: 15px;
+    height: 15px;
+    margin-top: 3px;
+  }
+  /* everything under each other, and the page scrolls */
+  @media (max-width: 760px) {
+    .qry {
+      display: block;
+    }
+    .qpr {
+      gap: 8px 22px;
+      padding-inline: var(--side);
+    }
+    .qmy {
+      margin-left: 0;
+    }
+    .qan {
+      min-height: 300px;
+      border-top: 1px solid var(--line2);
+    }
+  }
+}

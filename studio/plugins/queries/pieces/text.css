@@ -1,0 +1,204 @@
+[data-share~='queries'] {
+  .qed {
+    --t: 14px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .qed > .sbx {
+    flex: 1;
+  }
+  /* the numbers on the left stay when you scroll sideways */
+  .qet {
+    --n: 54px;
+    position: relative;
+    display: grid;
+    min-width: max-content;
+    min-height: 100%;
+  }
+  .qet > :is(ol, pre, textarea) {
+    grid-area: 1 / 1;
+    margin: 0;
+    padding: 14px 40px 14px calc(var(--n) + 6px);
+    --lh: 23px;
+    font: var(--t)/round(var(--lh), 1px) var(--mono);
+    letter-spacing: 0;
+    font-variant-ligatures: none;
+    white-space: pre;
+    tab-size: 2;
+  }
+  .qet > pre {
+    overflow: visible;
+  }
+  .qet > ol {
+    position: sticky;
+    z-index: 1;
+    left: 0;
+    justify-self: start;
+    width: var(--n);
+    padding: 14px 14px 14px 0;
+    font-size: 13px;
+    text-align: right;
+    color: var(--faint);
+    background: var(--well);
+    user-select: none;
+  }
+  .qed:focus-within .at {
+    color: var(--ink);
+  }
+  .qet .bad1 {
+    color: var(--clay);
+    box-shadow: inset 3px 0 var(--clay);
+  }
+  .qet textarea {
+    z-index: 2;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    color: transparent;
+    caret-color: var(--ink);
+    background: none;
+    border: 0;
+    border-radius: 0;
+    resize: none;
+  }
+  .qet textarea:focus-visible {
+    outline-offset: -2px;
+  }
+  .qet textarea::selection {
+    color: transparent;
+    background: color-mix(in srgb, var(--water) 25%, transparent);
+  }
+  .qet .qer {
+    color: transparent;
+  }
+  .qet .qer u {
+    color: transparent;
+    text-decoration: underline wavy var(--clay);
+    text-underline-offset: 5px;
+  }
+  .qsg {
+    position: fixed;
+    z-index: 20;
+    width: 256px;
+    padding: 5px;
+    font: 14px var(--mono);
+    background: var(--pop);
+    border: 1px solid var(--line2);
+    border-radius: 8px;
+    box-shadow: 0 14px 34px var(--fall);
+  }
+  .qsg li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    height: var(--option);
+    padding: 0 9px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .qsg [aria-selected='true'] {
+    background: var(--wash2);
+  }
+  .qsg code {
+    font: 13.5px var(--mono);
+  }
+  .qsg small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-instrument), sans-serif;
+    font-size: 13px;
+    color: var(--mute);
+  }
+  /* what's wrong, behind the line it's in */
+  .qms {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    --lh: 1.45em;
+    font: 14px/round(var(--lh), 1px) var(--font-instrument), sans-serif;
+    color: var(--clay);
+  }
+  .qms:empty {
+    display: none;
+  }
+  .qet .qms {
+    position: absolute;
+    z-index: 3;
+    top: calc(14px + var(--line) * 23px);
+    left: calc(var(--n) + 34px);
+    height: 23px;
+    padding-right: 24px;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  /* as many letters further as the line has */
+  .qet .qms::before {
+    content: '';
+    width: calc(var(--col) * 1ch);
+    font: var(--t) var(--mono);
+  }
+  /* there's no room behind the line */
+  .qed > .qms {
+    flex-wrap: wrap;
+    padding: 10px var(--side) 12px;
+    border-top: 1px solid var(--line2);
+  }
+  .qed > .qms > span {
+    flex: 1;
+  }
+  .qms .i {
+    width: 15px;
+    height: 15px;
+  }
+  .qms small {
+    font-size: 14px;
+    color: var(--mute);
+  }
+  .qms button {
+    position: relative;
+    flex: none;
+    height: 23px;
+    padding: 0 9px;
+    border: 1px solid color-mix(in srgb, var(--clay) 40%, transparent);
+    border-radius: 5px;
+    color: var(--ink);
+    pointer-events: auto;
+  }
+  /* a finger needs more than a line */
+  .qms button::after {
+    content: '';
+    position: absolute;
+    inset: -11px -4px;
+  }
+  .qed > .qms button {
+    height: auto;
+    min-height: 34px;
+  }
+  .qms button:hover {
+    background: color-mix(in srgb, var(--clay) 15%, transparent);
+  }
+  @media (pointer: coarse) {
+    .qed {
+      --t: 16px;
+    }
+  }
+  /* everything under each other, and the page scrolls */
+  @media (max-width: 760px) {
+    .qed {
+      display: block;
+    }
+    .qet {
+      --n: 38px;
+      min-height: 132px;
+    }
+    .qet > ol {
+      padding-right: 10px;
+    }
+    .qed > .qms button {
+      min-height: 44px;
+    }
+  }
+}

@@ -1,0 +1,375 @@
+[data-plugin='functions'] {
+  /* ---- the list ---- */
+  .fls li + li {
+    margin-top: 2px;
+  }
+  .edb .fls li > a:first-child {
+    min-height: 50px;
+    padding-block: 6px;
+  }
+  .fls a > span:first-child {
+    min-width: 0;
+  }
+  .fls b {
+    display: block;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    --lh: 1.5em;
+    font: 13.5px/round(var(--lh), 1px) var(--mono);
+    letter-spacing: -0.2px;
+  }
+  .edb .fls a small {
+    display: block;
+    white-space: normal;
+    --lh: 1.35em;
+  }
+  .edb .fls .flh {
+    margin-top: 10px;
+    padding-bottom: 8px;
+  }
+  .flf {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: var(--h);
+    padding: 0 12px 0 8px;
+    border-radius: 7px;
+    font-size: 14.5px;
+    --lh: 1.3em;
+    text-align: left;
+    color: var(--mute);
+  }
+  .flf > span {
+    flex: 1;
+  }
+  .flf:is(:hover, [aria-expanded='true']) {
+    color: var(--ink);
+  }
+  .flf:not(:disabled):hover {
+    background: var(--wash);
+  }
+  :is(.flf, .fvs) .i {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    transition: rotate 0.15s;
+  }
+  [aria-expanded='true'] > .i:first-child {
+    rotate: 90deg;
+  }
+  /* ---- one of yours ---- */
+  .fnn {
+    display: grid;
+    grid-template: min(var(--high), 100% - 201px) 1px minmax(0, 1fr) / minmax(0, 1fr);
+    min-height: 0;
+  }
+  .fco {
+    margin: 0;
+    padding: 0;
+    font-variant-ligatures: none;
+    background: none;
+    border: 0;
+    --lh: 1.6em;
+    font: 13.5px/round(var(--lh), 1px) var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .fbd {
+    color: var(--clay);
+  }
+  /* ---- what's under it ---- */
+  .fus {
+    flex: 1;
+  }
+  .fus > div > .bnt {
+    margin: 16px 10px 16px var(--in);
+  }
+  .ftr {
+    display: grid;
+    gap: 9px;
+    padding: 16px 10px 0 var(--in);
+  }
+  .ftr label {
+    font-size: 14px;
+    color: var(--mute);
+  }
+  .ftr > div {
+    display: flex;
+    gap: 8px;
+  }
+  :is(.ftr, .fte) input {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+    min-height: var(--h);
+    padding: 0 11px;
+    font: 14px var(--mono);
+    color: inherit;
+    background: var(--well);
+    border: 1px solid var(--line2);
+    border-radius: 7px;
+  }
+  .ftr output {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+    min-height: 30px;
+    padding: 4px 0;
+    font-size: 14.5px;
+    --lh: 1.5em;
+  }
+  .ftr output > code {
+    font: 17px var(--mono);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .ftr output > small {
+    font-size: 13.5px;
+    color: var(--mute);
+  }
+  .ftr output > span,
+  .fwt {
+    display: flex;
+    gap: 9px;
+  }
+  :is(.ftr output, .fwt) .i {
+    flex: 0 0 15px;
+    height: 15px;
+    margin-top: 3px;
+  }
+  .fmk {
+    max-width: 78ch;
+    padding: 12px 10px 16px var(--in);
+    font-size: 14.5px;
+    --lh: 1.5em;
+    color: var(--mute);
+  }
+  .fmk b {
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .fsi {
+    font: 13.5px var(--mono);
+    font-variant-ligatures: none;
+  }
+  /* the tests */
+  .fte {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14.5px;
+  }
+  .fte :is(th, td) {
+    padding: 7px 8px;
+    text-align: left;
+    border-bottom: 1px solid var(--line);
+  }
+  .fte th {
+    height: 41px;
+    font-size: 13.5px;
+    font-weight: 400;
+    color: var(--mute);
+  }
+  .fte tr > :first-child {
+    width: 46%;
+    padding-left: var(--in);
+  }
+  .fte tr > :nth-child(2) {
+    width: 24%;
+  }
+  .fte code {
+    font: 13.5px var(--mono);
+    overflow-wrap: anywhere;
+  }
+  .fwt {
+    --lh: 1.5em;
+    color: var(--mute);
+  }
+  /* it's about what you had before you went on typing */
+  [aria-busy='true'] {
+    opacity: 0.4;
+  }
+  .fwt.ok .i {
+    color: var(--water);
+  }
+  .fwt.fbd {
+    color: var(--clay);
+  }
+  .fta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 12px 10px 16px var(--in);
+    font-size: 14px;
+    color: var(--mute);
+  }
+  /* what calls it, and what it was */
+  .fub a,
+  .fvs li > div {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 46px;
+    padding: 0 10px 0 var(--in);
+    text-decoration: none;
+    border-bottom: 1px solid var(--line);
+  }
+  .fub a:hover,
+  .fvs li > div:hover {
+    background: var(--wash);
+  }
+  .fub code {
+    font: 13.5px var(--mono);
+  }
+  :is(.fub, .fvs) small {
+    font-size: 13.5px;
+    color: var(--mute);
+  }
+  .fvs li > div > button:first-child {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 12px;
+    min-height: var(--h);
+    text-align: left;
+  }
+  .fvs b {
+    font-size: 14.5px;
+    font-weight: 500;
+  }
+  .fvs li > div > span {
+    padding-right: 8px;
+    font-size: 13.5px;
+    color: var(--mute);
+  }
+  .fvs .fco {
+    padding: 14px 10px 16px calc(var(--in) + 26px);
+    background: var(--well);
+    border-bottom: 1px solid var(--line);
+  }
+  :is(.fub, .fvs, .fus) :focus-visible {
+    outline-offset: -3px;
+  }
+  /* ---- one that comes with DTL ---- */
+  .fbi {
+    min-height: 0;
+  }
+  .fbi article {
+    max-width: 860px;
+    padding: 30px var(--in) 40px;
+  }
+  .fbi h2 .fco {
+    --lh: 1.45em;
+    font-size: 21px;
+    font-weight: 400;
+    letter-spacing: -0.02em;
+  }
+  .fbi article > p:not(.bnt) {
+    margin-top: 12px;
+    font-size: 16.5px;
+    --lh: 1.5em;
+  }
+  .fbi article > p.fno {
+    margin: 0;
+    font-size: 14.5px;
+    color: var(--mute);
+  }
+  .fbi dl {
+    display: grid;
+    grid-template-columns: 172px minmax(0, 1fr);
+    margin-top: 26px;
+    border-top: 1px solid var(--line2);
+    font-size: 14.5px;
+    --lh: 1.55em;
+  }
+  .fbi :is(dt, dd) {
+    margin: 0;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .fbi dt {
+    padding-right: 16px;
+    color: var(--mute);
+  }
+  .fbi :is(dd > code, li code) {
+    font: 13.5px var(--mono);
+    font-variant-ligatures: none;
+    overflow-wrap: anywhere;
+  }
+  :is(.fex, .fcs) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+  }
+  .fex > span {
+    color: var(--mute);
+  }
+  .fbi h3 {
+    margin: 30px 0 10px;
+    font-size: 15.5px;
+    font-weight: 500;
+  }
+  .fbi .ftr {
+    padding: 0;
+  }
+  /* everything under each other, and the page scrolls */
+  @media (max-width: 760px) {
+    .fnn {
+      display: block;
+    }
+    .fun {
+      min-height: 300px;
+      border-top: 1px solid var(--line2);
+    }
+    .ftr > div {
+      flex-wrap: wrap;
+    }
+    .ftr input {
+      flex-basis: 100%;
+    }
+    /* a test is a call, and what it gives under it */
+    .fte,
+    .fte tbody {
+      display: block;
+    }
+    .fte thead {
+      display: none;
+    }
+    .fte tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 8px;
+      padding: 12px 10px 12px var(--in);
+      border-bottom: 1px solid var(--line);
+    }
+    .fte tr > :is(:first-child, :nth-child(n)) {
+      align-self: center;
+      width: auto;
+      padding: 0;
+      border: 0;
+    }
+    .fte tr > :nth-child(-n + 2) {
+      grid-column: 1 / -1;
+    }
+    .fbi article {
+      padding-top: 20px;
+    }
+    .fbi dl {
+      display: block;
+    }
+    .fbi dt {
+      padding-bottom: 0;
+      border: 0;
+    }
+    .fbi dd {
+      padding-top: 4px;
+    }
+    .fbi h2 .fco {
+      font-size: 18px;
+    }
+  }
+}
