@@ -391,7 +391,8 @@ func TestAHalfEndsAtAnyRate(t *testing.T) {
 	}
 }
 
-// Below 20 calls, only calls that were never sent say that a system is behind.
+// Below 20 calls, one slow outlier answer does not fail the half by itself,
+// while sustained slowness across earlier calls or a queued last call does.
 func TestAHalfWithFewCalls(t *testing.T) {
 	for n := 1; n <= 2*Few; n++ {
 		half := tally{}
@@ -402,8 +403,26 @@ func TestAHalfWithFewCalls(t *testing.T) {
 			}
 			half.calls = append(half.calls, ended{at: at + time.Second, took: at + time.Second - time.Duration(i)*time.Second})
 		}
-		if got := half.kept(time.Second); (got >= Enough) != (n < Few) {
+		if got := half.kept(time.Second); (got >= Enough) != (n == 1) {
 			t.Errorf("%d calls: it did %.2f of 1", n, got)
+		}
+	}
+	for n := 2; n < Few; n++ {
+		half := tally{}
+		for i := range n {
+			due := time.Duration(i) * time.Second
+			took := time.Second
+			if i == n-1 {
+				if n == 2 {
+					took = 1400 * time.Millisecond
+				} else {
+					took = 3 * time.Second
+				}
+			}
+			half.calls = append(half.calls, ended{at: due + took, took: took})
+		}
+		if got := half.kept(time.Second); got < Enough {
+			t.Errorf("%d calls with one slow final answer: it did %.2f of 1", n, got)
 		}
 	}
 	r := Steady(t.Context(), 1, 20, 500*time.Millisecond, func(*Call) { time.Sleep(200 * time.Millisecond) })

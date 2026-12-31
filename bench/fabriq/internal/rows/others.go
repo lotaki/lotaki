@@ -258,8 +258,9 @@ func letter(c crdt.ChangeRecord) string {
 	return c.Table + "/" + c.PK + "/" + c.Field + ": " + c.TextOp.Content
 }
 
-// typingLimit is how long an edit may take to reach everybody.
-var typingLimit = measure.Limit
+// typingLimit is the duration of each of the two wait windows for an edit,
+// keeping the total wait within measure.Limit so tally.stuck() cannot preempt lost.
+var typingLimit = measure.Limit / 2
 
 // typing has everybody type into one page. An edit is done when all of them,
 // the writer included, have been told about it.
@@ -310,11 +311,19 @@ func typing(e *Env) Work {
 		return typed{update, waiting.add(name+fmt.Sprint(me.clock), letter(change), people)}
 	}, func(it typed) (*edit, error) {
 		must.Do(e.F.Document().ApplyUpdate(ctx, page, it.update))
-		select {
-		case <-it.done:
-		case <-time.After(typingLimit):
-			must.Stop(must.Lost, "a change never arrived: not everybody had the edit after %v", typingLimit)
-		}
+		awaitChange(ctx, typingLimit, e.checkEngine, func(limit time.Duration) bool {
+			select {
+			case <-it.done:
+				return true
+			default:
+				select {
+				case <-it.done:
+					return true
+				case <-time.After(limit):
+					return false
+				}
+			}
+		})
 		return it.edit, nil
 	}, func(_ typed, mine *edit) {
 		mine.check()

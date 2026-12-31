@@ -267,9 +267,14 @@ func (e *Engines) trip(ctx context.Context, engine string) trip {
 	var conn net.Conn
 	return trip{func() {
 		if conn == nil {
-			conn = must.Get(net.DialTimeout("tcp", e.address(engine), time.Second))
+			dialer := net.Dialer{Timeout: time.Second}
+			conn = must.Get(dialer.DialContext(ctx, "tcp", e.address(engine)))
 		}
-		must.Do(conn.SetDeadline(time.Now().Add(time.Second)))
+		deadline := time.Now().Add(time.Second)
+		if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+			deadline = d
+		}
+		must.Do(conn.SetDeadline(deadline))
 		must.Get(conn.Write([]byte("PING\r\n")))
 		answer := make([]byte, 64)
 		n := must.Get(conn.Read(answer))
@@ -415,6 +420,19 @@ func (e *Engines) Redis() map[string]int64 {
 	defer func() { _ = conn.Close() }()
 	must.Get(io.WriteString(conn, "INFO commandstats\r\nQUIT\r\n"))
 	return calls(string(must.Get(io.ReadAll(conn))))
+}
+
+// CheckRedis checks that Redis still answers in the full form.
+func (e *Engines) CheckRedis(ctx context.Context) error {
+	if e.Shape.Form != FormFull {
+		return nil
+	}
+	return must.Catch(func() {
+		must.True(e.address("redis") != "", "redis has no running address")
+		trip := e.trip(ctx, "redis")
+		defer trip.close()
+		trip.once()
+	})
 }
 
 // calls reads lines like cmdstat_get:calls=12,usec=34.

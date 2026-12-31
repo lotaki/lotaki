@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -154,7 +155,7 @@ func run(ctx context.Context, set *flag.FlagSet, args []string, out, errs io.Wri
 	must.True(slices.Contains([]string{stack.FormPostgres, stack.FormFull, stack.FormTotals}, p.Shape.Form), "there is no form %q", p.Shape.Form)
 	must.True(*where == "inside" || *where == "host", "-where is inside or host")
 	must.True(p.Share > 0 && p.Share <= 1, "-share is above 0 and 1 at most")
-	must.True(p.Others >= 0 && *maxLoad >= 0, "-max-others and -max-load are 0 or more") // and not NaN, which nothing is above
+	must.True(p.Others >= 0 && !math.IsInf(p.Others, 0) && *maxLoad >= 0 && !math.IsInf(*maxLoad, 0), "-max-others and -max-load are finite numbers of 0 or more") // and not NaN or Inf
 	must.True(p.Rounds > 0 && p.Length > 0 && p.WarmUp > 0 && p.Shape.Memory > 0 && p.Shape.Pool > 0, "-rounds, -length, -warm-up, -memory and -pool are above 0")
 	p.Shape.Shards = 3*size.Workspaces + 5*size.Idle + 1000
 	p.Rates = readRates(*rates, rows.Pick(p.Shape.Form, p.Only), p.Length)

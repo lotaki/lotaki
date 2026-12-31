@@ -137,6 +137,9 @@ type Row struct {
 	// Lowered is the steady rate that the row would have had, if its calls
 	// hadn't been gone too soon at that rate.
 	Lowered float64 `json:"rate_lowered_from,omitempty"`
+	// Raised is the steady rate that the row would have had, if it hadn't been
+	// raised so that a half has at least one call.
+	Raised float64 `json:"rate_raised_from,omitempty"`
 	// Calls is the lowest number of timed calls that a half of a round had.
 	Calls  map[string]int            `json:"calls,omitempty"`
 	Middle map[string]measure.Spread `json:"numbers,omitempty"`
@@ -191,16 +194,30 @@ func (r Round) Failed() (n int64) {
 // says more about those calls than about the system.
 const beyond = 10
 
+// percentileNeeds lists each percentile reported and the fraction denominator
+// (1 in share calls is slower) used to check whether a half has enough calls.
+var percentileNeeds = []struct {
+	name  string
+	share int
+}{{"p50 us", 2}, {"p90 us", 10}, {"p99 us", 100}, {"p99.9 us", 1000}}
+
 // percentiles lists the ones that a half has enough calls for.
 func percentiles(half *measure.Round) map[string]float64 {
 	out := map[string]float64{}
-	for _, p := range []struct {
-		name  string
-		share int // one call in so many is slower
-		value float64
-	}{{"p50 us", 2, half.P50}, {"p90 us", 10, half.P90}, {"p99 us", 100, half.P99}, {"p99.9 us", 1000, half.P999}} {
+	for _, p := range percentileNeeds {
+		var value float64
+		switch p.name {
+		case "p50 us":
+			value = half.P50
+		case "p90 us":
+			value = half.P90
+		case "p99 us":
+			value = half.P99
+		case "p99.9 us":
+			value = half.P999
+		}
 		if half.Calls >= beyond*p.share {
-			out[p.name] = p.value
+			out[p.name] = value
 		}
 	}
 	return out

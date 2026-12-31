@@ -80,16 +80,18 @@ type ended struct{ at, took time.Duration }
 func (e ended) due() time.Duration { return e.at - e.took }
 
 type tally struct {
-	begin   time.Time
-	calls   []ended
-	mu      sync.Mutex // of calls
-	failed  int64
-	lost    int64
-	kind    must.Kind
-	first   string
-	bad     sync.Mutex     // of the four above
-	since   []atomic.Int64 // when the call of each client began, or 0
-	givenUp atomic.Bool
+	begin    time.Time
+	calls    []ended
+	lastDue  int64         // sequence number of the latest due call recorded
+	lastLate time.Duration // how late that call started
+	mu       sync.Mutex    // of calls, lastDue, lastLate
+	failed   int64
+	lost     int64
+	kind     must.Kind
+	first    string
+	bad      sync.Mutex     // of the four above
+	since    []atomic.Int64 // when the call of each client began, or 0
+	givenUp  atomic.Bool
 }
 
 func (t *tally) fail(kind must.Kind, text string) {
@@ -162,20 +164,49 @@ const Enough = 1 - 1.0/Few
 // missing, or one slow answer at the end would count as if nothing had been done
 // while everybody waited for it.
 //
-// A half with fewer calls than Few did what it was sent. Whether it kept up only
-// shows in the calls that were never sent.
+// Below Few calls, one slow outlier answer must not look like falling behind,
+// while queued starts or sustained slowness across earlier calls still fail.
 func (t *tally) kept(gap time.Duration) float64 {
-	switch {
-	case len(t.calls) == 0:
+	if len(t.calls) == 0 {
 		return 0
-	case len(t.calls) < Few:
-		return 1 / gap.Seconds()
+	}
+	offered := 1 / gap.Seconds()
+	if len(t.calls) == 1 {
+		return offered
 	}
 	calls := slices.SortedFunc(slices.Values(t.calls), func(a, b ended) int { return cmp.Compare(a.due(), b.due()) })
 	first := calls[:(len(calls)+9)/10]
 	slices.SortFunc(first, func(a, b ended) int { return cmp.Compare(a.took, b.took) })
 	usual := first[len(first)/2].took
 	slices.SortFunc(calls, func(a, b ended) int { return cmp.Compare(a.at, b.at) })
+	if len(calls) < Few {
+		t.mu.Lock()
+		lastLate := t.lastLate
+		t.mu.Unlock()
+		usual = slices.MinFunc(calls[:min(len(calls), 3)], func(a, b ended) int { return cmp.Compare(a.took, b.took) }).took
+		planned := time.Duration(len(calls)-1) * gap
+		actual := float64(len(calls)) / (max(calls[len(calls)-1].at-usual, planned).Seconds() + gap.Seconds())
+		if lastLate > max(gap/10, 20*time.Millisecond) {
+			return actual
+		}
+		if len(calls) == 2 {
+			if actual < 0.8*offered {
+				return actual
+			}
+			return offered
+		}
+		m := len(calls) - 1
+		pm := time.Duration(m-1) * gap
+		withoutLast := float64(m) / (max(calls[m-1].at-usual, pm).Seconds() + gap.Seconds())
+		limit := Enough * offered
+		if len(calls) == 3 {
+			limit = 0.8 * offered
+		}
+		if withoutLast < limit {
+			return withoutLast
+		}
+		return offered
+	}
 	n := len(calls) - len(calls)/Few
 	planned := time.Duration(n-1) * gap // nothing can be taken before it's sent
 	return float64(n) / (max(calls[n-1].at-usual, planned).Seconds() + gap.Seconds())
@@ -329,6 +360,11 @@ func Steady(ctx context.Context, clients int, rate float64, length time.Duration
 			late := time.Since(at)
 			c := &Call{Ctx: ctx, Worker: w, N: n}
 			if d, ok := t.call(c, op); ok {
+				t.mu.Lock()
+				if !t.givenUp.Load() && n >= t.lastDue {
+					t.lastDue, t.lastLate = n, late
+				}
+				t.mu.Unlock()
 				keep(ended{at: c.start.Add(d).Sub(t.begin), took: d + late})
 			}
 		}

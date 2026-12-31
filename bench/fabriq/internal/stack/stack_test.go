@@ -3,6 +3,8 @@ package stack
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xraph/fabriq/core/tenant"
 	"github.com/xraph/warden"
 
 	"lotaki.dev/bench/fabriq/internal/box"
@@ -322,5 +325,144 @@ func TestEveryContainerThatFailsIsNamed(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%q isn't in %v", name, err)
 		}
+	}
+}
+
+type staticBoxes struct {
+	addr string
+	mem  string
+}
+
+func (s staticBoxes) Do(a box.Ask) string {
+	if a.Do == "memory" {
+		return s.mem
+	}
+	return ""
+}
+
+func (s staticBoxes) Address(name, _ string) string {
+	if strings.HasSuffix(name, "redis") {
+		return s.addr
+	}
+	return ""
+}
+
+func TestStackHelpersOffline(t *testing.T) {
+	if card, ok := Registry(false).Get("card"); !ok || card.Spec.Cache != nil {
+		t.Fatalf("Registry(false) card=%+v ok=%v", card, ok)
+	}
+	if card, ok := Registry(true).Get("card"); !ok || card.Spec.Cache == nil {
+		t.Fatalf("Registry(true) card=%+v ok=%v", card, ok)
+	}
+	if got := (Shape{Form: FormFull, Memory: 1024, Cores: "0-3"}).String(); got != "full with 1024 MB and cores 0-3" {
+		t.Errorf("Shape.String() = %q", got)
+	}
+	if got, err := tenant.Require(In(t.Context(), 2)); err != nil || got != data.Tenant(2) {
+		t.Errorf("In(2) gave %q, %v", got, err)
+	}
+	if got, err := tenant.Require(Tenant(t.Context(), "custom")); err != nil || got != "custom" {
+		t.Errorf("Tenant gave %q, %v", got, err)
+	}
+	if got := unixTime("0"); got != "1970-01-01T00:00:00Z" {
+		t.Errorf("unixTime(0) = %q", got)
+	}
+	out := must.Get(io.ReadAll(stream(data.Table{
+		Columns: []string{"a", "b"},
+		Rows: func(yield func([]string) bool) {
+			yield([]string{"1", "two"})
+		},
+	})))
+	if string(out) != "1,two\n" {
+		t.Errorf("stream() = %q", out)
+	}
+
+	e := Find(staticBoxes{mem: "2MiB / 4MiB"}, Shape{Form: FormPostgres})
+	if mem := e.Memory(); mem["postgres"] != 2<<20 {
+		t.Errorf("Memory() = %v", mem)
+	}
+	if err := e.CheckRedis(t.Context()); err != nil {
+		t.Errorf("CheckRedis on pg form gave %v", err)
+	}
+
+	// Empty address in full form must fail CheckRedis.
+	if err := Find(staticBoxes{}, Shape{Form: FormFull}).CheckRedis(t.Context()); err == nil {
+		t.Error("CheckRedis with empty address returned nil")
+	}
+
+	// Closed listener must fail CheckRedis; +PONG listener must pass; commandstats must parse in Redis().
+	ln := must.Get(net.Listen("tcp", "127.0.0.1:0"))
+	closedAddr := ln.Addr().String()
+	_ = ln.Close()
+	if err := Find(staticBoxes{addr: closedAddr}, Shape{Form: FormFull}).CheckRedis(t.Context()); err == nil {
+		t.Error("CheckRedis with closed port returned nil")
+	}
+
+	srv := must.Get(net.Listen("tcp", "127.0.0.1:0"))
+	t.Cleanup(func() { _ = srv.Close() })
+	go func() {
+		for {
+			conn, err := srv.Accept()
+			if err != nil {
+				return
+			}
+			buf := make([]byte, 64)
+			n, _ := conn.Read(buf)
+			if strings.HasPrefix(string(buf[:n]), "PING") {
+				_, _ = io.WriteString(conn, "+PONG\r\n")
+			} else {
+				_, _ = io.WriteString(conn, "cmdstat_get:calls=5,usec=1\r\ncmdstat_set:calls=2,usec=1\r\n")
+			}
+			_ = conn.Close()
+		}
+	}()
+	full := Find(staticBoxes{addr: srv.Addr().String()}, Shape{Form: FormFull})
+	if err := full.CheckRedis(t.Context()); err != nil {
+		t.Errorf("CheckRedis with +PONG gave %v", err)
+	}
+	if stats := full.Redis(); stats["get"] != 5 || stats["set"] != 2 {
+		t.Errorf("Redis() = %v", stats)
+	}
+
+	h := Hold(nil, nil, Registry(false))
+	if h.Errs == nil || h.Reg == nil {
+		t.Errorf("Hold returned incomplete Fabric: %+v", h)
+	}
+}
+
+func TestReview6CheckRedisRespectsCancelledContext(t *testing.T) {
+	srv := must.Get(net.Listen("tcp", "127.0.0.1:0"))
+	t.Cleanup(func() { _ = srv.Close() })
+	go func() {
+		for {
+			conn, err := srv.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = io.WriteString(conn, "+PONG\r\n")
+			_ = conn.Close()
+		}
+	}()
+	full := Find(staticBoxes{addr: srv.Addr().String()}, Shape{Form: FormFull})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := full.CheckRedis(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("CheckRedis with cancelled ctx gave %v, want context.Canceled", err)
+	}
+
+	hang := must.Get(net.Listen("tcp", "127.0.0.1:0"))
+	t.Cleanup(func() { _ = hang.Close() })
+	go func() {
+		conn, err := hang.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		<-t.Context().Done()
+	}()
+	hangFull := Find(staticBoxes{addr: hang.Addr().String()}, Shape{Form: FormFull})
+	shortCtx, shortCancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer shortCancel()
+	if err := hangFull.CheckRedis(shortCtx); err == nil || !strings.Contains(err.Error(), "timeout") {
+		t.Errorf("CheckRedis with 50ms deadline gave %v, want i/o timeout", err)
 	}
 }

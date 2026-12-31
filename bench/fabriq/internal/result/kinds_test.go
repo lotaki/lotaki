@@ -313,7 +313,7 @@ func TestWhatIsPrintedNextToTheTime(t *testing.T) {
 		got, _ := text(only("a", 0, true, func(_ *Head, rows []Row) { rows[0] = Row{ID: "fine", Form: "pg"}.Sum(slices.Repeat([]Round{r}, 5)) }, "fine", "correct/kill"))
 		return got
 	}
-	const says = "that's fewer than 20, so only a call that was never sent would show that it didn't keep up"
+	const says = "that's fewer than 20, so a slow final answer does not fail the rate by itself (for 3 or more calls), while queued starts or sustained slowness can"
 	got := few(19)
 	has(t, got, "closed MB read from disk a call 1.5 (1.5 to 1.5)", "steady MB read from disk a call 0.0 (0.0 to 0.0)", "steady calls a round 19 or more "+says)
 	if strings.Count(got, says) != 1 || strings.Contains(few(20), says) {

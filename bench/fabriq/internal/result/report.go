@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -457,7 +458,7 @@ func (g group) lost(say func(string, ...any)) {
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(times)) {
-		say("CAREFUL: a change never arrived in %s. That's %d in all: %s\n", id, times[id], strings.Join(where[id], ", "))
+		say("CAREFUL: a change never arrived in %s. That's %d in all: %s (after waiting twice the limit for that row)\n", id, times[id], strings.Join(where[id], ", "))
 	}
 }
 
@@ -549,6 +550,13 @@ func (g group) print(out io.Writer, tests map[system]verdict) (missing []string)
 		if row.Lowered > 0 {
 			say("\t\tthe steady rate would have been %.0f a second, and was lowered so that a half takes %v\n", row.Lowered, measure.Real)
 		}
+		if row.Raised > 0 {
+			why := "so that a half has at least one call"
+			if row.from.head != nil && row.from.head.Length > 0 && 1/row.from.head.Length < measure.Lowest {
+				why = fmt.Sprintf("to the lowest allowed rate of %g a second", measure.Lowest)
+			}
+			say("\t\tthe steady rate would have been %.4g a second, and was raised %s\n", row.Raised, why)
+		}
 		row.numbers(say)
 	}
 	for _, s := range slices.SortedFunc(maps.Keys(unproven), func(a, b system) int { return strings.Compare(a.form, b.form) }) {
@@ -571,9 +579,21 @@ func (f found) numbers(say func(string, ...any)) {
 		say("\t\t%s\t%.1f\t(%.1f to %.1f)%s\n", name, s.Middle, s.Low, s.High, f.from.beside(name))
 	}
 	for _, name := range slices.Sorted(maps.Keys(f.Calls)) {
-		say("\t\t%s calls a round\t%d\tor more\n", name, f.Calls[name])
-		if name == "steady" && f.Calls[name] < measure.Few {
-			say("\t\tthat's fewer than %d, so only a call that was never sent would show that it didn't keep up\n", measure.Few)
+		calls := f.Calls[name]
+		say("\t\t%s calls a round\t%d\tor more\n", name, calls)
+		if name == "steady" && calls < measure.Few {
+			say("\t\tthat's fewer than %d, so a slow final answer does not fail the rate by itself (for 3 or more calls), while queued starts or sustained slowness can\n", measure.Few)
+		}
+		for _, p := range percentileNeeds {
+			need := beyond * p.share
+			if calls < need {
+				label := strings.TrimSuffix(p.name, " us")
+				hint := ""
+				if f.from.head != nil && f.from.head.Length > 0 && calls > 0 {
+					hint = fmt.Sprintf(" (try -length %.0fs)", math.Ceil(f.from.head.Length*float64(need)/float64(calls)))
+				}
+				say("\t\t%s has no %s: %d calls a round, and it takes %d%s\n", name, label, calls, need, hint)
+			}
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(f.Checks)) {

@@ -247,3 +247,13 @@ func TestWhereContainersKnock(t *testing.T) {
 		s.Close()
 	}
 }
+
+func TestHoldLock(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	release := Hold("wait")
+	if err := must.Catch(func() { Hold("busy") }); err == nil || !strings.Contains(err.Error(), "busy") {
+		t.Errorf("second Hold gave %v", err)
+	}
+	release()
+	Hold("free again")()
+}

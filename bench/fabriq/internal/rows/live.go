@@ -37,19 +37,68 @@ func boardQuery(board string, limit int) livequery.LiveQuery {
 // patience is how long a change may take to reach a live view.
 var patience = 20 * time.Second
 
-// hear waits for the next change of a live view.
-func hear(deltas <-chan livequery.LiveDelta, within time.Duration) livequery.LiveDelta {
-	var d livequery.LiveDelta
-	open := true
-	select {
-	case d, open = <-deltas: // it's there already, and that counts even when the time is up
-	default:
-		select {
-		case d, open = <-deltas:
-		case <-time.After(within):
-			must.Stop(must.Lost, "a change never arrived: no change arrived in %v", within)
+// awaitChange waits up to within for wait to report a change. When the first
+// window expires it checks ctx and trouble, then waits one more window so a
+// broken engine reports broke down and a late change reports too slow.
+func awaitChange(ctx context.Context, within time.Duration, trouble func() error, wait func(time.Duration) bool) {
+	start := time.Now()
+	awaitChangeUntil(ctx, start.Add(within), start.Add(2*within), within, trouble, func(until time.Time) bool {
+		return wait(time.Until(until))
+	})
+}
+
+// awaitChangeUntil shares explicit first and second deadlines across waiters.
+func awaitChangeUntil(ctx context.Context, first, second time.Time, within time.Duration, trouble func() error, wait func(time.Time) bool) {
+	if wait(first) {
+		return
+	}
+	check := func() {
+		if ctx != nil && ctx.Err() != nil {
+			must.Stop(must.Stopped, "the run was stopped")
+		}
+		if trouble != nil {
+			if err := trouble(); err != nil {
+				must.Stop(must.Broke, "the engine broke down while waiting for a change: %v", err)
+			}
 		}
 	}
+	check()
+	if wait(second) {
+		must.Stop(must.Slow, "a change arrived late: not within %v, arrived during the second %v wait", within, within)
+	}
+	check()
+	must.Stop(must.Lost, "a change never arrived: no change arrived in %v (nor in a second %v wait)", within, within)
+}
+
+// hear waits for the next change of a live view.
+func hear(deltas <-chan livequery.LiveDelta, within time.Duration) livequery.LiveDelta {
+	return hearWith(context.Background(), nil, deltas, within)
+}
+
+// hearWith waits for the next change of a live view, checking ctx and trouble
+// before reporting a change as lost.
+func hearWith(ctx context.Context, trouble func() error, deltas <-chan livequery.LiveDelta, within time.Duration) livequery.LiveDelta {
+	start := time.Now()
+	return hearUntil(ctx, trouble, deltas, start.Add(within), start.Add(2*within), within)
+}
+
+// hearUntil waits for the next change of a live view using shared deadlines.
+func hearUntil(ctx context.Context, trouble func() error, deltas <-chan livequery.LiveDelta, first, second time.Time, within time.Duration) livequery.LiveDelta {
+	var d livequery.LiveDelta
+	open := true
+	awaitChangeUntil(ctx, first, second, within, trouble, func(until time.Time) bool {
+		select {
+		case d, open = <-deltas: // it's there already, and that counts even when the time is up
+			return true
+		default:
+			select {
+			case d, open = <-deltas:
+				return true
+			case <-time.After(time.Until(until)):
+				return false
+			}
+		}
+	})
 	must.True(open, "fabriq closed the live view")
 	return d
 }
@@ -85,7 +134,7 @@ func liveDelay(e *Env) Work {
 			r, err := e.F.Exec(ctx, it.command)
 			answered(err)
 			for got.version = r.Version; got.last.AggID != card.ID || got.last.Version < r.Version; {
-				got.last = hear(deltas, patience)
+				got.last = hearWith(ctx, e.checkEngine, deltas, patience)
 			}
 			return got, nil
 		}, func(it changing, got heard) {
@@ -95,7 +144,7 @@ func liveDelay(e *Env) Work {
 			changes++
 			checkChange(got.last, want)
 		}),
-		Close: func() { end(); stop() },
+		Close: func() { stop(); end() },
 	}
 }
 
@@ -207,10 +256,25 @@ func liveClients(e *Env) Work {
 		r := must.Get(f.Exec(ctx, patch(card, map[string]any{"lane": card.Lane})))
 		var all []livequery.LiveDelta
 		var never []error
+		var troubleMu sync.Mutex
+		var firstTrouble error
+		check := func() error {
+			troubleMu.Lock()
+			defer troubleMu.Unlock()
+			if firstTrouble == nil {
+				if firstTrouble = f.Trouble(); firstTrouble == nil {
+					firstTrouble = e.checkEngine()
+				}
+			}
+			return firstTrouble
+		}
+		first, second := start.Add(patience), start.Add(2*patience)
 		for i := 0; i < len(channels); i += e.S.BigBoards {
 			// All of them wait together, so one that hears nothing takes no
 			// time away from the others.
-			never = append(never, must.Catch(func() { all = append(all, hear(channels[i], time.Until(start.Add(patience)))) }))
+			never = append(never, must.Catch(func() {
+				all = append(all, hearUntil(ctx, check, channels[i], first, second, patience))
+			}))
 		}
 		out["until all on one board knew ms"] = ms(time.Since(start))
 		want := *stored(card)

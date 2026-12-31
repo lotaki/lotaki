@@ -55,6 +55,8 @@ type world struct {
 	gets     int64 // of Redis
 	sets     int64
 	opened   int // how many fabriqs were opened
+	skipped  int
+	queries  [][]any
 
 	lag     map[string]time.Duration          // how long a projection, live or the slowest reader takes
 	slow    time.Duration                     // how long every read takes
@@ -364,7 +366,11 @@ func (w *world) between(from, to int64) (all, good int64) {
 	return all, good
 }
 
-func (w *world) skip() {}
+func (w *world) skip() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.skipped++
+}
 
 // The ways in which fabriq reads.
 
@@ -433,9 +439,19 @@ func (r worldRows) List(ctx context.Context, _ string, q query.ListQuery, into a
 
 // Query adds up totals, and gives a card to whoever asks for those of others.
 func (r worldRows) Query(ctx context.Context, into any, _ string, args ...any) error {
+	r.w.mu.Lock()
+	r.w.queries = append(r.w.queries, slices.Clone(args))
+	r.w.mu.Unlock()
 	if cards, ok := into.(*[]*stack.Card); ok {
 		if !r.w.hidden(ctx, "SQL", data.CardID(0)) {
 			*cards = append(*cards, r.one(data.CardID(0)))
+		}
+		return nil
+	}
+	if hours, ok := into.(*[]*Hour); ok {
+		from := args[2].(time.Time)
+		for i, avg := range averages(r.w.e.S, numberOf(args[1].(string))) {
+			*hours = append(*hours, &Hour{Hour: from.Add(time.Duration(i) * time.Hour), Average: avg})
 		}
 		return nil
 	}

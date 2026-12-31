@@ -15,6 +15,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/xraph/fabriq"
@@ -88,6 +89,11 @@ type Env struct {
 	live    func(context.Context, *stack.Fabric, livequery.LiveQuery) (livequery.Snapshot, <-chan livequery.LiveDelta, func(), error)
 	updates func(ctx context.Context, page string) (<-chan query.Delta, error)
 }
+
+// troubleKey stores per-row memoized worker and engine error checks on the row
+// context so draining F.Errs once does not turn later failures into lost changes.
+type troubleKey struct{}
+type engineKey struct{}
 
 // connect has the rows use fabriq and the containers.
 func (e *Env) connect() {
@@ -262,13 +268,38 @@ func (e *Env) memory() map[string]int64 {
 // round of a Case that has Once, the wait after a half, or the last check.
 var longest = 30 * time.Minute
 
+// closeLimit is how long closing a row may take before it counts as too slow.
+var closeLimit = time.Minute
+
 func (e *Env) measure(c Case, out *result.File) result.Row {
 	clients := max(c.Clients, 1)
 	row := result.Row{ID: c.ID, Row: c.Row, Form: e.Plan.Shape.Form, Try: e.Plan.Try, Clients: clients, Fixed: e.Plan.Rates[c.ID]}
 	// A call that was given up is still under way. It ends with its row, so that
 	// it can't write anything while the next one looks.
 	run := e.Ctx
-	mine, stop := context.WithCancel(run)
+	var troubleMu sync.Mutex
+	var firstTrouble error
+	check := func() error {
+		troubleMu.Lock()
+		defer troubleMu.Unlock()
+		if firstTrouble == nil && e.F != nil {
+			firstTrouble = e.F.Trouble()
+		}
+		return firstTrouble
+	}
+	checkEngine := func() error {
+		if err := check(); err != nil {
+			return err
+		}
+		troubleMu.Lock()
+		defer troubleMu.Unlock()
+		if firstTrouble == nil && e.E != nil {
+			firstTrouble = e.E.CheckRedis(run)
+		}
+		return firstTrouble
+	}
+	mineCtx := context.WithValue(context.WithValue(run, troubleKey{}, check), engineKey{}, checkEngine)
+	mine, stop := context.WithCancel(mineCtx)
 	e.Ctx = mine
 	defer func() { stop(); e.Ctx = run }()
 	var rounds []result.Round
@@ -279,11 +310,17 @@ func (e *Env) measure(c Case, out *result.File) result.Row {
 		rest := func() {
 			// Before too, because some rows open fabriq again when they rest,
 			// and what went wrong in the old one would be gone.
-			must.Do(e.F.Trouble())
+			must.Do(e.checkTrouble())
+			if e.F == nil {
+				must.Do(e.F.Trouble())
+			}
 			if w.Rest != nil {
 				must.Do(measure.Within(longest, w.Rest))
 			}
-			must.Do(e.F.Trouble())
+			must.Do(e.checkTrouble())
+			if e.F == nil {
+				must.Do(e.F.Trouble())
+			}
 		}
 		if why := e.refused(w, most, row.Fixed); why != "" {
 			must.Stop(must.Refused, "%s", why)
@@ -294,10 +331,21 @@ func (e *Env) measure(c Case, out *result.File) result.Row {
 			warm := measure.Closed(e.Ctx, clients, e.Plan.WarmUp, most, w.Op)
 			row.WarmUp = others()
 			if warm.Failed > 0 {
+				if warm.Lost > 0 || must.Broke.Worse(warm.Kind) {
+					if err := e.checkEngine(); err != nil {
+						if must.Broke.Worse(warm.Kind) {
+							must.Stop(must.Broke, "%d calls failed in the warm-up, and the engine broke down: %v", warm.Failed, err)
+						}
+						warm.Lost = 0
+					}
+				}
 				row.Lost = warm.Lost
 				must.Stop(warm.Kind, "%d calls failed in the warm-up, the first with: %s", warm.Failed, warm.FirstFail)
 			}
 			rate = e.rate(c, warm)
+			if raw := warm.PerSecond * e.Plan.Share; c.Rate == nil && e.Plan.Rates[c.ID] == 0 && rate > raw {
+				row.Raised = raw
+			}
 			if slower := e.longEnough(most, rate); slower < rate {
 				row.Lowered = rate
 				rate = slower
@@ -313,13 +361,15 @@ func (e *Env) measure(c Case, out *result.File) result.Row {
 			watched := func(what string, run func()) {
 				before, known := e.E.FromDisk(c.Reads)
 				others := e.watch()
+				defer must.After(func() {
+					noise := others()
+					if after, still := e.E.FromDisk(c.Reads); known && still {
+						r.Read[what] = after - before
+					}
+					r.Noise[what] = noise
+					r.Others, r.Highest = max(r.Others, noise.Average), max(r.Highest, noise.Highest)
+				})
 				run()
-				noise := others()
-				if after, still := e.E.FromDisk(c.Reads); known && still {
-					r.Read[what] = after - before
-				}
-				r.Noise[what] = noise
-				r.Others, r.Highest = max(r.Others, noise.Average), max(r.Highest, noise.Highest)
 			}
 			if w.Op != nil {
 				var closed, steady measure.Round
@@ -336,14 +386,29 @@ func (e *Env) measure(c Case, out *result.File) result.Row {
 			r.After = e.Plan.figure("load")
 			r.Noisy = r.Others > e.Plan.Others || r.Highest > e.Plan.Others
 			r.Memory = e.memory()
-			rounds = append(rounds, r)
-			out.Put(result.Line{Round: &r})
 			if r.Failed() > 0 {
 				// It has no result any more, and a call that hangs would hang
 				// again. The next row shouldn't get the blame for any of it.
-				_ = must.Catch(rest)
+				if restErr := must.Catch(rest); restErr != nil {
+					trouble := e.checkEngine()
+					if trouble != nil || must.Of(restErr) == must.Broke {
+						for _, half := range []*measure.Round{r.Closed, r.Steady} {
+							if half != nil && half.Lost > 0 {
+								half.Lost = 0
+								if half.Kind == must.Lost {
+									half.Kind = must.Broke
+									half.FirstFail = cmp.Or(trouble, restErr).Error()
+								}
+							}
+						}
+					}
+				}
+				rounds = append(rounds, r)
+				out.Put(result.Line{Round: &r})
 				return
 			}
+			rounds = append(rounds, r)
+			out.Put(result.Line{Round: &r})
 			rest()
 		}
 		if w.Check != nil {
@@ -364,7 +429,7 @@ func (e *Env) measure(c Case, out *result.File) result.Row {
 	// here can take the place of what was wrong before.
 	stopped := e.Ctx.Err() != nil
 	if w.Close != nil {
-		err = must.Catch(w.Close)
+		err = measure.Within(closeLimit, w.Close)
 	} else {
 		err = nil
 	}
@@ -374,8 +439,38 @@ func (e *Env) measure(c Case, out *result.File) result.Row {
 	return row.Closed(err)
 }
 
+// checkEngine returns the first worker error or Redis failure recorded during this row.
+func (e *Env) checkEngine() error {
+	if e.Ctx != nil {
+		if fn, ok := e.Ctx.Value(engineKey{}).(func() error); ok {
+			return fn()
+		}
+	}
+	if err := e.checkTrouble(); err != nil {
+		return err
+	}
+	if e.E != nil {
+		return e.E.CheckRedis(e.Ctx)
+	}
+	return nil
+}
+
+// checkTrouble returns the first worker error recorded during this row.
+func (e *Env) checkTrouble() error {
+	if e.Ctx != nil {
+		if fn, ok := e.Ctx.Value(troubleKey{}).(func() error); ok {
+			return fn()
+		}
+	}
+	if e.F != nil {
+		return e.F.Trouble()
+	}
+	return nil
+}
+
 // rate is how many calls a second the steady half sends: a number from the
-// plan, or a share of what the warm-up managed.
+// plan, or a share of what the warm-up managed, floored at one call per half
+// (and never below measure.Lowest).
 func (e *Env) rate(c Case, warm measure.Round) float64 {
 	if fixed := e.Plan.Rates[c.ID]; fixed > 0 {
 		return fixed
@@ -383,7 +478,11 @@ func (e *Env) rate(c Case, warm measure.Round) float64 {
 	if c.Rate != nil {
 		return c.Rate(e)
 	}
-	return max(warm.PerSecond*e.Plan.Share, 0.1)
+	floor := measure.Lowest
+	if e.Plan.Length > 0 {
+		floor = max(floor, 1/e.Plan.Length.Seconds())
+	}
+	return max(warm.PerSecond*e.Plan.Share, floor)
 }
 
 // longEnough gives a rate at which the calls that a row may have in a half

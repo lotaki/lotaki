@@ -95,7 +95,7 @@ func TestWhatIsRefused(t *testing.T) {
 		last = "the limit is 0.0. Wait until it's quiet"
 	}
 	for flag, values := range map[string][]string{
-		"-share": {"0", "-1", "1.01", "NaN", "Inf"}, "-max-others": {"-1", "NaN", "-Inf"}, "-max-load": {"-1", "NaN"},
+		"-share": {"0", "-1", "1.01", "NaN", "Inf"}, "-max-others": {"-1", "NaN", "-Inf", "Inf"}, "-max-load": {"-1", "NaN", "-Inf", "Inf"},
 		"-rounds": {"0", "-1"}, "-length": {"0", "-1s"}, "-warm-up": {"0", "-1s"}, "-memory": {"0", "-1"}, "-pool": {"0", "-1"},
 	} {
 		for _, value := range values {
@@ -103,6 +103,16 @@ func TestWhatIsRefused(t *testing.T) {
 			if code != 1 || !strings.Contains(errs, flag) || !strings.Contains(errs, " 0") || strings.Contains(errs, "Wait until") {
 				t.Errorf("%s %s gave %d and %q", flag, value, code, errs)
 			}
+		}
+	}
+	for _, args := range [][]string{
+		{"run", "-try", "-max-others", "inf"},
+		{"run", "-try", "-max-load", "inf"},
+		{"run", "-try", "-max-others", "-inf"},
+	} {
+		code, _, errs := call(t, args...)
+		if code != 1 || !strings.Contains(errs, "finite") {
+			t.Errorf("%v gave %d and %q", args, code, errs)
 		}
 	}
 	for want, args := range map[string][]string{
