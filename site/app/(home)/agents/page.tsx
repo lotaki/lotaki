@@ -4,13 +4,13 @@ import { ConnectChapter, OrdersChapter, RunningChapter } from '@/components/site
 import { AgentsHero } from '@/components/site/agents/hero';
 import { MemoryChapter, ProposeChapter, SawChapter } from '@/components/site/agents/history';
 import { StudioPicture } from '@/components/site/agents/studio-picture';
-import { Closing, Simulation } from '@/components/site/page-parts';
+import { Closing } from '@/components/site/page-parts';
 import { Story } from '@/components/site/story';
 
 export const metadata: Metadata = {
   title: 'Agents',
   description:
-    'Lotaki treats an AI agent as a user, so you can see what it read, what it believed and what it changed. It is in active development.',
+    'Database-native AI agents with per-run audit logs, schema-enforced permissions, private branches for approvals, crash-safe execution, and one-click rollback.',
 };
 
 export default function AgentsPage() {
@@ -18,7 +18,6 @@ export default function AgentsPage() {
     <>
       <div className="in">
         <AgentsHero />
-        <Simulation />
       </div>
 
       <div className="in">
@@ -45,8 +44,8 @@ export default function AgentsPage() {
       <div className="band">
         <div className="in">
           <h2 className="say">
-            <span>Give it a brain, a memory and some limits.</span> Studio shows you what
-            you&apos;ve made.
+            <span>Models, memory, and guardrails in one place.</span> Inspect every run in Lotaki
+            Studio.
           </h2>
           <StudioPicture />
         </div>
@@ -54,12 +53,15 @@ export default function AgentsPage() {
 
       <Closing
         seed={36}
-        title="You can connect one in preview 0.3."
-        lead="Lotaki runs them itself from 0.4, and phase 1 (the storage core) is underway now."
+        title="Ship autonomous agents without risking production data."
+        lead="Connect external agents over MCP, or run crash-safe durable agents right next to your tables."
         actions={
           <>
-            <Link className="btn" href="/plan">
-              See the plan
+            <Link className="btn" href="/docs/ai">
+              Read the agent docs
+            </Link>
+            <Link className="btn al" href="/security">
+              Security &amp; guardrails
             </Link>
             <Link className="btn al" href="/#undo">
               Undo a run
@@ -68,12 +70,12 @@ export default function AgentsPage() {
         }
         points={[
           [
-            "How it'll be tested",
-            'Agents get ten everyday tasks with only the docs and the tools. We count how many first attempts work, how many tries it takes and how many tokens they use.',
+            'Commit-path enforcement',
+            'Prompt injection cannot bypass database permissions. Row caps, read scopes, and human approval gates execute inside the transaction commit path.',
           ],
           [
-            'A bad one, on purpose',
-            "A badly behaved agent tries to delete data, read another customer and run forever. The phase isn't finished until it can't.",
+            'Complete run observability',
+            'Every run logs the exact rows it read, the facts it stored, and the writes it committed, so auditing and rollback take seconds.',
           ],
         ]}
       />

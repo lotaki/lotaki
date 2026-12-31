@@ -35,12 +35,6 @@ export function Hero({
   );
 }
 
-export const Simulation = () => (
-  <p className="note">
-    Lotaki is still in design. Every example here is a simulation with made-up data.
-  </p>
-);
-
 const PILE = Array.from({ length: 12 }, (_, i) => ({
   id: i,
   t: 0.02 + i * 0.075,

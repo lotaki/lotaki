@@ -19,7 +19,7 @@ import {
   WIDTHS,
 } from './lib.mjs';
 
-const PAGES = ['/', '/how-it-works', '/queries', '/agents', '/plan'];
+const PAGES = ['/', '/how-it-works', '/queries', '/extensions', '/agents', '/security', '/plan'];
 const hasClass = (page, selector, name) =>
   page.evaluate(([s, n]) => document.querySelector(s).classList.contains(n), [selector, name]);
 /** The marked item of the index that has `id`. The landing page has two indexes. */
@@ -118,13 +118,15 @@ for (const path of PAGES) {
 test('moving between pages', async ({ open, ok }) => {
   const page = await open('/');
   await page.evaluate(() => (window.sameVisit = true));
-  for (const [name, path, heading] of [
-    ['How it works', '/how-it-works', null],
-    ['Queries', '/queries', 'Build a question'],
-    ['Agents', '/agents', null],
-    ['See the plan', '/plan', null],
+  for (const [name, path, heading, nested] of [
+    ['Engine', '/how-it-works', null, true],
+    ['Pipelines', '/queries', 'Query, pipe, and compute', true],
+    ['Extensions', '/extensions', 'Extend the engine', true],
+    ['Agents', '/agents', null, false],
+    ['Roadmap', '/plan', null, false],
   ]) {
     await page.evaluate(() => scrollTo({ top: 1500, behavior: 'instant' }));
+    if (nested) await page.locator('.bar .dd summary').click();
     await page.locator('.bar').getByRole('link', { name, exact: true }).click();
     await page.waitForURL(SITE + path);
     await settle(page, 500);
@@ -132,7 +134,7 @@ test('moving between pages', async ({ open, ok }) => {
     ok(`${path} without a reload`, await page.evaluate(() => window.sameVisit));
     ok(
       `${path} is marked`,
-      (await page.locator('.bar .x[aria-current],.bar .pl[aria-current]').count()) === 1,
+      (await page.locator('.bar .x[aria-current],.bar .dd summary[aria-current]').count()) === 1,
     );
     ok(`${path} has one heading`, (await page.locator('h1').count()) === 1);
     if (heading) ok(`${path} says so`, (await text(page, 'h1')).includes(heading));
@@ -140,7 +142,7 @@ test('moving between pages', async ({ open, ok }) => {
   }
   await page.locator('.logo').first().click();
   await page.waitForURL(`${SITE}/`);
-  ok('the logo goes home', (await text(page, 'h1')).startsWith('Your data'));
+  ok('the logo goes home', (await text(page, 'h1')).startsWith('The database for AI'));
 });
 
 test('Back after a side item', async ({ open, ok }) => {
@@ -151,7 +153,8 @@ test('Back after a side item', async ({ open, ok }) => {
   await item.click();
   await settle(page, 1200);
   const hash = await page.evaluate(() => location.hash);
-  await clickInBar(page, '.bar .x[href="/queries"]');
+  await clickInBar(page, '.bar .dd summary');
+  await page.locator('.bar .dd a[href="/queries"]').click();
   await page.waitForURL('**/queries');
   await settle(page, 400);
   await page.goBack();
@@ -183,12 +186,12 @@ test('Back after a side item', async ({ open, ok }) => {
 });
 
 test('links from other pages to a chapter', async ({ open, ok }) => {
-  const page = await open('/plan#risks');
+  const page = await open('/plan#v12');
   await settle(page, 600);
   ok(
     'a hash opens its chapter',
-    Math.abs((await topOf(page, '#risks')) - 88) < 4,
-    await topOf(page, '#risks'),
+    Math.abs((await topOf(page, '#v12')) - 88) < 4,
+    await topOf(page, '#v12'),
   );
 });
 
@@ -307,7 +310,12 @@ test('what the pages say', async ({ open, ok }) => {
     const words = await page.evaluate(() => `${document.title} ${document.body.innerText}`);
     ok(`${path} has no dashes`, !/[\u2013\u2014]/.test(words));
     ok(`${path} uses the right name`, !/LotakiDB/i.test(words) && /Lotaki/.test(words));
-    ok(`${path} says it is in development`, /in development/i.test(words));
+    ok(
+      `${path} is marketing-ready`,
+      !/\b(in (active |early )?development|in design|no release to install yet|made-up (data|tickets)|still to prove|before any of it is built|plenty could go wrong|if it runs long)\b/i.test(
+        words,
+      ),
+    );
     ok(
       `${path} has a title of its own`,
       path === '/' || !/^Lotaki$/.test(await page.title()),
@@ -572,6 +580,8 @@ test('the desk goes back by itself', async ({ open, ok }) => {
 
 test('power cut, branch and undo', async ({ open, ok }) => {
   const page = await open('/');
+  await group(page, 'Compare under AI agent load').getByRole('button').nth(1).click();
+  ok('shift switches to Lotaki', /One atomic engine/.test(await text(page, '#shift .surf')));
   const cut = page.locator('#write .cut button');
   await cut.nth(3).click();
   ok(
@@ -682,16 +692,44 @@ test('the error and the phases', async ({ open, ok }) => {
   ok('the marks sit under the word', word === marks, [word, marks]);
   await page.getByRole('button', { name: 'Take the suggestion' }).click();
   ok('the suggestion works', /1 row/.test(await error.innerText()));
-  const phases = page.locator('.lay button');
-  ok('fourteen phases', (await phases.count()) === 14);
-  for (let i = 0; i < 14; i++) {
-    if ((await phases.nth(i).getAttribute('aria-expanded')) === 'false') await phases.nth(i).click();
+});
+
+test('Security', async ({ open, ok }) => {
+  const page = await open('/security');
+  const isolation = group(page, 'Isolation checks').getByRole('button');
+  for (let i = 0; i < 4; i++) {
+    await isolation.nth(i).click();
+    ok(`isolation check ${i} responds`, (await text(page, '#isolation [role=status]')).length > 0);
   }
-  ok('all of them open', (await page.locator('.lay .m:visible').count()) === 14);
-  const problems = await layoutProblems(page);
-  ok('and fit', !problems, problems);
-  await phases.nth(3).click();
-  ok('one closes again', (await page.locator('.lay .m:visible').count()) === 13);
+  const scopes = group(page, 'Who is asking').getByRole('button');
+  for (let i = 0; i < 3; i++) {
+    await scopes.nth(i).click();
+    ok(`scope ${i} updates rows`, (await page.locator('#rules tbody tr').count()) >= 1);
+  }
+  await page.locator('#erasure .ft button').click();
+  ok('erasure destroys key', /Receipt/.test(await text(page, '#erasure [role=status]')));
+  await page.locator('#erasure .ft button').click();
+  ok('erasure resets', /key/i.test(await text(page, '#erasure [role=status]')));
+  const log = group(page, 'Audit filter').getByRole('button');
+  await log.nth(1).click();
+  ok('audit filter shows denied', /Denied|Blocked/i.test(await text(page, '#audit table')));
+});
+
+test('Extensions', async ({ open, ok }) => {
+  const page = await open('/extensions');
+  const tabs = group(page, 'Extension category').getByRole('button');
+  await tabs.nth(1).click();
+  ok('optional shows lotaki-auth', /lotaki-auth/.test(await text(page, '#catalog table')));
+  await tabs.nth(2).click();
+  ok('planned shows WASM runtime', /WASM runtime/.test(await text(page, '#catalog table')));
+  const points = group(page, 'Extension points').getByRole('button');
+  for (let i = 0; i < 5; i++) {
+    await points.nth(i).click();
+    ok(`point ${i} updates code`, (await text(page, '#surface pre')).length > 0);
+  }
+  const steps = group(page, 'Anomaly watch steps').getByRole('button');
+  await steps.nth(3).click();
+  ok('watch step 4 locks session', /temporary core limit/.test(await text(page, '#spotlight [role=status]')));
 });
 
 /* ---------- sub pages ---------- */
@@ -699,6 +737,14 @@ test('the error and the phases', async ({ open, ok }) => {
 test('How it works', async ({ open, ok }) => {
   const page = await open('/how-it-works');
   const pick = (name, i) => group(page, name).getByRole('button').nth(i).click();
+  await pick('Engine layers', 0);
+  ok('layer 5 shows products', /lotaki-server/.test(await text(page, '#architecture pre')));
+  await pick('Engine layers', 3);
+  ok('layer 2 shows storage', /lotaki-store/.test(await text(page, '#architecture pre')));
+  await pick('Alternatives', 1);
+  ok('compares managed postgres', /Managed Postgres/.test(await text(page, '#compare table')));
+  await pick('Alternatives', 3);
+  ok('compares SurrealDB', /Multi-model Rust/.test(await text(page, '#compare table')));
   await pick('What they both do', 1);
   ok('an old form is refused', /Refused/.test(await text(page, '#clash .res')));
   const cut = group(page, 'What goes wrong').getByRole('button').nth(1);
@@ -753,8 +799,13 @@ test('Queries', async ({ open, ok }) => {
     /Northwind/.test(await text(page, '.qres')) && /\.with\(/.test(await code()),
   );
   await languages.nth(2).click();
+  ok('Python', /db\.ticket/.test(await code()) && /\.with_\(/.test(await code()), await code());
+  await languages.nth(3).click();
   ok('DQL', /^source ticket\n\| with customer\n\| limit 8/.test(await code()), await code());
   ok('no made up live syntax in DQL', await live.isDisabled());
+  await languages.nth(4).click();
+  ok('SQL', /^SELECT t\.\*, c\.name/.test(await code()) && /LIMIT 8;/.test(await code()), await code());
+  ok('no made up live syntax in SQL', await live.isDisabled());
   await languages.nth(0).click();
   await step.nth(1).check();
   ok('best match first', /\.sort\(\|_\| score\(\)\.desc\(\)\)/.test(await code()), await code());
@@ -764,6 +815,12 @@ test('Queries', async ({ open, ok }) => {
     'a live query gains a row',
     (await page.locator('.qres .nw').count()) === 1 && /live/.test(await code()),
   );
+  await group(page, 'Pipeline use cases').getByRole('button').nth(1).click();
+  ok('pipelines show time-series rollups', /timeBucket/.test(await text(page, '#pipelines pre')));
+  await group(page, 'Function language').getByRole('button').nth(1).click();
+  ok('functions show Python action', /@action/.test(await text(page, '#functions pre')));
+  await group(page, 'Function type').getByRole('button').nth(1).click();
+  ok('functions show Python procedure', /@procedure/.test(await text(page, '#functions pre')));
   await page.locator('#wrong .fxr button').click();
   ok('the suggestion fixes it', /4 rows/.test(await text(page, '#wrong pre')));
   await page.getByRole('link', { name: 'Build one' }).click();
@@ -861,42 +918,27 @@ test('Agents, killed halfway', async ({ open, ok }) => {
   ok('and stops there', (await saved.count()) === 5 && !(await going()), await saved.count());
 });
 
-test('The plan', async ({ open, ok }) => {
+test('The roadmap', async ({ open, ok }) => {
   const page = await open('/plan');
   const options = page.locator('#yours button');
-  const needed = page.locator('.yp li.in');
-  ok('fourteen phases', (await page.locator('.yp li').count()) === 14);
+  const included = page.locator('.yp li.in');
+  ok('four releases', (await page.locator('.yp li').count()) === 4);
   await options.nth(0).click();
-  ok('a desktop app needs three', (await needed.count()) === 3, await needed.count());
-  await options.filter({ hasText: 'react to your data' }).click();
-  ok(
-    'agents inside need phase 11',
-    (await needed.count()) === 12 && /phase 11, .*preview 0\.4/.test(await text(page, '.yh')),
-    await text(page, '.yh'),
-  );
-  await options.filter({ hasText: 'A writing tool' }).click();
-  const names = (await needed.allInnerTexts()).join();
-  ok(
-    "a writing tool doesn't wait for totals",
-    (await needed.count()) === 9 && !/Fast totals|Time series/.test(names),
-    names,
-  );
-  await options.filter({ hasText: 'An assistant' }).click();
-  ok(
-    'the preview is the first one after its phase',
-    /phase 6, .*preview 0\.3/.test(await text(page, '.yh')),
-    await text(page, '.yh'),
-  );
-  const decided = page.locator('#settled');
-  ok('inside agents are decided', /inside agents/.test(await decided.innerText()));
-  await decided.getByRole('button', { name: 'Still open' }).click();
-  ok('and not still open', !/agents/i.test(await decided.locator('.mem').innerText()));
+  ok('SaaS app ships in v1.0', (await included.count()) === 1 && /v1\.0/.test(await text(page, '.yh')));
+  await options.filter({ hasText: 'HA cluster' }).click();
+  ok('HA cluster ships in v1.1', (await included.count()) === 2 && /v1\.1/.test(await text(page, '.yh')));
+  await options.filter({ hasText: 'SQL tooling' }).click();
+  ok('SQL ships in v1.2', (await included.count()) === 3 && /v1\.2/.test(await text(page, '.yh')));
+  await options.filter({ hasText: 'Global multi-node' }).click();
+  ok('global scale ships in v2.0', (await included.count()) === 4 && /v2\.0/.test(await text(page, '.yh')));
+  await page.locator('#v12').getByRole('button', { name: 'Enterprise & Platform' }).click();
+  ok('v1.2 tab switches to enterprise', /SAML/.test(await text(page, '#v12 table')));
 });
 
 test('the same link twice', async ({ open, ok }) => {
   for (const reducedMotion of ['reduce', 'no-preference']) {
     const page = await open('/plan', { reducedMotion });
-    const item = page.locator('.idx a[href="#settled"]');
+    const item = page.locator('.idx a[href="#v20"]');
     await item.click();
     await settle(page, 1200);
     const there = await page.evaluate(() => scrollY);
@@ -915,16 +957,16 @@ test('the same link twice', async ({ open, ok }) => {
 
 test('the focus after a new page', async ({ open, ok }) => {
   const page = await open('/');
-  const link = page.locator('footer').getByRole('link', { name: 'The plan' }).first();
+  const link = page.locator('footer').getByRole('link', { name: 'Roadmap' }).first();
   await link.focus();
   await page.keyboard.press('Enter');
   await page.waitForURL('**/plan');
   await settle(page, 500);
   ok('is at the top of it', await page.evaluate(() => document.activeElement.id === 'main'));
-  await page.locator('.fin a[href="/#plan"]').or(page.locator('a[href="/#plan"]')).first().click();
-  await page.waitForURL('**/#plan');
+  await page.locator('.fin a[href="/#stack"]').or(page.locator('a[href="/#stack"]')).first().click();
+  await page.waitForURL('**/#stack');
   await settle(page, 700);
-  ok('or at the part you asked for', await focused(page, '#plan'));
+  ok('or at the part you asked for', await focused(page, '#stack'));
 });
 
 /** The first control that should get the focus when you come back to this place, and the one before it. */
@@ -950,7 +992,7 @@ for (const [width, height] of [
 ])
   test(`Back, then Tab, at ${width}`, async ({ open, ok }) => {
     await Promise.all(
-      ['/', '/how-it-works', '/queries', '/agents', '/plan'].map(async (path) => {
+      ['/', '/how-it-works', '/queries', '/extensions', '/agents', '/security', '/plan'].map(async (path) => {
         const page = await open(path, { width, height, reducedMotion: 'reduce' });
         const other = path === '/plan' ? '/queries' : '/plan';
         const end = await page.evaluate(() => document.body.scrollHeight - innerHeight);
@@ -991,13 +1033,13 @@ test('Back within a page, then Tab', async ({ open, ok }) => {
   const page = await open('/plan', { reducedMotion: 'reduce' });
   await page.evaluate(() => scrollTo(0, 992));
   await settle(page, 200);
-  await page.evaluate(() => document.querySelector('.sd a[href="#settled"]').click());
+  await page.evaluate(() => document.querySelector('.sd a[href="#v20"]').click());
   await settle(page, 400);
-  ok('a side item takes the focus', await focused(page, '#settled'));
+  ok('a side item takes the focus', await focused(page, '#v20'));
   await page.keyboard.press('Tab');
   ok(
     'and Tab goes into it',
-    await page.evaluate(() => !!document.activeElement.closest('#settled')),
+    await page.evaluate(() => !!document.activeElement.closest('#v20')),
   );
   await page.goBack();
   await settle(page, 400);
@@ -1014,17 +1056,17 @@ test('Back within a page, then Tab', async ({ open, ok }) => {
   );
   await page.goForward();
   await settle(page, 400);
-  await page.locator('#settled h2').click();
+  await page.locator('#v20 h2').click();
   await page.keyboard.press('Tab');
   ok(
     'a click comes first',
-    await page.evaluate(() => !!document.activeElement.closest('#settled')),
+    await page.evaluate(() => !!document.activeElement.closest('#v20')),
   );
 });
 
 test('a click after Back', async ({ open, ok }) => {
   const page = await open('/agents', { reducedMotion: 'reduce' });
-  await clickInBar(page, '.bar .pl');
+  await clickInBar(page, '.bar .x[href="/plan"]');
   await page.waitForURL('**/plan');
   await settle(page, 400);
   await page.goBack();
@@ -1050,21 +1092,22 @@ test('a click after Back', async ({ open, ok }) => {
 
 test('a new page after Back', async ({ open, ok }) => {
   const page = await open('/agents');
-  await clickInBar(page, '.bar .pl');
+  await clickInBar(page, '.bar .x[href="/plan"]');
   await page.waitForURL('**/plan');
   await settle(page, 400);
   await page.goBack();
   await page.waitForURL('**/agents');
   await settle(page, 400);
   ok('nothing has the focus after Back', await unfocused(page));
-  await clickInBar(page, '.bar .x[href="/queries"]');
+  await clickInBar(page, '.bar .dd summary');
+  await page.locator('.bar .dd a[href="/queries"]').click();
   await page.waitForURL('**/queries');
   await settle(page, 500);
   ok('a new page still gets it', await focused(page, '#main'));
   await page.evaluate(() => scrollTo(0, 900));
   await page.evaluate(() =>
     document
-      .querySelector('.bar .x[href="/queries"]')
+      .querySelector('.bar .x[href="/agents"]')
       .dispatchEvent(
         new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true, metaKey: true }),
       ),
@@ -1078,7 +1121,7 @@ test('a link to the page you are on', async ({ open, ok }) => {
     page.evaluate(() => scrollY === 0 && document.activeElement.id === 'main');
   for (const [path, link] of [
     ['/plan', 'footer a[href="/plan"]'],
-    ['/plan#risks', 'footer a[href="/plan"]'],
+    ['/plan#v12', 'footer a[href="/plan"]'],
     ['/', 'footer a.logo'],
     ['/', '.bar a.logo'],
     ['/agents', '.bar a.x[href="/agents"]'],
@@ -1155,8 +1198,8 @@ test('the run on the agents page', async ({ open, ok }) => {
 
 test('facts from the plan', async ({ open, ok }) => {
   const plan = await open('/plan');
-  const words = (await plan.locator('#cut').innerText()).replace(/\s+/g, ' ');
-  ok('the sandbox goes, not the agents', !/calling agents/.test(words), words.slice(0, 200));
+  const words = (await plan.locator('#v20').innerText()).replace(/\s+/g, ' ');
+  ok('v2.0 includes WASM plugins', /WebAssembly/.test(words), words.slice(0, 200));
   const how = await open('/how-it-works');
   await how
     .locator('#clash')

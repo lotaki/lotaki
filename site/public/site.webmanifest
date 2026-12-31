@@ -1,7 +1,7 @@
 {
   "name": "Lotaki",
   "short_name": "Lotaki",
-  "description": "A database written in Rust for people and AI agents.",
+  "description": "The Rust database for apps and AI agents. Embedded or server, Apache 2.0.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#141414",

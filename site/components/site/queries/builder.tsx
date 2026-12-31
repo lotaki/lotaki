@@ -37,12 +37,18 @@ const STEPS: { key: keyof Steps; name: string; what: string }[] = [
   { key: 'sort', name: 'Best match first', what: 'Needs a search' },
 ];
 
-const LANGUAGES = ['Rust', 'TypeScript', 'DQL'];
-const DQL = 2;
+const LANGUAGES = ['Rust', 'TypeScript', 'Python', 'DQL', 'SQL'];
+const DQL = 3;
+const SQL = 4;
 
 function write(language: number, steps: Steps, limit: number, live: boolean) {
   const { where, match, with: join } = steps;
   const sort = match && steps.sort;
+  const sqlWhere = [
+    where && "t.status = 'open'",
+    match && "match(t.text, 'charged twice')",
+  ].filter(Boolean);
+
   const lines = [
     [
       'let tickets = acme.from::<Ticket>()',
@@ -67,12 +73,32 @@ function write(language: number, steps: Steps, limit: number, live: boolean) {
         : 'const rows = await tickets.<b>all</b>();',
     ],
     [
+      'tickets = (db.ticket',
+      where && '    .<b>filter</b>(status="open")',
+      match && '    .<b>matching</b>("charged twice")',
+      join && '    .<b>with_</b>("customer")',
+      sort && '    <i># best match first</i>',
+      `    .<b>limit</b>(${limit}))`,
+      '',
+      live
+        ? 'async for change in tickets.<b>live</b>(): ...'
+        : 'rows = await tickets.<b>all</b>()',
+    ],
+    [
       'source ticket',
       where && '| <b>where</b> status == "open"',
       match && '| <b>match</b> text for "charged twice"',
       join && '| <b>with</b> customer',
       sort && '| <b>sort</b> score desc',
       `| <b>limit</b> ${limit}`,
+    ],
+    [
+      join ? '<b>SELECT</b> t.*, c.name AS customer' : '<b>SELECT</b> t.*',
+      '<b>FROM</b> ticket t',
+      join && '<b>LEFT JOIN</b> customer c ON c.id = t.customer_id',
+      sqlWhere.length > 0 && `<b>WHERE</b> ${sqlWhere.join('\n  <b>AND</b> ')}`,
+      sort && '<b>ORDER BY</b> score DESC',
+      `<b>LIMIT</b> ${limit};`,
     ],
   ][language];
   return lines.filter((line) => line !== false).join('\n');
@@ -116,14 +142,15 @@ export function Builder() {
   const firstStep = useRef<HTMLInputElement>(null);
   useEvery(2600, () => setArrived(!arrived), live);
 
+  const textQuery = language === DQL || language === SQL;
   const all = answer(steps, live && arrived);
   const rows = all.slice(0, limit);
 
   return (
     <>
       <Hero
-        title="Build a question one step at a time."
-        lead="Filters, search, related rows and live updates are all steps in the same query."
+        title="Query, pipe, and compute."
+        lead="Typed SDKs, pipelines, SQL, and functions."
         action={
           <Link
             className="btn go"
@@ -177,13 +204,13 @@ export function Builder() {
           </div>
           <div className="qcode">
             <Segmented
-              className="flat tri"
+              className="flat five"
               label="Language"
               options={LANGUAGES}
               value={language}
               onPick={(i) => {
                 setLanguage(i);
-                if (i === DQL) setLive(false);
+                if (i === DQL || i === SQL) setLive(false);
               }}
             />
             <Code label="The query" text={write(language, steps, limit, live)} />
@@ -198,7 +225,7 @@ export function Builder() {
                 className="lv"
                 type="button"
                 aria-pressed={live}
-                disabled={language === DQL}
+                disabled={textQuery}
                 onClick={() => {
                   setArrived(false);
                   setLive(!live);
@@ -223,7 +250,8 @@ export function Builder() {
           </div>
         </div>
         <p className="cap">
-          Lotaki is still in design. This runs in your browser on eight made-up tickets.
+          Interactive query sandbox running directly in your browser across Rust, TypeScript,
+          Python, DQL, and SQL.
         </p>
       </section>
     </>

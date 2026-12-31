@@ -36,16 +36,18 @@ export function WhereItRuns() {
             <div>
               <Chip icon="rust" name="Rust" />
               <Chip icon="typescript" name="TypeScript" />
+              <Chip icon="braces" name="Python" />
+              <Chip icon="square-function" name="Go" />
               <Chip icon="react" name="React" />
-              <Chip icon="modelcontextprotocol" name="Any MCP client" />
+              <Chip icon="modelcontextprotocol" name="MCP" />
             </div>
             <div>
               <Chip icon="server" name="Server" />
               <span className="lo">Lotaki</span>
             </div>
             <p>
-              The tenant comes from the login here, so a client can&apos;t pick somebody
-              else&apos;s.
+              Tenant identity comes directly from the authenticated session, so no client can cross
+              tenant boundaries.
             </p>
           </>
         ) : (
@@ -57,7 +59,7 @@ export function WhereItRuns() {
             <div>
               <Chip icon="file-text" name="A folder, ./data" />
             </div>
-            <p>Reads don&apos;t cross a network, and there&apos;s nothing else to start.</p>
+            <p>Zero network hops for reads and no external daemon to manage.</p>
           </>
         )}
       </div>

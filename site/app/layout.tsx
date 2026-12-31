@@ -11,7 +11,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? 'https://lotaki.dev'),
   title: { default: appName, template: `%s | ${appName}` },
   description:
-    'Your data, and how it got there. A database written in Rust for people and AI agents, in active development.',
+    'The Rust database for apps and AI agents. Rows, full-text search, vectors, live queries, instant branches, and database-enforced permissions in one engine.',
   icons: {
     icon: [
       { url: '/favicon.ico', sizes: 'any' },
@@ -22,16 +22,16 @@ export const metadata: Metadata = {
   },
   manifest: '/site.webmanifest',
   openGraph: {
-    title: appName,
+    title: 'Lotaki | The database for apps and agents',
     description:
-      'Your data, and how it got there. A database written in Rust for people and AI agents.',
+      'Rows, full-text search, vectors, live queries, instant branches, and database-enforced agent guardrails in one Rust engine.',
     images: [{ url: '/og.png', width: 1200, height: 630, alt: 'Lotaki' }],
   },
   twitter: {
     card: 'summary_large_image',
-    title: appName,
+    title: 'Lotaki | The database for apps and agents',
     description:
-      'Your data, and how it got there. A database written in Rust for people and AI agents.',
+      'Rows, full-text search, vectors, live queries, instant branches, and database-enforced agent guardrails in one Rust engine.',
     images: ['/og.png'],
   },
 };

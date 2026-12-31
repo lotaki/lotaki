@@ -4,7 +4,9 @@ import { Closing } from '@/components/site/page-parts';
 import { Builder } from '@/components/site/queries/builder';
 import {
   ChangeChapter,
+  FunctionsChapter,
   LiveChapter,
+  PipelinesChapter,
   WaysChapter,
   WrongChapter,
 } from '@/components/site/queries/chapters';
@@ -12,9 +14,9 @@ import { Story } from '@/components/site/story';
 import { Code } from '@/components/site/ui';
 
 export const metadata: Metadata = {
-  title: 'Queries',
+  title: 'Pipelines & Functions',
   description:
-    'Build a question one step at a time, and read it in Rust, TypeScript or DQL. Lotaki is in active development.',
+    'Query Lotaki with typed Rust, TypeScript, Python, and Go SDKs, 40+ step DQL pipelines, SQL, and transactional server actions and procedures.',
 };
 
 export default function QueriesPage() {
@@ -28,13 +30,17 @@ export default function QueriesPage() {
         <Story
           label="On this page"
           items={[
-            ['ways', 'Four ways to ask'],
-            ['change', 'Changing rows'],
-            ['wrong', 'Getting it wrong'],
-            ['live', 'Staying live'],
+            ['ways', 'Four interfaces'],
+            ['pipelines', 'DQL pipelines'],
+            ['functions', 'Server functions'],
+            ['change', 'Safe writes'],
+            ['wrong', 'Self-healing errors'],
+            ['live', 'Live queries'],
           ]}
         >
           <WaysChapter />
+          <PipelinesChapter />
+          <FunctionsChapter />
           <ChangeChapter />
           <WrongChapter />
           <LiveChapter />
@@ -43,12 +49,15 @@ export default function QueriesPage() {
 
       <Closing
         seed={33}
-        title="Now let something else do the asking."
-        lead="Agents use the same queries, with tighter limits."
+        title="Now put AI agents on the same engine."
+        lead="Agents call the exact same queries, pipelines, and server functions under database-enforced limits."
         actions={
           <>
             <Link className="btn" href="/agents">
-              Agents
+              Explore agents
+            </Link>
+            <Link className="btn al" href="/docs/dx">
+              SDK &amp; function docs
             </Link>
             <Link className="btn al" href="/how-it-works">
               How it works
@@ -57,17 +66,31 @@ export default function QueriesPage() {
         }
         points={[
           [
-            'Testing',
+            'Zero-Rust quickstart',
             <>
-              <Code label="A test database in Rust" text="let db = lotaki::test().await;" />
+              <Code
+                label="Install Lotaki for TypeScript or Python"
+                text={'npx lotaki dev\npip install lotaki && lotaki dev'}
+              />
               <p>
-                One database per test, in memory, with nothing to start and nothing to clean up.
+                Ships the prebuilt engine binary for macOS and Linux. No Rust toolchain and no
+                Docker required.
               </p>
             </>,
           ],
           [
-            'SQL',
-            "It comes after 1.0, for reporting tools and people who already know it. If one of the four ways has to wait longer, it's this one.",
+            'Instant in-memory tests',
+            <>
+              <Code label="A test database in Rust" text="let db = lotaki::test().await;" />
+              <p>
+                One isolated database per test, in memory, with a controllable clock and zero
+                containers to clean up.
+              </p>
+            </>,
+          ],
+          [
+            'SQL and Postgres wire in v1.2',
+            'Connect Metabase, Grafana, Tableau, and existing SQL tools straight into the same engine and permission rules.',
           ],
         ]}
       />

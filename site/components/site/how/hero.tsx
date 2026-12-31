@@ -22,11 +22,11 @@ export function HowHero() {
   };
   return (
     <Hero
-      title="One log, and everything reads from it."
-      lead="Follow a write from your code to the disk, then see what search, live screens, undo and backups do with it."
+      title="One engine. Zero drift."
+      lead="How Lotaki is structured, and what it replaces."
       action={
-        <Link className="btn go" href="#clash">
-          Start with a write
+        <Link className="btn go" href="#architecture">
+          Explore the layers
         </Link>
       }
       picture={picture}

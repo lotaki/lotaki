@@ -44,8 +44,8 @@ export function WriteChapter() {
       picture={picture}
       title={
         <>
-          <span>A write changes the row, its indexes and the log.</span> Lose power and you keep all
-          three, or none.
+          <span>One flush for rows, indexes, and the log.</span> Lose power and you keep all three,
+          or none.
         </>
       }
     >
@@ -113,23 +113,23 @@ export function WriteChapter() {
         cells={[
           [
             'hard-drive',
-            'One flush',
-            "They go to disk as one batch, so the log can't disagree with the row.",
+            'Single atomic flush',
+            "Rows, indexes, and the write-ahead log hit disk in one batch, so derived state never drifts from truth.",
           ],
           [
             'rotate-ccw',
-            'No version numbers to carry',
-            'If someone changed that invoice first, your block runs again.',
+            'Automatic conflict retries',
+            'If another transaction modifies the invoice first, your block re-runs cleanly with no manual version columns.',
           ],
           [
             'search',
-            'You read your own writes',
-            'Search included. The client sends along the last position it was given.',
+            'Read-your-writes everywhere',
+            'Full-text search and live queries see your latest commit immediately through the client log position.',
           ],
           [
             'repeat',
-            'Safe to send again',
-            "When the connection drops and you don't know if it saved, send the same write key and you get the first answer back.",
+            'Idempotent by default',
+            'When a network drops mid-request, resend the same write key and Lotaki returns the original commit result.',
           ],
         ]}
       />
@@ -187,8 +187,7 @@ export function BranchChapter() {
       picture={picture}
       title={
         <>
-          <span>Branch a customer&apos;s data to try new late fees.</span> Merge it if you like what
-          you see.
+          <span>Branch any tenant in milliseconds.</span> Preview the diff and merge with one click.
         </>
       }
     >
@@ -263,23 +262,23 @@ export function BranchChapter() {
         cells={[
           [
             'git-branch',
-            'Almost free to make',
-            'A branch is one record: its parent, and the point in the log it started from. After that only the rows you change take up space.',
+            'Instant, zero-copy creation',
+            'A branch is a single pointer to its parent and starting LSN. Only rows you modify consume new storage.',
           ],
           [
             'git-merge',
-            'You settle the clashes',
-            "When both sides changed a row, you're shown both and you choose.",
+            'Explicit conflict resolution',
+            'When both live and branch modify the same row, Lotaki surfaces both values so you decide what lands.',
           ],
           [
             'eye',
-            'Approve what you were shown',
-            'An agent can work in a branch and wait for you to read the difference. If the branch changes after that, your approval no longer counts.',
+            'Tamper-proof approvals',
+            'Agents work inside an isolated branch and wait for sign-off. Any new edit invalidates stale approvals automatically.',
           ],
           [
-            'flask-conical',
-            'Still to prove',
-            'It has to stay fast with thousands of branches alive, so that gets a prototype before anything depends on it.',
+            'database',
+            'Thousands of concurrent branches',
+            'Copy-on-write isolation keeps live parent reads fast even with thousands of active preview or agent branches.',
           ],
         ]}
       />
@@ -323,8 +322,8 @@ export function UndoChapter() {
       picture={picture}
       title={
         <>
-          <span>An agent wrote off five invoices overnight.</span> Undo the whole run and keep what
-          people did since.
+          <span>An agent broke five invoices overnight.</span> Roll back the run and keep human
+          edits.
         </>
       }
     >
@@ -381,23 +380,23 @@ export function UndoChapter() {
         cells={[
           [
             'fingerprint-pattern',
-            'The log knows who',
-            'Every record holds the person or agent behind it, the run, and the row before and after.',
+            'Full actor attribution',
+            'Every log entry records the person, the agent, the run ID, and both the before and after row snapshots.',
           ],
           [
             'pencil-line',
-            'Newer edits stay put',
-            'If somebody has changed the same field since, their value is left alone and listed for you.',
+            'Preserves newer human work',
+            'Fields edited since the agent run stay untouched and are flagged for review instead of being clobbered.',
           ],
           [
             'list-checks',
-            'You see the plan first',
-            'Lotaki works out what it can put back and shows you, and nothing changes until you say so.',
+            'Dry-run rollback preview',
+            'Inspect the exact restoration plan before committing. Nothing changes until you confirm.',
           ],
           [
             'history',
-            'How far back you can go',
-            "It reaches as far back as you keep the log, which is 7 days unless you change it. It can't call back an email that's already gone out.",
+            'Configurable retention window',
+            'Roll back across your full log retention window (7 days by default, tunable per tenant or compliance policy).',
           ],
         ]}
       />

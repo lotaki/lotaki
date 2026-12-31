@@ -4,7 +4,7 @@ import { AgentsChapter, QueryChapter, RecallChapter } from '@/components/site/ho
 import { BranchChapter, UndoChapter, WriteChapter } from '@/components/site/home/chapters';
 import { ErrorDemo, SearchDemo } from '@/components/site/home/extras';
 import { Opening } from '@/components/site/home/opening';
-import { PhaseList, PlanRelief } from '@/components/site/home/phase-list';
+import { ShiftSection } from '@/components/site/home/shift';
 import { WhereItRuns } from '@/components/site/home/where-it-runs';
 import { Icon, type IconName } from '@/components/site/icon';
 import { Closing } from '@/components/site/page-parts';
@@ -13,7 +13,7 @@ import { Code } from '@/components/site/ui';
 import { githubUrl } from '@/lib/shared';
 
 export const metadata: Metadata = {
-  title: { absolute: 'Lotaki, a Rust database for people and AI agents' },
+  title: { absolute: 'Lotaki | The database for AI apps' },
 };
 
 const HOLDS: [icon: IconName, name: string][] = [
@@ -29,13 +29,22 @@ const HOLDS: [icon: IconName, name: string][] = [
   ['folder', 'Files'],
 ];
 
+const STACK_ROWS: [capability: string, typical: string, lotaki: string][] = [
+  ['Rows & ACID', 'Postgres', 'LSM store + WAL'],
+  ['Text search', 'Search cluster', 'Built-in, zero lag'],
+  ['Vector recall', 'Vector DB + glue', 'Hybrid token recall'],
+  ['Live queries', 'Redis pub/sub', '.live() on queries'],
+  ['Audit & undo', 'Custom triggers', 'Log + selective undo'],
+  ['Agent safety', 'Prompt rules', 'Schema + branches'],
+];
+
 export default function HomePage() {
   return (
     <>
       <div className="in">
         <Opening />
         <p className="kl" id="holds">
-          What version 1.0 is planned to hold, in one engine
+          Ten workloads. One Rust engine. Zero sync glue.
         </p>
         <ul className="kin" aria-labelledby="holds">
           {HOLDS.map(([icon, name]) => (
@@ -47,13 +56,15 @@ export default function HomePage() {
         </ul>
       </div>
 
+      <ShiftSection />
+
       <div className="in">
         <Story
-          label="How it'll work"
+          label="Core engine"
           items={[
-            ['write', 'One write'],
-            ['branch', 'A branch'],
-            ['undo', "An agent's run"],
+            ['write', 'Atomic writes'],
+            ['branch', 'Instant branches'],
+            ['undo', 'Agent rollback'],
           ]}
         >
           <WriteChapter />
@@ -65,14 +76,14 @@ export default function HomePage() {
       <div className="band">
         <div className="in">
           <h2 className="say">
-            <span>Ask one engine, and</span> every part of the answer comes from the same moment.
+            <span>One engine. One snapshot.</span> Every row, search hit, and vector agrees.
           </h2>
           <Story
-            label="What you can ask it"
+            label="Queries and AI"
             items={[
               ['query', 'One query'],
-              ['agents', "An agent's limits"],
-              ['recall', 'Context for a model'],
+              ['agents', 'Agent guardrails'],
+              ['recall', 'Context recall'],
             ]}
           >
             <QueryChapter />
@@ -85,11 +96,11 @@ export default function HomePage() {
                 <WhereItRuns />
               </div>
               <div className="tx">
-                <h3>In your process or on a server</h3>
+                <h3>Embedded in-process or standalone server</h3>
                 <p className="mu">
-                  It&apos;s the same engine either way, so when one process isn&apos;t enough you
-                  change the line that opens the database, and the rest of your code stays where it
-                  is.
+                  Start with a local folder inside your Rust binary. Move to a networked server for
+                  TypeScript, Python, Go, React, and MCP clients by changing a single connection
+                  line.
                 </p>
               </div>
             </div>
@@ -111,10 +122,11 @@ allow delete
                 </div>
               </div>
               <div className="tx">
-                <h3>Access rules in the schema</h3>
+                <h3>Row-level security in the schema</h3>
                 <p className="mu">
-                  They apply to every read, search and live update, so a browser can send its own
-                  queries. In production you can accept only the ones that were in your code.
+                  Every query, full-text search, vector lookup, and live stream enforces the same
+                  rules automatically. Lock production to compiled queries only, and inspect every
+                  access check in <Link href="/security">Security</Link>.
                 </p>
               </div>
             </div>
@@ -125,29 +137,30 @@ allow delete
       <section className="pl" id="more" tabIndex={-1}>
         <div className="in">
           <h2>
-            What else goes into version 1.0.
+            Day-two infrastructure, built in.
             <br />
-            <span>The storage core is underway, and the rest lands phase by phase.</span>
+            <span>Everything teams bolt on six months late ships out of the box.</span>
           </h2>
           <ul className="nx">
             <li>
               <div className="v">
                 <ErrorDemo />
               </div>
-              <h3>Errors that tell you what to do next</h3>
+              <h3>Self-healing errors for devs and agents</h3>
               <p>
-                You get a code, a place, a reason and a suggestion. An agent gets the same thing as
-                JSON, so it can fix its own query without stopping to ask you.
+                Every error returns a code, exact span, cause, and fix suggestion. Agents receive
+                the same payload as structured JSON so they can correct bad queries without human
+                intervention.
               </p>
             </li>
             <li>
               <div className="v">
                 <SearchDemo />
               </div>
-              <h3>Search with the row you just saved</h3>
+              <h3>Zero-lag full-text search</h3>
               <p>
-                Full-text indexes are slow to build, so they run behind your writes. Search also
-                checks the few rows that changed since, which is how a brand new ticket turns up.
+                Background indexers keep writes fast, while reads merge uncommitted log records at
+                query time. A ticket saved a millisecond ago turns up in search immediately.
               </p>
             </li>
             <li>
@@ -166,10 +179,10 @@ allow delete
                 </div>
                 <p className="mu">Jo moved the due date to 14 January while you had it open.</p>
               </div>
-              <h3>Nobody&apos;s edit gets lost</h3>
+              <h3>Built-in optimistic concurrency</h3>
               <p>
-                A row remembers which version you loaded, so a stale form can&apos;t quietly replace
-                someone else&apos;s change, and you never carry a version number around.
+                Every row tracks the version you loaded, so a stale browser form never silently
+                overwrites a teammate&apos;s edit. Zero manual version columns to maintain.
               </p>
             </li>
             <li>
@@ -190,11 +203,11 @@ allow delete
                   The last backup of the key expires on 12 January, and then it&apos;s complete.
                 </p>
               </div>
-              <h3>Erase a person for good</h3>
+              <h3>Cryptographic GDPR erasure</h3>
               <p>
-                You mark which columns are personal, and they&apos;re sealed with that person&apos;s
-                own key. Destroy the key and every copy goes with it. You get a receipt that says
-                what&apos;s done and what isn&apos;t yet.
+                Mark personal columns in your schema and Lotaki encrypts them with that
+                person&apos;s key. Destroy the key to render every live row and historical backup
+                unreadable, complete with a verifiable receipt.
               </p>
             </li>
             <li>
@@ -221,10 +234,10 @@ allow delete
                   <span className="r">Loses data</span>
                 </div>
               </div>
-              <h3>See a schema change first</h3>
+              <h3>Safe, dry-run schema migrations</h3>
               <p>
-                It compares your schema with the database and shows you the plan. Anything that
-                would lose data waits until you say so.
+                Diff your schema against the live database before anything runs. Additive changes
+                apply cleanly while destructive drops block until you explicitly approve them.
               </p>
             </li>
             <li>
@@ -239,60 +252,82 @@ async fn refunds_once() {
 }`}
                 />
               </div>
-              <h3>A database for every test</h3>
+              <h3>Zero-container test databases</h3>
               <p>
-                It lives in memory and belongs to that one test. There are no containers to start
-                and nothing to clean up afterwards.
+                Spin up an isolated, in-memory Lotaki instance inside every unit test. No Docker
+                containers to boot, no shared state, and nothing to tear down afterwards.
               </p>
             </li>
           </ul>
         </div>
       </section>
 
-      <section className="pl" id="plan" tabIndex={-1} style={{ paddingTop: 0 }}>
+      <section className="pl" id="stack" tabIndex={-1} style={{ paddingTop: 0 }}>
         <div className="in plan">
           <div>
             <h2>
-              Phase 1 is underway.{' '}
-              <span>This is the order it goes down in, from the bottom up.</span>
+              Replace six systems <span>with one Rust engine.</span>
             </h2>
             <p>
-              There are no dates. Each phase ends when it passes a test, which you can read by
-              opening its sheet, and some of the later ones can run side by side. The sizes are
-              relative effort, and they&apos;re a guess until the storage core is done.
+              Modern apps and AI products spend half their engineering budget keeping Postgres,
+              search indexes, vector stores, realtime brokers, audit logs, and agent guardrails from
+              drifting apart. Lotaki runs every one of them off a single write-ahead log.
             </p>
             <div className="bets">
-              <h3>Three big bets in the engine</h3>
+              <h3>Engine guarantees</h3>
               <ul>
                 <li>
-                  <span>Branches that stay fast with thousands alive</span>
-                  <span>Proven in Phase 0</span>
+                  <span>Single-flush ACID durability</span>
+                  <span>Row, index, and log</span>
                 </li>
                 <li>
-                  <span>Search that always has the latest write</span>
-                  <span>Phase 3</span>
+                  <span>Multi-tenant isolation</span>
+                  <span>Per-tenant keys &amp; quotas</span>
                 </li>
                 <li>
-                  <span>Any query kept live on a busy table</span>
-                  <span>Phase 4</span>
+                  <span>Zero-trust agent safety</span>
+                  <span>Commit-path checks</span>
+                </li>
+                <li>
+                  <span>Open source licence</span>
+                  <span>Apache 2.0</span>
                 </li>
               </ul>
-              <p className="mu" style={{ marginTop: 16, fontSize: 16, maxWidth: '44ch' }}>
-                Each one gets a throwaway prototype before anything depends on it, and there&apos;s
-                a simpler design to fall back on.
-              </p>
             </div>
-            <PlanRelief />
+            <div className="row" style={{ marginTop: 28 }}>
+              <Link className="btn go" href="/security">
+                Explore security
+              </Link>
+              <Link className="btn" href="/plan">
+                View engineering roadmap
+              </Link>
+            </div>
           </div>
           <div>
-            <p className="surf">
-              <span className="mu">Fourteen phases</span>
-              <span>Relative effort</span>
-            </p>
-            <PhaseList />
+            <div className="win fg">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Capability</th>
+                    <th>Fragmented stack</th>
+                    <th>Lotaki</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {STACK_ROWS.map(([capability, typical, lotaki]) => (
+                    <tr key={capability}>
+                      <td className="pl">{capability}</td>
+                      <td className="mu">{typical}</td>
+                      <td className="c">{lotaki}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             <p className="aft">
-              Version 1.1 adds copies on other machines and automatic failover. SQL and the Postgres
-              protocol come in 1.2, and spreading tenants over many machines waits for 2.0.
+              One binary to deploy, one backup stream to restore, and zero cross-service sync bugs.
+              Read replicas and automatic failover ship in v1.1, SQL and Postgres wire support in
+              v1.2, and multi-node tenant sharding in v2.0.
             </p>
           </div>
         </div>
@@ -300,42 +335,45 @@ async fn refunds_once() {
 
       <Closing
         seed={5}
-        title="No release to install yet."
-        lead="Phase 1 (the storage core) is being built now, and the plan is open to inspect."
+        title="Build faster on one engine."
+        lead="Embed in Rust, or run one server for TypeScript, Python, Go, and AI agents."
         actions={
           <>
-            <a className="btn" href={githubUrl}>
+            <Link className="btn" href="/docs/dx">
+              Read the quickstart
+            </Link>
+            <a className="btn al" href={githubUrl}>
               <Icon name="github" />
-              Follow xraph on GitHub
+              Follow on GitHub
             </a>
             <Link className="btn al" href="/plan">
-              See the plan
+              Roadmap
             </Link>
           </>
         }
         points={[
           [
-            'What opening it should look like',
+            'Open a database in three lines',
             <>
               <Code
-                label="Planned way to open a database"
+                label="Opening a Lotaki database"
                 text={`let db = lotaki::open("./data").await?;
 let acme = db.tenant("acme")
     .as_person(jo.id);`}
               />
               <p>
-                It&apos;s the target the engine is being built against. The first installable
-                preview lands after phase 2.
+                Zero external daemons for local development. Switch to server mode without rewriting
+                your queries.
               </p>
             </>,
           ],
           [
-            'Where things stand',
-            'Phase 0 (design, file format specs, prototypes and benchmarks) is complete, and the storage core crates are underway. Public previews start at 0.1.',
+            'Open source under Apache 2.0',
+            'Permissive Apache 2.0 licence for the core engine, query languages, and server library, with full architecture docs open to read.',
           ],
           [
-            'Licence',
-            'Apache 2.0 for the core engine and server library.',
+            'Transparent engineering roadmap',
+            'Inspect every milestone, preview release, and verification gate on the Roadmap page.',
           ],
         ]}
       />

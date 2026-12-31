@@ -2,23 +2,34 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import { githubUrl } from '@/lib/shared';
 import { Icon, Mark } from './icon';
-import { PAGES } from './pages';
+import { PLATFORM_PAGES } from './pages';
 import { SkipLink } from './shell';
+
+const TOP_LINKS: [href: string, name: string][] = [
+  ['/agents', 'Agents'],
+  ['/plan', 'Roadmap'],
+  ['/docs', 'Docs'],
+];
 
 export function Nav() {
   const path = usePathname();
   const menu = useRef<HTMLDetailsElement>(null);
+  const platform = useRef<HTMLDetailsElement>(null);
   const current = (href: string) => (href === path ? 'page' : undefined);
+  const onPlatform = PLATFORM_PAGES.some(([href]) => href === path);
 
   useEffect(() => {
     if (menu.current) menu.current.open = false;
+    if (platform.current) platform.current.open = false;
   }, [path]);
   useEffect(() => {
     const outside = (e: MouseEvent) => {
       if (menu.current && !menu.current.contains(e.target as Node)) menu.current.open = false;
+      if (platform.current && !platform.current.contains(e.target as Node))
+        platform.current.open = false;
     };
     document.addEventListener('click', outside);
     return () => document.removeEventListener('click', outside);
@@ -32,8 +43,53 @@ export function Nav() {
           <Mark />
           Lotaki
         </Link>
-        <span className="now">In development</span>
-        {PAGES.map(([href, name]) => (
+        <span className="now">Rust database</span>
+        <details
+          className="dd"
+          ref={platform}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape' || !platform.current?.open) return;
+            platform.current.open = false;
+            platform.current.querySelector('summary')?.focus();
+          }}
+          onBlur={(e) => {
+            if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget))
+              e.currentTarget.open = false;
+          }}
+        >
+          <summary aria-current={onPlatform ? 'true' : undefined}>
+            Platform
+            <Icon name="chevron-right" />
+          </summary>
+          <div className="dd-panel">
+            <div className="dd-grid">
+              {PLATFORM_PAGES.map(([href, name, about, tag, color]) => (
+                <Link
+                  key={href}
+                  href={href}
+                  aria-current={current(href)}
+                  style={{ '--c': color } as CSSProperties}
+                  onClick={() => (platform.current!.open = false)}
+                >
+                  <span className="dd-hd">
+                    <span className="dd-sq" aria-hidden="true" />
+                    <b>{name}</b>
+                    <em>{tag}</em>
+                  </span>
+                  <small>{about}</small>
+                </Link>
+              ))}
+            </div>
+            <div className="dd-ft">
+              <span>Embedded or server · Apache 2.0</span>
+              <Link href="/docs/dx" onClick={() => (platform.current!.open = false)}>
+                Quickstart
+                <Icon name="chevron-right" />
+              </Link>
+            </div>
+          </div>
+        </details>
+        {TOP_LINKS.map(([href, name]) => (
           <Link key={href} className="x" href={href} aria-current={current(href)}>
             {name}
           </Link>
@@ -42,8 +98,8 @@ export function Nav() {
           <Icon name="github" />
           <span className="gt">GitHub</span>
         </a>
-        <Link className="btn go pl" href="/plan" aria-current={current('/plan')}>
-          See the plan
+        <Link className="btn go pl" href="/docs/dx">
+          Get started
         </Link>
         <details
           className="mn"
@@ -62,16 +118,18 @@ export function Nav() {
             <Icon name="menu" />
           </summary>
           <div>
-            {[...PAGES, ['/plan', 'The plan']].map(([href, name]) => (
-              <Link
-                key={href}
-                href={href}
-                aria-current={current(href)}
-                onClick={() => (menu.current!.open = false)}
-              >
-                {name}
-              </Link>
-            ))}
+            {[...PLATFORM_PAGES.map(([href, name]) => [href, name] as const), ...TOP_LINKS].map(
+              ([href, name]) => (
+                <Link
+                  key={href}
+                  href={href}
+                  aria-current={current(href)}
+                  onClick={() => (menu.current!.open = false)}
+                >
+                  {name}
+                </Link>
+              ),
+            )}
           </div>
         </details>
       </nav>

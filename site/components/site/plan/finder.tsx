@@ -2,94 +2,100 @@
 
 import Link from 'next/link';
 import { useState, type CSSProperties } from 'react';
+import { Hero } from '../page-parts';
 import { RAMP } from '../paper/colors';
 import type { Picture } from '../paper/types';
-import { Hero } from '../page-parts';
 import { Options } from '../ui';
-import { PHASES, PREVIEWS } from './phases';
+import { RELEASES, type ReleaseId } from './phases';
 
-/** `phase` is the last one you'd need before you could try it. */
-const USES: { name: string; phase: number; why: string }[] = [
+const USES: { name: string; release: ReleaseId; index: number; why: string }[] = [
   {
-    name: 'A desktop app',
-    phase: 2,
-    why: 'It runs inside your program on the small profile, with no server.',
+    name: 'Multi-tenant SaaS app',
+    release: 'v1.0',
+    index: 0,
+    why: 'Per-tenant key isolation, schema row/column security, ACID writes, zero-lag search, and live queries.',
   },
   {
-    name: 'A backend that reacts to events',
-    phase: 4,
-    why: 'It leans on the change feed and code that runs when a row changes.',
+    name: 'AI assistant & cited RAG',
+    release: 'v1.0',
+    index: 0,
+    why: 'Hybrid text, vector, and graph recall packed into your exact token budget after permission checks.',
   },
   {
-    name: 'A business app with many customers',
-    phase: 5,
-    why: 'Customers kept apart, access rules, transactions and search.',
+    name: 'Autonomous AI agents',
+    release: 'v1.0',
+    index: 0,
+    why: 'Commit-path guardrails, isolated approval branches, durable crash-safe runs, and one-click undo.',
   },
   {
-    name: 'A shared board or a chat',
-    phase: 5,
-    why: 'Live queries, with changes on screen straight away.',
+    name: 'Realtime collaborative workspace',
+    release: 'v1.0',
+    index: 0,
+    why: 'Live query subscriptions, CRDT merging tables, shared documents, presence, and file storage.',
   },
   {
-    name: 'An assistant that knows your company',
-    phase: 6,
-    why: 'Recall with citations, inside the access rules you already have.',
+    name: 'Zero-downtime HA cluster',
+    release: 'v1.1',
+    index: 1,
+    why: 'Streaming read replicas, three-node quorum durability, and automatic failover with zero code changes.',
   },
   {
-    name: 'A team of agents',
-    phase: 7,
-    why: 'Branches, limits and undo, so they can work without breaking things.',
+    name: 'BI dashboards & SQL tooling',
+    release: 'v1.2',
+    index: 2,
+    why: 'Standard SQL and Postgres wire protocol compatibility so existing BI tools connect directly.',
   },
   {
-    name: 'Agents that react to your data',
-    phase: 11,
-    why: 'Lotaki starts them itself, keeps their place and holds them to a budget.',
+    name: 'Enterprise SSO & governance',
+    release: 'v1.2',
+    index: 2,
+    why: 'SAML login, company directory sync, locale collations, and dynamic Studio plugins without rebuilds.',
   },
-  { name: 'A ledger', phase: 7, why: 'Exact decimals, strict transactions and full history.' },
   {
-    name: 'Dashboards over big tables',
-    phase: 8,
-    why: 'Totals that stay up to date while data is being written.',
+    name: 'Global multi-node scale',
+    release: 'v2.0',
+    index: 3,
+    why: 'Live tenant migration across machines, single-tenant sharding, offline sync, and WASM plugins.',
   },
-  { name: 'Maps and field teams', phase: 9, why: 'Searches by distance and area.' },
-  { name: 'A writing tool', phase: 10, why: 'Edits that merge, and seeing who else is there.' },
 ];
 
-/** Phases 0 to 7 run in order, 8 and 9 follow on, and 10 doesn't need those two. The end of 11 needs them all. */
-const needs = (last: number, phase: number) => phase <= (last === 10 ? 7 : last) || phase === last;
-
 export function Finder() {
-  const [picked, setPicked] = useState(4);
+  const [picked, setPicked] = useState(0);
   const use = USES[picked];
-  const preview = PREVIEWS.find((p) => p.after >= use.phase)!;
   const picture: Picture = {
-    view: (w) => (w > 620 ? { x: 0.58, rx: 0.56, seed: 51 } : { x: 0.5, rx: 0.46, seed: 51 }),
-    sheets: PHASES.map((_, i) => ({
-      id: i,
-      t: 0.04 + i * 0.063,
-      c: RAMP[(i + 1) % RAMP.length],
-      outline: !needs(use.phase, i),
-    })).sort((a, b) => +a.outline - +b.outline || a.t - b.t),
+    view: (w) => (w > 620 ? { x: 0.58, rx: 0.54, seed: 51 } : { x: 0.5, rx: 0.46, seed: 51 }),
+    sheets: RELEASES.flatMap((_, r) =>
+      [0, 1, 2].map((j) => {
+        const idx = r * 3 + j;
+        return {
+          id: idx,
+          t: 0.06 + idx * 0.072,
+          c: RAMP[(idx + 1) % RAMP.length],
+          outline: r > use.index,
+        };
+      }),
+    ),
   };
+
   return (
     <>
       <Hero
-        title="What gets built, and in what order."
-        lead="There are no dates. A phase is over when it passes its test. Phase 0 is done and phase 1 is underway."
+        title="The Lotaki roadmap."
+        lead="From single-node Rust core to global scale."
         action={
-          <Link className="btn go" href="#yours">
-            Find yours
+          <Link className="btn go" href="#v10">
+            Explore releases
           </Link>
         }
         picture={picture}
       />
-      <section id="yours" tabIndex={-1} aria-label="Find what you're building">
+      <section id="yours" tabIndex={-1} aria-label="Find your workload">
         <div className="win yr">
           <div>
             <h2>What are you building?</h2>
             <Options
               label="What you're building"
-              options={USES.map((u) => ({ name: u.name }))}
+              options={USES.map((u) => ({ name: u.name, note: u.release, tone: 'mu' }))}
               value={picked}
               onPick={setPicked}
             />
@@ -97,24 +103,22 @@ export function Finder() {
           <div className="yp">
             <div className="yh" role="status">
               <b>
-                Done in phase {use.phase}, and you can try it in preview {preview.version}
+                Supported in {use.release} ({RELEASES[use.index].horizon})
               </b>
               <p>{use.why}</p>
             </div>
             <ol>
-              {PHASES.map((phase, i) => {
-                const needed = needs(use.phase, i);
-                const color = needed ? RAMP[(i + 2) % RAMP.length] : '#ffffff30';
+              {RELEASES.map((release, i) => {
+                const included = i <= use.index;
+                const color = included ? RAMP[(i * 2 + 2) % RAMP.length] : '#ffffff30';
                 return (
                   <li
-                    key={phase.name}
-                    className={needed ? 'in' : undefined}
+                    key={release.id}
+                    className={included ? 'in' : undefined}
                     style={{ '--c': color } as CSSProperties}
                   >
-                    <span>{phase.name}</span>
-                    <small>
-                      {!needed ? '' : i === 0 ? 'Done' : i === 1 ? 'In progress' : 'Needed'}
-                    </small>
+                    <span>{release.name}</span>
+                    <small>{included ? release.horizon : ''}</small>
                   </li>
                 );
               })}

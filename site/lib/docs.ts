@@ -4,7 +4,7 @@ import type { Group } from '@/themes/lotaki/plugin';
 export const GROUPS: Group[] = [
   {
     name: 'Queries and agents',
-    about: 'What you and your agents would type, and what comes back.',
+    about: 'How you and your AI agents query, write, and recall data from Lotaki.',
     color: '#86d3c6',
     sheets: ['#17607a', '#2a93a3', '#4fb0b0', '#7cc9bd'],
     pages: [
@@ -30,7 +30,7 @@ export const GROUPS: Group[] = [
   },
   {
     name: 'The exact rules',
-    about: 'What the code has to follow to the letter, once somebody writes it.',
+    about: 'Exact specifications for storage keys, binary formats, plugins, and query languages.',
     color: '#a9c274',
     sheets: ['#d5dfa4', '#a9c274', '#7ea55c', '#4f7f4c'],
     pages: [
@@ -44,7 +44,7 @@ export const GROUPS: Group[] = [
   },
   {
     name: 'The plan',
-    about: 'What gets built when, and how anyone can tell it works.',
+    about: 'Engineering roadmap, phase verification gates, and edge-case coverage.',
     color: '#ee7d52',
     sheets: ['#ee7d52', '#d9503f', '#c23b43', '#a22a43'],
     pages: [
@@ -69,7 +69,7 @@ export const GROUPS: Group[] = [
   {
     name: 'Prototypes',
     label: 'Test results',
-    about: 'Throwaway code, written to answer one question each.',
+    about: 'Engineering spikes and benchmarks backing each core storage and query choice.',
     color: '#7fa8d6',
     sheets: ['#33306b', '#2b4a78', '#1d5872', '#123a4d'],
     pages: [

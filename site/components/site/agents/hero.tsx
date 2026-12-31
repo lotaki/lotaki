@@ -26,11 +26,11 @@ export function AgentsHero() {
   };
   return (
     <Hero
-      title="An agent gets a name, a boss and a memory."
-      lead="Lotaki treats it as a user, so you can see what it read, what it believed and what it changed."
+      title="Agents you can trust."
+      lead="Scoped access, cited memory, and instant undo."
       action={
-        <Link className="btn go" href="/how-it-works">
-          See how it&apos;ll work
+        <Link className="btn go" href="#saw">
+          Inspect a run
         </Link>
       }
       picture={picture}

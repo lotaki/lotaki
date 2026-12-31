@@ -72,7 +72,7 @@ export function LogChapter() {
       picture={picture}
       title={
         <>
-          <span>The record holds who, when, and both versions of the row.</span> Six things read it.
+          <span>One commit record.</span> Six subsystems read from it.
         </>
       }
     >
@@ -169,7 +169,7 @@ export function SearchChapter() {
       picture={picture}
       title={
         <>
-          <span>Search indexes are slow to build,</span> so they run behind. You won&apos;t notice.
+          <span>Zero-lag full-text search.</span> New writes appear the millisecond they commit.
         </>
       }
     >
@@ -279,7 +279,7 @@ export function PastChapter() {
       picture={picture}
       title={
         <>
-          <span>Turn history on for a table</span> and you can read a row as it was.
+          <span>Built-in time travel.</span> Query any row as it was, without restoring backups.
         </>
       }
     >

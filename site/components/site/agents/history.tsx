@@ -46,8 +46,7 @@ export function SawChapter() {
       picture={picture}
       title={
         <>
-          <span>Every run keeps two lists.</span> One is what it changed, and the other is what it
-          read.
+          <span>Full audit trail on every run.</span> See every row an agent read and changed.
         </>
       }
     >
@@ -145,8 +144,7 @@ export function MemoryChapter() {
       picture={picture}
       title={
         <>
-          <span>It learns something new about a customer.</span> The old belief is kept, marked as
-          replaced.
+          <span>Versioned agent memory.</span> New facts replace old ones without erasing history.
         </>
       }
     >
@@ -259,7 +257,7 @@ export function ProposeChapter() {
       picture={picture}
       title={
         <>
-          <span>It works in a private copy.</span> You approve exactly what you were shown.
+          <span>Work in a private branch.</span> Approve the exact diff before it hits live data.
         </>
       }
     >

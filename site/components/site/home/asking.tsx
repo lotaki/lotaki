@@ -112,13 +112,13 @@ export function QueryChapter() {
       picture={picture}
       title={
         <>
-          <span>Write the query once,</span> then decide what you want back.
+          <span>Write the query once.</span> Run it live, counted, or explained.
         </>
       }
     >
       <p className="mu">
-        Search, related rows and live data are all steps in the same query, and because the query
-        has types, a misspelled column or a forgotten tenant won&apos;t compile.
+        Filters, full-text search, joins, and live subscriptions live in one typed pipeline, so a
+        misspelled column or missing tenant fails at compile time.
       </p>
       <div className="two">
         <Segmented
@@ -256,13 +256,13 @@ export function AgentsChapter() {
       picture={picture}
       title={
         <>
-          <span>Tell an agent what it may touch.</span> The database holds it to that.
+          <span>Guardrails in the database,</span> not in a fragile prompt.
         </>
       }
     >
       <p className="mu">
-        An agent acts for a person, so it gets that person&apos;s access at most, and usually less.
-        Writing is off until you allow it, one table at a time.
+        Every agent runs on behalf of a real user and inherits a strict subset of their rights.
+        Write access stays off until you grant it table by table.
       </p>
       <div className="two">
         <div className="flu">
@@ -360,13 +360,13 @@ export function RecallChapter() {
       picture={picture}
       title={
         <>
-          <span>Context for your model,</span> with the row behind each piece.
+          <span>Token-budgeted LLM context,</span> with a citation on every row.
         </>
       }
     >
       <p className="mu">
-        Recall finds what a question needs, then packs the best of it into the token budget you give
-        it.
+        Hybrid recall combines full-text, vectors, and graph links, then packs the highest-signal
+        rows into your exact token budget after enforcing permissions.
       </p>
       <div className="two">
         <div className="flu">

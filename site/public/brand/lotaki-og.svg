@@ -20,11 +20,11 @@
   <text x="180" y="145" fill="#f2efe7" font-family="Instrument Sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="48" font-weight="600" letter-spacing="-0.03em">Lotaki</text>
 
   <!-- Main headline -->
-  <text x="88" y="310" fill="#f2efe7" font-family="Instrument Sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="60" font-weight="600" letter-spacing="-0.035em">Your data, and</text>
-  <text x="88" y="382" fill="#f2efe7" font-family="Instrument Sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="60" font-weight="600" letter-spacing="-0.035em">how it got there.</text>
+  <text x="88" y="310" fill="#f2efe7" font-family="Instrument Sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="60" font-weight="600" letter-spacing="-0.035em">The database</text>
+  <text x="88" y="382" fill="#f2efe7" font-family="Instrument Sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="60" font-weight="600" letter-spacing="-0.035em">for AI apps.</text>
 
   <!-- Subheadline -->
-  <text x="88" y="452" fill="#b7b3a8" font-family="Instrument Sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="26" font-weight="400">A database written in Rust for people and AI agents.</text>
+  <text x="88" y="452" fill="#b7b3a8" font-family="Instrument Sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="26" font-weight="400">Store, search, branch, and undo in one Rust engine.</text>
 
   <!-- Footer tag -->
   <text x="88" y="544" fill="#7cc9bd" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" font-weight="500">ROWS  /  LOG  /  SEARCH  /  VECTORS  /  BRANCHES  /  AGENTS</text>

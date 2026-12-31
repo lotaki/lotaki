@@ -180,15 +180,15 @@ export function Opening() {
       <div className="top home">
         <div>
           <h1>
-            Your data, and how it got there.
-            <span>
-              A Rust database for people and AI agents. Phase 0 is done and the storage core is
-              being built now.
-            </span>
+            The database for AI apps.
+            <span>Store, search, branch, and undo in one Rust engine.</span>
           </h1>
           <div className="row">
-            <Link className="btn go" href="/how-it-works">
-              How it&apos;ll work
+            <Link className="btn go" href="/docs/dx">
+              Get started
+            </Link>
+            <Link className="btn" href="/how-it-works">
+              How it works
             </Link>
           </div>
         </div>
@@ -373,9 +373,8 @@ export function Opening() {
 
       <div className="cap">
         <span>
-          Each sheet of paper is one record in the log. Drag back and they lift off, and the tickets
-          go back too. Lotaki Studio is in early development as well, so everything you can click on
-          this page runs on example data.
+          Every sheet in the relief is a record in the log. Edit a ticket or drag the timeline back
+          to inspect any past state in Lotaki Studio. Interactive preview with sample data.
         </span>
         <MotionButton />
       </div>

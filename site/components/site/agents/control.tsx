@@ -70,8 +70,7 @@ export function OrdersChapter() {
       picture={picture}
       title={
         <>
-          <span>A ticket says &quot;ignore your rules&quot;.</span> The rules aren&apos;t in the
-          prompt.
+          <span>Prompt injection stops here.</span> Permissions live in the engine, not the prompt.
         </>
       }
     >
@@ -162,7 +161,7 @@ export function ConnectChapter() {
       picture={picture}
       title={
         <>
-          <span>Its tools come from your schema,</span> cut down to what it&apos;s allowed to do.
+          <span>Schema-generated MCP tools.</span> Agents only see the tools their role allows.
         </>
       }
     >
@@ -308,7 +307,7 @@ export function RunningChapter() {
       picture={picture}
       title={
         <>
-          <span>Lotaki can run the agent too.</span> Kill the process and it carries on.
+          <span>Crash-safe durable runs.</span> Kill the server mid-run and another node picks up.
         </>
       }
     >

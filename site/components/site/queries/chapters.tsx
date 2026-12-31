@@ -2,48 +2,47 @@
 
 import { useState, type ReactNode } from 'react';
 import { Icon } from '../icon';
-import { RED, SUN, TEAL } from '../paper/colors';
+import { RAMP, RED, SUN, TEAL } from '../paper/colors';
 import { pile, type Picture } from '../paper/types';
 import { Chapter } from '../story';
-import { Cells, Code, Options, type Tone } from '../ui';
+import { Cells, Code, Options, Segmented, type Tone } from '../ui';
 
 /* ---------- four ways to ask ---------- */
 
 const WAYS = [
   {
-    name: 'Query builder',
-    where: 'App code',
-    what: 'Rust or TypeScript. Everything is type checked, so a wrong column or the wrong kind of ID is caught before you run it.',
+    name: 'Typed SDKs',
+    where: 'Rust, TS, Python, Go',
+    what: 'Schema-generated clients for Rust, TypeScript, Python, and Go catch wrong columns or mismatched IDs before your code runs, with native .live() streams.',
     color: SUN[0],
   },
   {
-    name: 'DQL',
-    where: 'Reports, agents',
-    what: 'A text language that DQL users already know, with new steps for search, vectors, relationships and history.',
+    name: 'DQL pipelines',
+    where: 'Analytics, agents',
+    what: 'A composable pipe language with 40+ streaming steps and DTL expressions for hybrid search, time series, graph walks, and safe bulk writes.',
     color: SUN[3],
   },
   {
-    name: 'SQL',
-    where: 'After 1.0',
-    what: 'For existing tools, and for people who already know it.',
+    name: 'SQL & Postgres wire',
+    where: 'BI tools (v1.2)',
+    what: 'Standard SQL reads and writes plus Postgres wire protocol support so Metabase, Grafana, Tableau, and psql plug directly into Lotaki.',
     color: RED[1],
   },
   {
     name: 'JSON over HTTP',
     where: 'Any language',
-    what: 'The same query as a document, for everything that has no client library yet.',
+    what: 'The exact same query plan as a JSON document for scripts, edge workers, and any language without a dedicated SDK.',
     color: '#33306b',
   },
 ];
 const SQL = 2;
 
 export function WaysChapter() {
-  const [way, setWay] = useState(1);
+  const [way, setWay] = useState(0);
   const picture: Picture = {
     view: { seed: 22 },
     sheets: [
       ...pile(5, (i) => ({ c: TEAL[i + 1] }), 0.4),
-      // the one that's paper goes last, so no outline is drawn over it
       ...WAYS.map((w, i) => ({
         id: 9 + i,
         t: 0.5 + i * 0.09,
@@ -53,8 +52,8 @@ export function WaysChapter() {
     ],
     caption:
       way === SQL
-        ? "Its sheet is only an outline, because it isn't in 1.0."
-        : 'Whichever way you ask, it lands on the same plan.',
+        ? 'SQL and Postgres wire compatibility arrive in v1.2, compiling to the exact same plan.'
+        : 'Whichever interface you choose, it compiles to the exact same checked query plan.',
   };
   return (
     <Chapter
@@ -62,7 +61,8 @@ export function WaysChapter() {
       picture={picture}
       title={
         <>
-          <span>Your app, your reports and your agents</span> all end up with the same plan.
+          <span>Four interfaces. One checked plan.</span> Apps, BI tools, and agents obey the same
+          rules.
         </>
       }
     >
@@ -76,19 +76,266 @@ export function WaysChapter() {
         <div>
           <p role="status">{WAYS[way].what}</p>
           <ul className="ticks">
-            {['Customers kept apart', 'Access rules', 'Limits', 'Live updates'].map((name) => (
-              <li key={name}>
-                <Icon name="check" />
-                {name}
-              </li>
-            ))}
+            {['Tenant isolation', 'Row & column rules', 'Row & time limits', 'Live subscriptions'].map(
+              (name) => (
+                <li key={name}>
+                  <Icon name="check" />
+                  {name}
+                </li>
+              ),
+            )}
           </ul>
         </div>
       </div>
       <p className="mu">
-        The plan is what gets checked, so no language can skip a rule. One test suite asks the same
-        questions through each and compares the answers.
+        Every language lowers into one checked internal plan before touching storage, so no client
+        or dialect can bypass a tenant boundary or permission rule.
       </p>
+    </Chapter>
+  );
+}
+
+/* ---------- what DQL pipelines do and their use cases ---------- */
+
+const PIPELINES: {
+  name: string;
+  useCase: string;
+  code: string;
+  why: string;
+}[] = [
+  {
+    name: 'Hybrid search & triage',
+    useCase: 'Support & RAG',
+    code: `<b>source</b> ticket
+| <b>where</b> status == "open"
+| <b>match</b> text for $q as text_score
+| <b>near</b> embedding to $vec as vec_score
+| <b>with</b> customer
+| <b>sort</b> text_score desc
+| <b>limit</b> 10`,
+    why: 'Combines structured filters, full-text search, vector similarity, and customer joins in one streaming pass with zero external sync.',
+  },
+  {
+    name: 'Time-series SLA rollups',
+    useCase: 'Observability',
+    code: `<b>source</b> events
+| <b>where</b> level == "ERROR"
+| <b>timeBucket</b> ts every "15m"
+| <b>groupBy</b> host
+| <b>aggregate</b> count(*) as errors,
+    percentile(latency, 95) as p95
+| <b>sort</b> p95 desc`,
+    why: 'Buckets raw events and computes exact p95 latencies inside Lotaki using streaming aggregations that spill to disk on huge tables.',
+  },
+  {
+    name: 'Point-in-time audits',
+    useCase: 'Finance & ledger',
+    code: `<b>source</b> invoice
+| <b>asOf</b> $quarter_end
+| <b>where</b> \`balance > 0\`
+| <b>groupBy</b> region
+| <b>aggregate</b> sum(balance) as owed`,
+    why: 'Replays an entire analytical pipeline against an exact historical timestamp, with type-checked DTL expressions inside backticks.',
+  },
+  {
+    name: 'Graph blast radius',
+    useCase: 'Dependencies',
+    code: `<b>walk</b> depends_on from service($id)
+| <b>where</b> env == "prod"
+| <b>with</b> owner
+| <b>window</b> rank() over (
+    partition by tier
+    order by risk desc
+  )`,
+    why: 'Traverses bidirectional relationships, attaches owning teams, and ranks downstream impact in one composable pipeline.',
+  },
+];
+
+export function PipelinesChapter() {
+  const [picked, setPicked] = useState(0);
+  const pipe = PIPELINES[picked];
+  const picture: Picture = {
+    view: { seed: 26, x: 0.44, rx: 0.4, y: 0.52, ry: 0.4 },
+    sheets: [
+      ...pile(4, (i) => ({ c: TEAL[i + 1] }), 0.36),
+      ...PIPELINES.map((_, i) => ({
+        id: 20 + i,
+        t: 0.48 + i * 0.1,
+        c: i === picked ? SUN[1] : RAMP[(i + 4) % RAMP.length],
+        ...(i === picked ? { x: 0.28, y: 0.08, lift: 0.18 } : { outline: true }),
+      })),
+    ],
+    caption: `${pipe.name}: steps execute strictly in order, streaming with no row cap.`,
+  };
+
+  return (
+    <Chapter
+      id="pipelines"
+      picture={picture}
+      title={
+        <>
+          <span>Pipelines turn queries into data workflows.</span> 40+ streaming steps with DTL built
+          in.
+        </>
+      }
+    >
+      <div className="two">
+        <Options
+          label="Pipeline use cases"
+          options={PIPELINES.map((p) => ({ name: p.name, note: p.useCase, tone: 'mu' }))}
+          value={picked}
+          onPick={setPicked}
+        />
+        <div className="flu">
+          <Code label="A DQL pipeline" text={pipe.code} />
+          <p className="nt" role="status">
+            {pipe.why}
+          </p>
+        </div>
+      </div>
+      <Cells
+        cells={[
+          [
+            'columns-3',
+            'Streaming, no 100k row cap',
+            'Steps stream row by row and spill large sorts or groups to disk, so analytical pipelines run cleanly over millions of rows.',
+          ],
+          [
+            'braces',
+            '224+ DTL functions, type-checked',
+            'Write backtick expressions for math, exact decimals, regex, JSON, and stats. Lotaki validates column types before running.',
+          ],
+        ]}
+      />
+    </Chapter>
+  );
+}
+
+/* ---------- server functions in TypeScript & Python ---------- */
+
+const FN_LANGS = ['TypeScript', 'Python'] as const;
+const FN_KINDS = ['action (ACID tx)', 'procedure (External APIs)'] as const;
+
+const FN_CODE: Record<string, { code: string; note: string }> = {
+  '0-0': {
+    code: `import { <b>action</b> } from "@lotaki/server";
+
+export const finish = <b>action</b>({
+  writes: { task: ["status"] },
+  run: async (tx, { id }) => {
+    const t = await tx.task.load(id);
+    if (t.status === "done") return false;
+    await tx.task.save(t, { status: "done" });
+    return true;
+  },
+});`,
+    note: 'An action runs inside one ACID transaction, retries cleanly on conflict, declares exact written columns in your schema, and supports dry-run previews.',
+  },
+  '1-0': {
+    code: `from lotaki import Id, <b>action</b>
+from lotaki_app import Task
+
+@<b>action</b>(writes={Task: ["status"]})
+async def finish(tx, id: Id[Task]) -> bool:
+    t = await tx.task.load(id)
+    if t.status == "done":
+        return False
+    await tx.task.save(t, status="done")
+    return True`,
+    note: 'Write tables and transactional actions in pure Python with pip install lotaki. No Rust compiler and no Docker required.',
+  },
+  '0-1': {
+    code: `import { <b>procedure</b> } from "@lotaki/server";
+
+export const refund = <b>procedure</b>({
+  writes: { invoice: ["status"] },
+  run: async (ctx, { id }) => {
+    await stripe.refunds.create({ invoice: id });
+    await ctx.write((tx) =>
+      tx.invoice.overwrite(id, {
+        status: "refunded",
+      }),
+    );
+  },
+});`,
+    note: 'A procedure runs outside calls like Stripe, email, or LLMs once without retrying side effects, commits via idempotent write keys, and asks approval for agents in propose mode.',
+  },
+  '1-1': {
+    code: `from lotaki import Id, <b>procedure</b>
+from lotaki_app import Invoice
+
+@<b>procedure</b>(writes={Invoice: ["status"]})
+async def refund(ctx, id: Id[Invoice]):
+    await stripe.refund(invoice=id)
+    await ctx.write(
+        lambda tx: tx.invoice.overwrite(
+            id, status="refunded"
+        )
+    )`,
+    note: 'Keep existing Python ML, billing, and async libraries right next to Lotaki. Every call inherits the caller’s permissions and never writes undeclared tables.',
+  },
+};
+
+export function FunctionsChapter() {
+  const [lang, setLang] = useState(0);
+  const [kind, setKind] = useState(0);
+  const entry = FN_CODE[`${lang}-${kind}`];
+  const picture: Picture = {
+    view: { seed: 27 },
+    sheets: [
+      ...pile(5, (i) => ({ c: TEAL[i] }), 0.44),
+      { id: 30, t: 0.56, c: lang ? SUN[1] : SUN[0] },
+      { id: 31, t: 0.68, c: kind ? RED[2] : TEAL[5], ...(kind ? { x: 0.2, y: 0.1 } : {}) },
+    ],
+    caption: kind
+      ? 'Procedures isolate external API calls from retriable database transactions.'
+      : 'Actions run inside one atomic transaction with caller-scoped access.',
+  };
+
+  return (
+    <Chapter
+      id="functions"
+      picture={picture}
+      title={
+        <>
+          <span>Server functions in TypeScript and Python.</span> No Rust or Docker needed.
+        </>
+      }
+    >
+      <div className="win">
+        <Segmented
+          className="flat"
+          label="Function language"
+          options={[...FN_LANGS]}
+          value={lang}
+          onPick={setLang}
+        />
+        <Segmented
+          className="flat"
+          label="Function type"
+          options={[...FN_KINDS]}
+          value={kind}
+          onPick={setKind}
+        />
+        <Code label="Server function" text={entry.code} style={{ padding: '20px 22px' }} />
+        <p className="nt" role="status">
+          {entry.note}
+        </p>
+      </div>
+      <Cells
+        cells={[
+          [
+            'shield-check',
+            'Declared writes & caller rights',
+            'Functions run with the caller’s permissions and fail with NotDeclared if code attempts to touch an undeclared column.',
+          ],
+          [
+            'modelcontextprotocol',
+            'Callable from apps, jobs & agents',
+            'Web clients, background reactors, and MCP agents call the exact same typed actions and procedures by name.',
+          ],
+        ]}
+      />
     </Chapter>
   );
 }
@@ -158,7 +405,8 @@ export function ChangeChapter() {
       picture={picture}
       title={
         <>
-          <span>An update with no filter</span> gets sent back.
+          <span>Unsafe writes stop at the parser.</span> An update without a filter never touches
+          production.
         </>
       }
     >
@@ -180,13 +428,13 @@ export function ChangeChapter() {
         cells={[
           [
             'lock',
-            'Saved queries only read',
-            "A saved query says whether it may write, and it can't unless you allow it. Handing one to somebody stays safe.",
+            'Saved queries default to read-only',
+            'A saved query declares whether it may write, so sharing a report or exposing it to an agent never permits accidental mutations.',
           ],
           [
             'shield-check',
-            'Only your own queries',
-            'In production you can accept just the ones that were in your code when you built it.',
+            'Compiled query allowlist',
+            'In production, restrict the server to accept only the exact queries compiled into your application build.',
           ],
         ]}
       />
@@ -237,7 +485,8 @@ export function WrongChapter() {
       picture={picture}
       title={
         <>
-          <span>You&apos;ll misspell a column.</span> The error should fix it for you.
+          <span>Errors that fix themselves.</span> Actionable hints for devs, structured JSON for
+          agents.
         </>
       }
     >
@@ -267,8 +516,8 @@ export function WrongChapter() {
         </div>
       </div>
       <p className="mu">
-        Every error has a code, a place, a reason and a suggestion. An agent gets the same four
-        things as JSON, so it can correct its own query and carry on.
+        Every error returns a code, exact span, reason, and fix suggestion. Agents receive the same
+        four fields as structured JSON so they can correct a bad query without stopping to ask you.
       </p>
     </Chapter>
   );
@@ -333,9 +582,9 @@ export function LiveChapter() {
       title={
         <>
           <span>
-            Put <code>.live()</code> on the end
+            Add <code>.live()</code> to any query.
           </span>{' '}
-          and the answer keeps itself up to date.
+          Every screen stays current automatically.
         </>
       }
     >
@@ -352,20 +601,20 @@ export function LiveChapter() {
       </div>
       <div className="two">
         <div className="flu">
-          <h3 className="hd">React</h3>
+          <h3 className="hd">React &amp; Python</h3>
           <Code
-            label="A live list in React"
+            label="A live list in React and Python"
             text={
-              'const { rows, status } =\n  <b>useLive</b>(tickets);\n\nreturn rows.map(renderTicket);'
+              '<i>// React</i>\nconst { rows } = <b>useLive</b>(tickets);\n\n<i># Python</i>\nasync for diff in tickets.<b>live</b>(): ...'
             }
           />
         </div>
         <div className="flu">
           <h3 className="hd">After a dropped connection</h3>
           <p className="pd">
-            The client sends back a sealed token with its place in the log, the query and what the
-            person may see. Simple queries carry on from there, and anything else gets a fresh
-            answer.
+            The client sends back a sealed resume token carrying its log position, query hash, and
+            access fingerprint. Simple queries catch up cleanly from there, while complex ones send
+            a fresh snapshot.
           </p>
         </div>
       </div>

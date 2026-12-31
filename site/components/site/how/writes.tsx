@@ -88,7 +88,7 @@ export function ClashChapter() {
       picture={picture}
       title={
         <>
-          <span>Two people save the same ticket.</span> Nobody&apos;s work disappears.
+          <span>Two people edit the same row.</span> Neither edit disappears.
         </>
       }
     >
@@ -175,7 +175,7 @@ export function SafetyChapter() {
       picture={picture}
       title={
         <>
-          <span>You decide how safe a write is.</span> Then something goes wrong.
+          <span>Pick your durability guarantee.</span> See what survives a crash.
         </>
       }
     >

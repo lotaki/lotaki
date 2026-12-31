@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { githubUrl } from '@/lib/shared';
 import { Mark } from './icon';
-import { PAGES } from './pages';
+import { PLATFORM_PAGES } from './pages';
 
 export function Footer() {
   return (
@@ -12,23 +12,29 @@ export function Footer() {
             <Mark />
             Lotaki
           </Link>
-          <p className="mu">A Rust database in active development, Apache 2.0</p>
+          <p className="mu">The Rust database for apps and AI agents. Open source under Apache 2.0.</p>
         </div>
         <div>
-          <h2>Lotaki</h2>
+          <h2>Platform</h2>
           <ul>
-            {PAGES.map(([href, name]) => (
+            {PLATFORM_PAGES.map(([href, name]) => (
               <li key={href}>
                 <Link href={href}>{name}</Link>
               </li>
             ))}
+            <li>
+              <Link href="/agents">Agents</Link>
+            </li>
           </ul>
         </div>
         <div>
-          <h2>Project</h2>
+          <h2>Developers</h2>
           <ul>
             <li>
-              <Link href="/plan">The plan</Link>
+              <Link href="/docs">Documentation</Link>
+            </li>
+            <li>
+              <Link href="/plan">Roadmap</Link>
             </li>
             <li>
               <a href={githubUrl}>xraph on GitHub</a>

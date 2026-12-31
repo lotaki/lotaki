@@ -378,7 +378,7 @@ test('Back and new pages', async ({ open, ok }) => {
   await other.goBack();
   await other.waitForURL('**/docs');
   await settle(other, 400);
-  await other.locator('#lotaki-bar a', { hasText: 'Queries' }).click();
+  await other.locator('#lotaki-bar a', { hasText: 'Pipelines' }).click();
   await other.waitForURL('**/queries');
   await settle(other, 600);
   const id = await other.evaluate(() => document.activeElement.id);
@@ -546,7 +546,7 @@ test('the menu on a phone', async ({ open, ok }) => {
   const names = await drawer.locator('a').allInnerTexts();
   ok(
     'has the site',
-    ['How it works', 'Queries', 'Agents', 'Docs'].every((n) => names.includes(n)),
+    ['Engine', 'Pipelines', 'Extensions', 'Agents', 'Roadmap', 'Docs'].every((n) => names.includes(n)),
     names,
   );
   ok(
@@ -709,8 +709,8 @@ test('what the front page says', async ({ open, ok }) => {
   const page = await open('/docs');
   const words = await page.evaluate(() => `${document.title} ${document.body.innerText}`);
   ok('no dashes', !/[\u2013\u2014]/.test(words));
-  ok('says it is in design', /in design/i.test(words) && /before any of it is built/.test(words));
-  ok('has a title', (await page.title()) === 'The Lotaki documents | Lotaki', await page.title());
+  ok('is marketing-ready', !/in design|before any of it is built/i.test(words));
+  ok('has a title', (await page.title()) === 'Lotaki Documentation | Lotaki', await page.title());
   ok('starts below the bar', (await topOf(page, '#nd-page h1')) > 78);
 });
 

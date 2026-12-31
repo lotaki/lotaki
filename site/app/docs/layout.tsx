@@ -15,7 +15,7 @@ export default async function Layout({ children }: LayoutProps<'/docs'>) {
           {appName}
         </>
       }
-      stage="In design"
+      stage="Rust database"
       links={PAGES}
     >
       <PageFocus on="nd-page" />

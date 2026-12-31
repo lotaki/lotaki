@@ -22,8 +22,9 @@ import { LotakiPage } from '@/themes/lotaki/page';
 
 type Props = PageProps<'/docs/[[...slug]]'>;
 
-const FRONT = 'The Lotaki documents';
-const ABOUT = 'The working documents behind Lotaki, a database that is still in design.';
+const FRONT = 'Lotaki Documentation';
+const ABOUT =
+  'Developer guides, architecture references, query languages, AI agent design, and the engineering roadmap for Lotaki.';
 const FIRST = ['dx', 'design', 'project-plan'];
 
 export default async function DocsRoute({ params }: Props) {
@@ -129,8 +130,8 @@ async function Front() {
       footer={{ enabled: false }}
     >
       <LotakiFront
-        title="How Lotaki should work,"
-        lead="written down before any of it is built."
+        title="Lotaki documentation,"
+        lead="architecture, query languages, and engine specs."
         shelves={(await getShelves()).map((shelf) => ({
           ...shelf,
           pages: shelf.pages.map(({ url, data }) => ({

@@ -3,14 +3,15 @@ import Link from 'next/link';
 import { Growing, Profiles } from '@/components/site/how/growing';
 import { HowHero } from '@/components/site/how/hero';
 import { LogChapter, PastChapter, SearchChapter } from '@/components/site/how/log';
+import { ArchitectureChapter, CompareChapter } from '@/components/site/how/structure';
 import { ClashChapter, SafetyChapter } from '@/components/site/how/writes';
-import { Closing, Simulation } from '@/components/site/page-parts';
+import { Closing } from '@/components/site/page-parts';
 import { Story } from '@/components/site/story';
 
 export const metadata: Metadata = {
   title: 'How it works',
   description:
-    'Follow a write from your code to the disk, then see what search, live screens, undo and backups do with it. Lotaki is in active development.',
+    'Inside Lotaki’s five-layer Rust architecture, how it compares to multi-database stacks and managed alternatives, and how one WAL keeps writes, search, and backups in sync.',
 };
 
 export default function HowPage() {
@@ -18,20 +19,23 @@ export default function HowPage() {
     <>
       <div className="in">
         <HowHero />
-        <Simulation />
       </div>
 
       <div className="in">
         <Story
           label="On this page"
           items={[
+            ['architecture', 'Engine layers'],
+            ['compare', 'Vs. alternatives'],
             ['clash', 'Two people, one row'],
-            ['safe', 'How safe a write is'],
+            ['safe', 'Durability'],
             ['log', 'One record'],
-            ['search', 'Search'],
-            ['past', 'The past'],
+            ['search', 'Zero-lag search'],
+            ['past', 'Time travel'],
           ]}
         >
+          <ArchitectureChapter />
+          <CompareChapter />
           <ClashChapter />
           <SafetyChapter />
           <LogChapter />
@@ -43,7 +47,7 @@ export default function HowPage() {
       <div className="band">
         <div className="in">
           <h2 className="say">
-            <span>Start in one folder.</span> Your code stays the same as it grows.
+            <span>Start in one folder.</span> Scale to a cluster without rewriting code.
           </h2>
           <Growing />
           <div className="half">
@@ -98,26 +102,29 @@ export default function HowPage() {
 
       <Closing
         seed={31}
-        title="That's the engine."
-        lead="Asking it questions is the next page."
+        title="Built for durability from byte one."
+        lead="Next, see how one query pipeline handles filters, search, joins, and live streams."
         actions={
           <>
             <Link className="btn" href="/queries">
-              Queries
+              Explore queries
+            </Link>
+            <Link className="btn al" href="/security">
+              Security &amp; isolation
             </Link>
             <Link className="btn al" href="/plan">
-              See the plan
+              Roadmap
             </Link>
           </>
         }
         points={[
           [
-            'What still has to prove itself',
-            "Search that always has the latest write gets a throwaway prototype before anything is built on it. If it's too slow, there's a simpler design to fall back on.",
+            'Consistent by construction',
+            'Full-text, vector, and columnar indexes merge recent uncommitted log entries at read time, so queries always reflect your latest write.',
           ],
           [
-            "What it won't do in 1.0",
-            'One customer is limited to what one commit thread can write. Splitting a huge one over several machines waits for 2.0.',
+            'Scale without rewrites',
+            'Start embedded in one folder, scale across multi-tenant lanes on a single server, and expand to replicas and clusters in v1.1 and v2.0 with the same application code.',
           ],
         ]}
       />
