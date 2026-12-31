@@ -22,7 +22,7 @@ import (
 func TestRowsAsARoundRefuseMistakes(t *testing.T) {
 	leaks := map[string]func(*world){}
 	for way, says := range map[string]string{
-		"a card": "reading a card of another workspace says", "a list": "a list shows", "reading many": "reading many shows", "search": "search shows",
+		"a card": "reading a card of another workspace works", "a list": "a list shows", "reading many": "reading many shows", "search": "search shows",
 		"the graph": "the graph shows", "the vector search": "the vector search shows", "the search for near things": "the search for near things shows",
 		"SQL": "SQL shows", "a live view": "a live view shows",
 	} {

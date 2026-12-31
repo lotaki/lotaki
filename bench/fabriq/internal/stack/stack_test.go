@@ -291,3 +291,36 @@ func TestTogetherStopsWithAFailure(t *testing.T) {
 		t.Errorf("got %v, and the other one ran: %v", err, ran)
 	}
 }
+
+// disk is a Docker that counts what the containers read, or can't.
+type disk map[string]string
+
+func (d disk) Do(a box.Ask) string {
+	text, ok := d[a.Do+" "+a.Name]
+	must.True(ok, "cat: /sys/fs/cgroup/io.stat: No such file or directory")
+	return text
+}
+
+func (disk) Address(string, string) string { return "" }
+
+func TestWhatIsReadFromTheDisk(t *testing.T) {
+	e := Find(disk{"reads totals-postgres": "8:0 rbytes=7 wbytes=9"}, Shape{Form: FormTotals})
+	for engine, want := range map[string]int64{"postgres": 7, "clickhouse": -1, "": -1} {
+		if got, known := e.FromDisk(engine); known != (want >= 0) || known && got != want {
+			t.Errorf("%q read %d, %v, want %d", engine, got, known, want)
+		}
+	}
+}
+
+// each tells about every container that failed, and not just about the last.
+func TestEveryContainerThatFailsIsNamed(t *testing.T) {
+	e := Find(disk{}, Shape{Form: FormFull})
+	err := must.Catch(func() {
+		e.each(func(s box.Spec) { must.True(strings.HasSuffix(s.Name, "redis"), "no %s", s.Name) })
+	})
+	for _, name := range []string{"no full-postgres", "no full-falkordb", "no full-elasticsearch"} {
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%q isn't in %v", name, err)
+		}
+	}
+}

@@ -8,7 +8,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -19,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 
 	"lotaki.dev/bench/fabriq/internal/must"
 )
@@ -95,6 +95,8 @@ func (Docker) Do(ask Ask) string {
 		return docker("logs", "--tail", "30", full(ask.Name))
 	case "usage":
 		return docker("exec", full(ask.Name), "cat", "/sys/fs/cgroup/cpu.stat")
+	case "reads":
+		return docker("exec", full(ask.Name), "cat", "/sys/fs/cgroup/io.stat")
 	case "id":
 		return docker("inspect", "--format", "{{.Id}}", full(ask.Name))
 	case "memory":
@@ -170,8 +172,8 @@ func Bytes(text string) int64 {
 	return int64(must.Get(strconv.ParseFloat(m[1], 64)) * float64(unit))
 }
 
-// Server lets a program inside a container ask for the same things. It
-// listens on this machine only, and every request needs the key.
+// Server lets a program inside a container ask for the same things. Nobody
+// outside this machine can reach it, and every request needs the key.
 type Server struct {
 	URL string
 	Key string
@@ -181,11 +183,28 @@ type Server struct {
 // Figures are asked for through the same door, because only the Mac knows them.
 type Figures map[string]func() float64
 
+// door is where containers can reach this machine, and what they call it. On
+// Linux that's the address that the machine has on their network. Docker Desktop
+// keeps the network in a machine of its own, so that address isn't one of ours,
+// but there is a name that leads here.
+func door() (l net.Listener, name string) {
+	var gateway string
+	_ = must.Catch(func() {
+		gateway = docker("network", "inspect", "--format", "{{(index .IPAM.Config 0).Gateway}}", Prefix+"net")
+	})
+	if net.ParseIP(gateway) != nil {
+		if l, err := net.Listen("tcp", net.JoinHostPort(gateway, "0")); err == nil {
+			return l, gateway
+		}
+	}
+	return must.Get(net.Listen("tcp", "127.0.0.1:0")), "host.docker.internal"
+}
+
 // Serve starts a Server in front of b.
 func Serve(b Boxes, figures Figures) *Server {
-	l := must.Get(net.Listen("tcp", "127.0.0.1:0"))
+	l, name := door()
 	s := &Server{Key: rand.Text()}
-	s.URL = fmt.Sprintf("http://host.docker.internal:%d", l.Addr().(*net.TCPAddr).Port)
+	s.URL = "http://" + net.JoinHostPort(name, strconv.Itoa(l.Addr().(*net.TCPAddr).Port))
 	s.srv = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Key") != s.Key {
 			http.Error(w, "wrong key", http.StatusForbidden)
@@ -268,3 +287,14 @@ func (r Remote) ask(ask Ask) string {
 
 // Address is the container's own name: both sit on the same network.
 func (Remote) Address(name, port string) string { return net.JoinHostPort(full(name), port) }
+
+// Hold makes sure that only one run measures at a time, and that nothing takes
+// its containers away. The lock is gone when the program ends, however it ends.
+func Hold(why string) (release func()) {
+	f := must.Get(os.OpenFile(filepath.Join(os.TempDir(), "lotaki-bench-fabriq-lock"), os.O_CREATE|os.O_RDWR, 0o600))
+	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		_ = f.Close()
+		must.True(false, "a run is measuring at this moment. %s", why)
+	}
+	return func() { _ = f.Close() }
+}

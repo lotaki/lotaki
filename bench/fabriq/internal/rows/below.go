@@ -23,6 +23,7 @@ type below interface {
 	comments(ids []string) map[string]stack.Comment
 	marked(mark string) (rows, workspaces int64)
 	stored() int64                                 // how many new readings there are
+	lastBatch() int64                              // the number of the latest batch among them
 	between(from, to int64) (readings, good int64) // of the batches after from, up to to
 	skip()                                         // drops the backlog of the relay and the projections
 }
@@ -76,6 +77,11 @@ func (p tables) marked(mark string) (rows, workspaces int64) {
 
 func (p tables) stored() int64 {
 	return p.e.Count(p.ctx, `SELECT count(*) FROM tag_readings WHERE tag_id LIKE 'news%'`)
+}
+
+func (p tables) lastBatch() int64 {
+	return p.e.Count(p.ctx, `SELECT coalesce((extract(epoch FROM max(time))::bigint - $1) / 10, 0) FROM tag_readings WHERE tag_id LIKE 'news%'`,
+		firstReading().Unix())
 }
 
 // between works out for each reading what readings gave it: ten of each sensor

@@ -298,7 +298,7 @@ func (e *Engines) folders(ctx context.Context, s data.Size) {
 // the cards of one site, and the shares.
 func (e *Engines) access(ctx context.Context, s data.Size) {
 	store, done := e.warden(ctx, e.Owner())
-	defer done()
+	defer must.After(done)
 	tenant := data.Tenant(0)
 	give := func(slug, person string) id.RoleID {
 		r := id.NewRoleID()
@@ -336,7 +336,7 @@ func (e *Engines) access(ctx context.Context, s data.Size) {
 // checkpoint, so nothing here has to wait for the disk.
 func (e *Engines) project(ctx context.Context, s data.Size) {
 	f := e.Open(ctx, Want{Settings: []string{"synchronous_commit=off"}})
-	defer f.Close()
+	defer must.After(f.Close)
 	graph := must.Get(f.Stores.GraphRebuilder(f.Reg))
 	search := must.Get(f.Stores.SearchRebuilder(f.Reg))
 	type job struct {

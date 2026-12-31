@@ -21,7 +21,7 @@ func TestReview2TwoRunsInOneFile(t *testing.T) {
 	both.Write(file("run-1-try", &try, small, false).Bytes()) // and it was stopped
 	both.Write(file("run-2", &good, rows, true).Bytes())
 	got, missing := text(&both)
-	if strings.Contains(got, "tried pg 1 rounds") {
+	if strings.Contains(got, "tried pg 5 rounds") {
 		t.Errorf("a stopped try-out at the small size on the host has numbers, and missing is %q:\n%s", missing, got)
 	}
 }

@@ -220,10 +220,23 @@ func TestOtherWrongAnswersAreNoticed(t *testing.T) {
 		"a hidden card": func() { allAllowed("x", []string{"a", "b"}, func(id string) bool { return id == "a" }) },
 	})
 	refuses(t, "Warden", func() { nothingRemembered(0) }, map[string]func(){"a remembered answer": func() { nothingRemembered(1) }})
-	var none, some atomic.Int64
-	some.Store(1)
-	refuses(t, "views", func() { checkViews(&none, 5) }, map[string]func(){"a wrong one": func() { checkViews(&some, 5) }})
-	refuses(t, "a page", func() { checkPage(`{"text":"aaa"}`, "aaa") }, map[string]func(){"a lost edit": func() { checkPage(`{"text":"aa"}`, "aaa") }})
+	fine, broken := make([]error, 5), []error{nil, errBroken}
+	refuses(t, "views", func() { checkViews(0, fine) }, map[string]func(){
+		"a wrong one": func() { checkViews(1, fine) },
+	})
+	if err := must.Catch(func() { checkViews(1, broken) }); must.Of(err) != must.Wrong || !errors.Is(err, errBroken) {
+		t.Errorf("a wrong view next to a broken one is %q: %v", must.Of(err), err)
+	}
+	if err := must.Catch(func() { checkViews(0, broken) }); must.Of(err) != must.Broke || !errors.Is(err, errBroken) {
+		t.Errorf("a broken view is %q: %v", must.Of(err), err)
+	}
+	const twice = alphabet + alphabet
+	refuses(t, "a page", func() { checkPage("", 0, 1); checkPage(twice+"abc"+"abcd"+"a", 60, 4) }, map[string]func(){
+		"a lost edit": func() { checkPage(twice, 53, 4) }, "one edit too many": func() { checkPage(twice, 51, 4) },
+		"two letters the wrong way around": func() { checkPage("abdc", 4, 4) }, "a text from back to front": func() { checkPage("cba", 3, 4) },
+		"another letter first": func() { checkPage("bcd", 3, 4) }, "a letter that nobody typed": func() { checkPage("ab?", 3, 4) },
+		"more pieces than people": func() { checkPage("abababab", 8, 3) },
+	})
 	refuses(t, "one thing", func() { only("x", []string{"a"}, "a") }, map[string]func(){
 		"another": func() { only("x", []string{"b"}, "a") }, "two": func() { only("x", []string{"a", "b"}, "a") }, "nothing": func() { only("x", nil, "a") },
 	})
@@ -530,15 +543,15 @@ func TestTimedCountsThroughTheRow(t *testing.T) {
 	}
 }
 
-// At the small size a row comes back to the same cards after 25 of them, and
-// each time they have to go somewhere else.
+// At the small size a row soon comes back to the same cards, and each time they
+// have to go somewhere else.
 func TestCardsThatComeAroundAgain(t *testing.T) {
 	e := small()
 	changed := map[string]state{}
 	from := int64(data.CardsPerBoard) * 1024 // no card is behind that
 	again := 0
-	for n := range int64(200) {
-		c := e.ownCard(0, 2*n)
+	for n := range int64(e.others()) + 200 {
+		c := e.othersCard(n)
 		now, ok := changed[c.ID]
 		if ok {
 			again++
@@ -554,7 +567,7 @@ func TestCardsThatComeAroundAgain(t *testing.T) {
 		}
 		changed[c.ID] = next
 	}
-	if again < 100 {
+	if again != 200 {
 		t.Errorf("only %d cards were changed twice", again)
 	}
 	for _, s := range []data.Size{data.Small, data.Middle, data.Full} {

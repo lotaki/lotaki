@@ -45,7 +45,7 @@ func writes() []Case {
 // still last five seconds and more, see longEnough.
 const (
 	mostMoves = 20_000
-	mostSeen  = 2_000
+	mostSeen  = 10_000
 )
 
 // remark is comment n of a workspace: on another card each time, by one of its
@@ -126,22 +126,22 @@ func write(tenants int) func(*Env) Work {
 }
 
 func checkNew(r command.Result) {
-	must.True(r.Version == 1 && r.AggID != "", "the new row has version %d", r.Version)
+	must.Right(r.Version == 1 && r.AggID != "", "the new row has version %d", r.Version)
 }
 
 // checkRemarks compares every comment that was sent with the one in the table:
 // the workspace, the card, the author, the text and the time.
 func checkRemarks(sent, table map[string]stack.Comment) {
 	for id, want := range sent {
-		must.True(table[id] == want, "%s was sent as %+v and the table has %+v", id, want, table[id])
+		must.Right(table[id] == want, "%s was sent as %+v and the table has %+v", id, want, table[id])
 	}
 }
 
 // checkWritten compares the rows in the table with the ones that fabriq said
 // it wrote, and the workspaces they are in with the ones that were meant.
 func checkWritten(n int64, good *atomic.Int64, in int64, workspaces int) {
-	must.True(n == good.Load(), "%d rows were written and %d are there", good.Load(), n)
-	must.True(in == min(int64(workspaces), n), "the rows are in %d workspaces instead of %d", in, workspaces)
+	must.Right(n == good.Load(), "%d rows were written and %d are there", good.Load(), n)
+	must.Right(in == min(int64(workspaces), n), "the rows are in %d workspaces instead of %d", in, workspaces)
 }
 
 // othersCard goes through all cards outside workspace 0 and only then repeats
@@ -203,7 +203,7 @@ func (s *noted[T]) take() map[string]T {
 func inTable(made map[string]step, table map[string]state, changed func(step) error) {
 	for id, s := range made {
 		must.True(s.before.Lane != "", "nobody looked up what %s was before it was changed: %+v", id, s.before)
-		must.True(table[id] == s.after, "%s was changed to %+v and the table has %+v", id, s.after, table[id])
+		must.Right(table[id] == s.after, "%s was changed to %+v and the table has %+v", id, s.after, table[id])
 		must.Do(changed(s))
 	}
 }
@@ -277,7 +277,7 @@ func moved(now state, from, n int64) state {
 // movedPlace says no when a card is still in its lane or at its place.
 func movedPlace(s step) error {
 	if s.before.Lane == s.after.Lane || s.before.Position == s.after.Position {
-		return fmt.Errorf("the card didn't change place: %+v and then %+v", s.before, s.after)
+		return must.Error(must.Wrong, "the card didn't change place: %+v and then %+v", s.before, s.after)
 	}
 	return nil
 }
@@ -300,7 +300,7 @@ func move(e *Env) Work {
 		}, func(it changing) (command.Result, error) {
 			return e.F.Exec(it.ctx, it.command)
 		}, func(it changing, r command.Result) {
-			must.True(r.Version > 1, "the moved card has version %d", r.Version)
+			must.Right(r.Version > 1, "the moved card has version %d", r.Version)
 			cards.made.add(it.card.ID, step{it.now, it.to})
 		}),
 		Rest: func() {
@@ -340,20 +340,21 @@ func changedAll(s step) error {
 		"due": s.before.Due == s.after.Due, "blocked_by": s.before.BlockedBy == s.after.BlockedBy,
 	} {
 		if same {
-			return fmt.Errorf("%s didn't change, so its index had nothing to do: %+v", column, s.after)
+			return must.Error(must.Wrong, "%s didn't change, so its index had nothing to do: %+v", column, s.after)
 		}
 	}
 	return nil
 }
 
-// seen changes a card in a way that touches all five indexes, the search
-// index, the graph and the vector, and waits until each of them shows it. The
-// vector is written on its own, since fabriq's commands don't carry one.
+// seen changes a card in a way that touches all five indexes, the search index
+// and the vector, and waits until all of them can be read. The vector is
+// written on its own, since fabriq's commands don't carry one. The change goes
+// to the graph too. That is checked, but the row doesn't name it, so waiting
+// for it isn't in the time.
 func seen(e *Env) Work {
 	cards := repo[stack.Card](e)
-	// Every second one of its own cards, so each comes up once in a half.
-	most := min(mostSeen, int64(e.others()/64/2))
-	changed := e.changes(func(n int64) data.Card { return e.ownCard(0, 2*n) }, most)
+	most := min(mostSeen, int64(e.others()))
+	changed := e.changes(e.othersCard, most)
 	return Work{Most: most, Op: clocked(func(*measure.Call) changing {
 		it := changed.take()
 		it.to = e.reindexed(it.card, it.now, changed.from, it.n)
@@ -366,19 +367,19 @@ func seen(e *Env) Work {
 	}, func(it changing) (command.Result, error) {
 		id := it.card.ID
 		r, err := e.F.Exec(it.ctx, it.command)
-		must.Do(err)
+		answered(err)
 		must.Do(e.F.Vector().Upsert(it.ctx, "card", id, it.vector, map[string]any{"site": it.card.Site, "kind": it.card.Kind}))
-		e.F.Seen(it.ctx, "graph", "card", id, r.Version)
 		e.F.Seen(it.ctx, "search", "card", id, r.Version)
 		return r, nil
-	}, func(it changing, _ command.Result) {
+	}, func(it changing, r command.Result) {
 		id := it.card.ID
 		changed.made.add(id, step{it.now, it.to})
 		found := must.Get(cards.Search(it.ctx, it.word, 5))
 		only("search", cardIDs(found), id)
-		must.True(found[0].Title == it.word, "%s should be called %q and is called %q", id, it.word, found[0].Title)
+		must.Right(found[0].Title == it.word, "%s should be called %q and is called %q", id, it.word, found[0].Title)
+		e.F.Seen(it.ctx, "graph", "card", id, r.Version)
 		waits := cardIDs(must.Get(cards.Traverse(it.ctx, `MATCH (c:Card {id: $id})<-[:BLOCKED_BY]-(m:Card) RETURN m.id`, map[string]any{"id": it.to.BlockedBy})))
-		must.True(slices.Contains(waits, id), "the graph has %v", waits)
+		must.Right(slices.Contains(waits, id), "the graph has %v", waits)
 		var like []query.VectorMatch
 		must.Do(e.F.Vector().Similar(it.ctx, query.VectorQuery{Entity: "card", Embedding: it.vector, K: 1}, &like))
 		only("the vector search", matched(like), id)
@@ -387,7 +388,7 @@ func seen(e *Env) Work {
 
 // only stops when an answer isn't exactly one thing.
 func only(what string, got []string, want string) {
-	must.True(slices.Equal(got, []string{want}), "%s finds %v and should find %s", what, got, want)
+	must.Right(slices.Equal(got, []string{want}), "%s finds %v and should find %s", what, got, want)
 }
 
 // matched lists the IDs that a vector search found.
@@ -405,7 +406,9 @@ func behind(e *Env) Work {
 	burst := min(2_000, moves.Most)
 	return Work{Rest: moves.Rest, Once: func() map[string]float64 {
 		round := measure.Closed(e.Ctx, 64, time.Hour, burst, moves.Op)
-		must.True(round.Failed == 0, "%d writes failed: %s", round.Failed, round.FirstFail)
+		if round.Failed > 0 {
+			must.Stop(round.Kind, "%d writes failed, the first with: %s", round.Failed, round.FirstFail)
+		}
 		start := time.Now()
 		e.caughtUp()
 		after := time.Since(start)

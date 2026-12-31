@@ -39,9 +39,10 @@ func named(t *testing.T, id string) Case {
 
 // finish runs a row again when it couldn't keep up. A machine that is busy with
 // other things may do that to any row, and it isn't what these tests are about.
+// A change that never arrives isn't tried again.
 func finish(e *Env, c Case) (row result.Row, rounds []result.Round) {
 	for range 20 {
-		if row, rounds = run(e, c); !row.Slow {
+		if row, rounds = run(e, c); !strings.Contains(row.Wrong, "it couldn't keep up: ") {
 			break
 		}
 	}
@@ -61,6 +62,17 @@ func TestAMistakeLeavesTheRowWithoutANumber(t *testing.T) {
 		}
 	}
 	other := func(change func(*livequery.LiveDelta)) func(*world) { return func(w *world) { w.delta = change } }
+	oneView := func(which int) func(*world) { // the one that opens as number which
+		return func(w *world) {
+			n := 0
+			w.snapshot = func(r []livequery.Row) []livequery.Row {
+				if n++; n == which {
+					return r[1:]
+				}
+				return r
+			}
+		}
+	}
 	row := func(change func(map[string]any)) func(*world) {
 		return other(func(d *livequery.LiveDelta) {
 			var c map[string]any
@@ -80,7 +92,18 @@ func TestAMistakeLeavesTheRowWithoutANumber(t *testing.T) {
 			"the person changes too": column("assignee", "m0000"), "the site changes too": column("site", "x"), "the date changes too": column("due", int64(1)),
 		},
 		"move/64": {"the lane stays": column("lane", "todo")},
-		"behind":  {"the lane stays": column("lane", "todo")},
+		"behind": {
+			"the lane stays": column("lane", "todo"),
+			"some writes fail": func(w *world) {
+				n := 0
+				w.broken = func() error {
+					if n++; n%100 == 0 {
+						return errBroken
+					}
+					return nil
+				}
+			},
+		},
 		"seen": {
 			"the lane is another": column("lane", "nowhere"), "the place is another": column("position", int64(1)), "the person is another": column("assignee", "x"),
 			"the date is another":       column("due", int64(1)),
@@ -155,8 +178,15 @@ func TestAMistakeLeavesTheRowWithoutANumber(t *testing.T) {
 				}
 			},
 			"a view in another order": func(w *world) { w.snapshot = func(r []livequery.Row) []livequery.Row { slices.Reverse(r); return r } },
-			"an empty view":           func(w *world) { w.snapshot = func([]livequery.Row) []livequery.Row { return nil } },
-			"another person":          row(func(c map[string]any) { c["assignee"] = "x" }),
+			// Two lies each, since the views open in any order. A check that looks at
+			// only one of them can notice one lie at most.
+			"the first view is wrong":          oneView(1),
+			"the second view is wrong":         oneView(2),
+			"the first one never hears of it":  func(w *world) { w.deaf = func(view int) bool { return view == 0 } },
+			"the second one never hears of it": func(w *world) { w.deaf = func(view int) bool { return view == 1 } },
+			"nobody can look":                  func(w *world) { w.opening = errBroken },
+			"an empty view":                    func(w *world) { w.snapshot = func([]livequery.Row) []livequery.Row { return nil } },
+			"another person":                   row(func(c map[string]any) { c["assignee"] = "x" }),
 		},
 		"list/1": {
 			"a wrong name": func(w *world) { w.member = func(m *stack.Member) { m.Name = "x" } },
@@ -168,18 +198,27 @@ func TestAMistakeLeavesTheRowWithoutANumber(t *testing.T) {
 		},
 	} {
 		mistakes["none"] = func(*world) {}
+		// What never arrives isn't an answer, and neither is an error.
+		kinds := map[string]must.Kind{
+			"none": "", "the first one never hears of it": must.Lost, "the second one never hears of it": must.Lost, "nobody can look": must.Broke, "some writes fail": must.Broke,
+			"one gets it twice and another never": must.Lost,
+		}
 		for name, spoil := range mistakes {
 			t.Run(id+"/"+name, func(t *testing.T) {
-				old := typingLimit
-				defer func() { typingLimit = old }()
+				old, oldPatience := typingLimit, patience
+				defer func() { typingLimit, patience = old, oldPatience }()
 				if name != "none" {
-					typingLimit = 300 * time.Millisecond
+					typingLimit, patience = 300*time.Millisecond, 2*time.Second
 				}
 				e, w := play(t)
 				spoil(w)
 				got, rounds := finish(e, named(t, id))
-				if (got.Wrong == "") != (name == "none") || (got.Middle != nil) != (name == "none") {
-					t.Errorf("wrong: %q, numbers: %v, after %d rounds", got.Wrong, got.Middle, len(rounds))
+				kind, special := kinds[name]
+				if !special {
+					kind = must.Wrong // for good
+				}
+				if got.Kind != kind || (got.Wrong == "") != (name == "none") || (got.Middle != nil) != (name == "none") {
+					t.Errorf("%q and not %q: %q, numbers: %v, after %d rounds", got.Kind, kind, got.Wrong, got.Middle, len(rounds))
 				}
 				if strings.Contains(got.Wrong, "nil pointer") || strings.Contains(got.Wrong, "couldn't keep up") {
 					t.Errorf("it stopped for another reason: %s", got.Wrong)
@@ -236,7 +275,7 @@ func TestWhatIsInTheTime(t *testing.T) {
 		slow func(*world)
 		in   bool
 	}{
-		"the graph is part of seen":         {"seen", behind("graph"), true},
+		"the graph is not part of seen":     {"seen", behind("graph"), false},
 		"search is part of seen":            {"seen", behind("search"), true},
 		"looking is not part of seen":       {"seen", slow, false},
 		"the change is part of live":        {"live/delay", behind("live"), true},
@@ -381,8 +420,8 @@ func TestVectorAnswersAreJudgedOneByOne(t *testing.T) {
 			wanted.Most = 16 // each question twice in every half
 			e.Plan.WarmUp, e.Plan.Length = 5*time.Second, 100*time.Millisecond
 			e.Plan.Rates = map[string]float64{id: 160}
-			row := result.Row{Slow: true}
-			for tries := 0; row.Slow && tries < 20; tries++ {
+			row := result.Row{Kind: must.Slow}
+			for tries := 0; row.Kind == must.Slow && tries < 20; tries++ {
 				first = w.opened + 1
 				row, _ = run(e, wanted)
 			}
@@ -546,15 +585,16 @@ func TestARunAndItsReport(t *testing.T) {
 	}
 	fine := func(id string) Case { return Case{ID: id, Open: func(*Env) Work { return Work{Op: nap} }} }
 	head := result.Head{Where: "inside", Size: data.Full, Rounds: 5, Length: 10, WarmUp: 10, MaxOthers: 3, Shape: stack.Shape{Form: "pg"}}
-	head.Fabriq = machine.Fabriq{Near: "v1.2.3", Commit: "abc", Clean: true}
+	head.Fabriq = machine.Fabriq{Near: "v1.2.3", Commit: "v1.2.3", Clean: true, Released: true}
 
 	e, _ := play(t)
 	var said []string
 	e.Say = func(format string, args ...any) { said = append(said, fmt.Sprintf(format, args...)) }
 	var whole, cut bytes.Buffer
+	e.Plan.Rounds = head.Rounds
 	e.all([]Case{fine("a"), fine("b")}, head, result.NewFile(&whole, "whole"))
 	e.all([]Case{{ID: "c", Open: func(*Env) Work { must.True(false, "broken"); return Work{} }}}, head, result.NewFile(io.Discard, "broken"))
-	if last := said[len(said)-1]; !strings.Contains(last, "no result: ") || !strings.Contains(last, "broken") {
+	if last := said[len(said)-1]; !strings.Contains(last, "no result, broke down: ") || !strings.Contains(last, "broken") {
 		t.Errorf("it says %q", said)
 	}
 	text, missing := report(&whole)
@@ -562,9 +602,10 @@ func TestARunAndItsReport(t *testing.T) {
 		t.Errorf("a whole run lacks %q:\n%s", missing, text)
 	}
 
-	// It's stopped in the second of three rows, which then has no result and no
-	// end, and nothing is wrong with it either.
+	// It's stopped in the second of three rows, which then has no result, and
+	// nothing is wrong with it either.
 	e, _ = play(t)
+	e.Plan.Rounds = head.Rounds
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	e.Ctx = ctx
@@ -574,7 +615,8 @@ func TestARunAndItsReport(t *testing.T) {
 	}
 	text, missing = report(&cut)
 	all := strings.Join(missing, "\n")
-	if !strings.Contains(all, "cut the run was stopped before the end") || !strings.Contains(all, "cut 2 of 3 rows are missing: b, c") || strings.Contains(text, "NO RESULT") {
+	if !strings.Contains(all, "cut the run was stopped before the end") || !strings.Contains(all, "cut 1 of 3 rows are missing: c") ||
+		!strings.Contains(all, "cut b was stopped: the run was stopped") || !strings.Contains(text, "NO RESULT: the run was stopped, so run it again") {
 		t.Errorf("a stopped run lacks %q:\n%s", missing, text)
 	}
 }
@@ -589,7 +631,7 @@ func TestAShortHalfIsMadeLonger(t *testing.T) {
 		t.Errorf("%q, lowered from %v to %+v", row.Wrong, row.Lowered, rounds[0].Steady)
 	}
 	e.Plan.Rates = map[string]float64{"x": 41}
-	if row, _ := run(e, Case{ID: "x", Most: 20, Open: func(*Env) Work { return Work{Op: nap} }}); !strings.Contains(row.Wrong, "can't give it more than 40 a second") || row.Fixed != 41 || !row.Refused {
+	if row, _ := run(e, Case{ID: "x", Most: 20, Open: func(*Env) Work { return Work{Op: nap} }}); !strings.Contains(row.Wrong, "can't give it more than 40 a second") || row.Fixed != 41 || row.Kind != must.Refused {
 		t.Errorf("a fixed rate that is too high: %+v", row)
 	}
 }

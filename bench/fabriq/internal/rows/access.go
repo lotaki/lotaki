@@ -132,10 +132,10 @@ func checkFiles(got []*File, q data.Folder) {
 	for i, f := range got {
 		ids[i] = f.ID
 	}
-	must.True(slices.Equal(ids, q.Want), "the files under %s are wrong: %v", q.Folder, ids)
+	must.Right(slices.Equal(ids, q.Want), "the files under %s are wrong: %v", q.Folder, ids)
 	for _, f := range got {
 		var folder, number int
 		must.Get(fmt.Sscanf(f.ID, "f%4d%4d", &folder, &number))
-		must.True(f.Name == data.FileName(folder, number), "%s is called %q", f.ID, f.Name)
+		must.Right(f.Name == data.FileName(folder, number), "%s is called %q", f.ID, f.Name)
 	}
 }

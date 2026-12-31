@@ -78,23 +78,33 @@ func TestAFastWrongAnswerCannotCount(t *testing.T) {
 	failed, slow, late, short := round(100, false), round(100, false), round(100, false), round(100, false)
 	late.Steady.Offered, late.Steady.Planned = 74, 5 // it did 70
 	short.Steady.Offered, short.Steady.Planned = 74, 4.9
-	failed.Closed.Calls, failed.Closed.Failed, failed.Closed.FirstFail = 10, 2, "card c1 is missing"
+	failed.Closed.Calls, failed.Closed.Failed, failed.Closed.FirstFail = 10, 2, "the network is gone"
+	wrong := round(100, false)
+	wrong.Steady.Failed, wrong.Steady.Kind, wrong.Steady.FirstFail = 1, must.Wrong, "card c1 is missing"
 	slow.Steady.Unsent = 9
-	for want, rounds := range map[string][]Round{
-		"2 of 12 calls failed, the first with: card c1 is missing": {round(1, false), failed, slow},
-		"it couldn't keep up: 9 calls were never sent":             {slow, failed},
-		"it couldn't keep up: it did 70.0 calls a second of 74.0":  {round(1, false), late},
+	const says, unsent = "2 of 12 calls failed, the first with: the network is gone", "it couldn't keep up: 9 calls were never sent"
+	for name, c := range map[string]struct {
+		row    Row
+		rounds []Round
+		kind   must.Kind
+		want   string
+	}{
+		"broken":                      {Row{}, []Round{round(1, false), failed}, must.Broke, says},
+		"slow":                        {Row{}, []Round{slow, slow}, must.Slow, unsent},
+		"late":                        {Row{}, []Round{round(1, false), late}, must.Slow, "it couldn't keep up: it did 70.0 calls a second of 74.0"},
+		"slow and then broken":        {Row{}, []Round{slow, failed}, must.Broke, says},
+		"broken and then slow":        {Row{}, []Round{failed, slow}, must.Broke, says},
+		"slow, wrong and broken":      {Row{}, []Round{slow, wrong, failed}, must.Wrong, "1 of 10001 calls failed, the first with: card c1 is missing"},
+		"wrong, and closing it broke": {Row{Kind: must.Broke, Wrong: "docker"}, []Round{wrong}, must.Wrong, "1 of 10001 calls failed, the first with: card c1 is missing"},
+		"the last check was wrong":    {Row{Kind: must.Wrong, Wrong: "the check failed"}, []Round{failed, slow}, must.Wrong, "the check failed"},
 	} {
-		if r := (Row{}).Sum(rounds); r.Wrong != want || r.Middle != nil || r.Calls != nil || r.Slow != strings.Contains(want, "keep up") {
-			t.Errorf("got %q with %v, want %q", r.Wrong, r.Middle, want)
+		if r := c.row.Sum(c.rounds); r.Wrong != c.want || r.Kind != c.kind || r.Middle != nil || r.Calls != nil {
+			t.Errorf("%s: %q, %q with %v, want %q, %q", name, r.Kind, r.Wrong, r.Middle, c.kind, c.want)
 		}
-	}
-	if r := (Row{Wrong: "the check failed"}).Sum([]Round{failed, slow}); r.Wrong != "the check failed" || r.Middle != nil {
-		t.Errorf("got %+v", r)
 	}
 	late.Steady.Offered = 73.6 // 95% of that is 69.9
 	for _, fine := range []Round{short, late} {
-		if r := (Row{}).Sum([]Round{fine}); r.Wrong != "" || r.Slow {
+		if r := (Row{}).Sum([]Round{fine}); r.Wrong != "" || r.Kind != "" {
 			t.Errorf("%+v is close enough, or too short to tell, and says %q", fine.Steady, r.Wrong)
 		}
 	}
@@ -104,7 +114,7 @@ func TestAFastWrongAnswerCannotCount(t *testing.T) {
 }
 
 func TestWhatMakesAResult(t *testing.T) {
-	fit := Head{Where: "inside", Size: data.Full, Rounds: 5, Length: 10, WarmUp: 10}
+	fit := Head{Where: "inside", Size: data.Full, Rounds: 5, Length: 10, WarmUp: 10, Fabriq: machine.Fabriq{Released: true}}
 	if got := fit.Unfit(); len(got) != 0 {
 		t.Errorf("a good run is unfit: %v", got)
 	}
@@ -116,6 +126,9 @@ func TestWhatMakesAResult(t *testing.T) {
 		"warm-up of 10 seconds or more":               func(h *Head) { h.WarmUp = 9.99 },
 		"and this ran on the host":                    func(h *Head) { h.Where = "host" },
 		"3 cores at most, and here the limit was 3.5": func(h *Head) { h.MaxOthers = 3.5 },
+		"a released version of fabriq, and this was built from the checkout x at v1.2.3, commit abc": func(h *Head) {
+			h.Fabriq = machine.Fabriq{Dir: "x", Near: "v1.2.3", Commit: "abc", Clean: true}
+		},
 	} {
 		h := fit
 		change(&h)
@@ -131,9 +144,9 @@ func goodRun() (Head, []Row) {
 		Where: "inside", Size: data.Full, Rounds: 5, Length: 10, WarmUp: 10, MaxOthers: 3, Shape: stack.Shape{Form: "pg"},
 		Planned: []string{"fine", "correct/kill"}, Correct: []string{"correct/kill"},
 		Timer:  measure.Round{Calls: 1500, P50: 7, P90: 8, P99: 9, Max: 30},
-		Fabriq: machine.Fabriq{Near: "v1.2.3", Commit: "abc", Clean: true},
+		Fabriq: machine.Fabriq{Near: "v1.2.3", Commit: "v1.2.3", Clean: true, Released: true},
 	}
-	fine := Row{ID: "fine", Form: "pg", Checks: map[string]float64{"right": 1}}.Sum([]Round{round(100, false)})
+	fine := Row{ID: "fine", Form: "pg", Checks: map[string]float64{"right": 1}}.Sum(slices.Repeat([]Round{round(100, false)}, 5))
 	return head, []Row{fine, Row{ID: "correct/kill", Form: "pg"}.Sum([]Round{{Noisy: true, Once: map[string]float64{"kills": 3}}})}
 }
 
@@ -142,7 +155,7 @@ func file(name string, head *Head, rows []Row, ended bool) *bytes.Buffer {
 	f := NewFile(&out, name)
 	f.Put(Line{Head: head})
 	for _, r := range rows {
-		f.Put(Line{Round: &Round{}})
+		f.Put(Line{Round: &Round{ID: r.ID, Form: r.Form, Memory: map[string]int64{"postgres": 1}}})
 		f.Put(Line{Row: &r})
 	}
 	if ended {
@@ -174,8 +187,8 @@ func TestReport(t *testing.T) {
 		t.Errorf("the first line is %+v, %v", first, err)
 	}
 	got, missing := text(good)
-	has(t, got, "Run run-1 full size, form pg, 5 rounds of 2 times 10 s", "in a container", "fabriq v1.2.3, commit abc", "9.0 us at p99",
-		"fine pg 1 rounds", "closed p50 us 1.0 (1.0 to 1.0) closed p90", "steady p50 us 3.0 (3.0 to 3.0) of which 7.0 may be the timer",
+	has(t, got, "Run run-1 full size, form pg, 5 rounds of 2 times 10 s", "in a container", "fabriq v1.2.3, a released version on ", "9.0 us at p99",
+		"fine pg 5 rounds", "closed p50 us 1.0 (1.0 to 1.0) closed p90", "steady p50 us 3.0 (3.0 to 3.0) of which 7.0 may be the timer",
 		"steady p99.9 us 5.0 (5.0 to 5.0) of which 30.0 at most may be the timer steady per second", "30.0 us at most", "closed calls a round 1000 or more", "right 1.000", "correct/kill pg passed kills 3.0")
 	if len(missing) != 0 {
 		t.Errorf("a complete run lacks %v", missing)
@@ -190,9 +203,9 @@ func TestReport(t *testing.T) {
 func TestReportHoldsNumbersBack(t *testing.T) {
 	for want, change := range map[string]func(*Head, []Row) []Row{
 		"NO RESULTS: it's a try-out fine pg worked, but this run gives no numbers correct/kill": func(h *Head, r []Row) []Row { h.Try = true; return r },
-		"1 of 1 rounds were noisy, so run it again":                                             func(_ *Head, r []Row) []Row { r[0].Noisy = 1; return r },
+		"1 of 5 rounds were noisy, so run it again":                                             func(_ *Head, r []Row) []Row { r[0].Noisy = 1; return r },
 		"the warm-up was noisy, so run it again":                                                func(_ *Head, r []Row) []Row { r[0].WarmUp.Noisy = true; return r },
-		"the warm-up was noisy and 1 of 1 rounds":                                               func(_ *Head, r []Row) []Row { r[0].WarmUp.Noisy, r[0].Noisy = true, 1; return r },
+		"the warm-up was noisy and 1 of 5 rounds":                                               func(_ *Head, r []Row) []Row { r[0].WarmUp.Noisy, r[0].Noisy = true, 1; return r },
 		"fine pg NO RESULT: it lied":                                                            func(_ *Head, r []Row) []Row { r[0].Wrong = "it lied"; return r },
 		"NO RESULT: this form gives wrong answers, see correct/kill correct":                    func(_ *Head, r []Row) []Row { r[1].Wrong = "gone"; return r },
 	} {
@@ -204,9 +217,13 @@ func TestReportHoldsNumbersBack(t *testing.T) {
 		}
 	}
 	head, rows := goodRun()
-	head.Fabriq.Clean, head.Fabriq.Near = false, "v1.2.3-4-gabc"
-	got, _ := text(file("run-1", &head, rows, true))
-	has(t, got, "had changes that aren't in any commit", "isn't a released version", "per second")
+	head.Fabriq = machine.Fabriq{Dir: "fabriq", Commit: "abc", Near: "v1.2.3-4-gabc", Changes: "123"}
+	got, missing := text(file("run-1", &head, rows, true))
+	const from = "built from the checkout fabriq at v1.2.3-4-gabc, commit abc with changes 123"
+	has(t, got, "CAREFUL: this isn't a released version of fabriq. It was "+from, "NO RESULTS: a result needs a released version of fabriq, and this was "+from, "worked, but")
+	if strings.Contains(got, "per second") || len(missing) != 1 || !strings.Contains(missing[0], "run-1 gives no results: a result needs a released") {
+		t.Errorf("a checkout counts, and missing is %q:\n%s", missing, got)
+	}
 }
 
 func TestReportSaysWhatIsMissing(t *testing.T) {
@@ -228,11 +245,11 @@ func TestReportSaysWhatIsMissing(t *testing.T) {
 			t.Errorf("%q isn't in %q:\n%s", want, missing, got)
 		}
 	}
-	if err := must.Catch(func() { text(strings.NewReader("{\n")) }); err == nil {
-		t.Error("a broken line has to be an error")
-	}
-	if err := must.Catch(func() { text(iotest.ErrReader(errors.New("the disk is gone"))) }); err == nil {
-		t.Error("a file that can't be read has to be an error")
+	// What can't be read is named, and the rest is there all the same.
+	got, missing := text(strings.NewReader("{\n"), iotest.ErrReader(errors.New("the disk is gone")), file("run-1", &head, rows, true))
+	has(t, got, "fine pg 5 rounds", "CAREFUL: line 1 of file 1 was left out: it can't be read: ")
+	if len(missing) != 4 || !strings.HasPrefix(missing[0], "line 1 of file 1 was left out") || missing[1] != "line 1 of file 2 was left out: nothing from here on can be read: the disk is gone" {
+		t.Errorf("missing %q", missing)
 	}
 	if err := must.Catch(func() { NewFile(full{}, "x").Put(Line{}) }); err == nil {
 		t.Error("a full disk has to be an error")
@@ -242,27 +259,29 @@ func TestReportSaysWhatIsMissing(t *testing.T) {
 // The tests of correctness may be in another file, but not from another form
 // or another commit, and a try-out can fail one but can't pass it.
 func TestCorrectnessCountsForTheSameSystem(t *testing.T) {
-	failed := func(r []Row) { r[0].Wrong = "gone" }
+	failed := func(r []Row) { r[0].Wrong, r[0].Kind = "gone", must.Wrong }
+	const lacks = "these speeds count only when pg also passes these: correct/kill"
 	for name, c := range map[string]struct {
 		change  func(*Head)
 		row     func([]Row)
 		numbers bool
-		missing bool
+		missing string
 	}{
 		"passed":                    {numbers: true},
-		"failed":                    {row: failed},
-		"failed in a try-out":       {row: failed, change: func(h *Head) { h.Try = true }},
-		"passed in a try-out":       {change: func(h *Head) { h.Try = true }, numbers: true, missing: true},
-		"passed at another commit":  {change: func(h *Head) { h.Fabriq.Commit = "def" }, numbers: true, missing: true},
-		"failed at another commit":  {change: func(h *Head) { h.Fabriq.Commit = "def" }, row: failed, numbers: true, missing: true},
-		"passed with other changes": {change: func(h *Head) { h.Fabriq.Clean = false }, numbers: true, missing: true},
-		"passed in another form":    {row: func(r []Row) { r[0].Form = "full" }, numbers: true, missing: true},
+		"failed":                    {row: failed, missing: "tests correct/kill gave a wrong answer: gone, in tests"},
+		"broke down":                {row: func(r []Row) { r[0].Wrong, r[0].Kind = "docker", must.Broke }, numbers: true, missing: "tests correct/kill broke down: docker"},
+		"failed in a try-out":       {row: failed, change: func(h *Head) { h.Try = true }, missing: "tests correct/kill gave a wrong answer: gone, in tests"},
+		"passed in a try-out":       {change: func(h *Head) { h.Try = true }, numbers: true, missing: lacks},
+		"passed at another commit":  {change: func(h *Head) { h.Fabriq.Commit = "def" }, numbers: true, missing: lacks},
+		"failed at another commit":  {change: func(h *Head) { h.Fabriq.Commit = "def" }, row: failed, numbers: true, missing: lacks},
+		"passed with other changes": {change: func(h *Head) { h.Fabriq.Clean = false }, numbers: true, missing: lacks},
+		"passed in another form":    {row: func(r []Row) { r[0].Form = "full" }, numbers: true, missing: lacks},
 	} {
 		head, rows := goodRun()
 		head.Planned = head.Planned[:1]
 		speed := file("speed", &head, rows[:1], true)
 		other, _ := goodRun()
-		other.Planned = nil
+		other.Planned = other.Planned[1:]
 		if c.change != nil {
 			c.change(&other)
 		}
@@ -270,7 +289,7 @@ func TestCorrectnessCountsForTheSameSystem(t *testing.T) {
 			c.row(rows[1:])
 		}
 		got, missing := text(speed, file("tests", &other, rows[1:], true))
-		if strings.Contains(got, "per second") != c.numbers || (len(missing) > 0) != c.missing {
+		if all := strings.Join(missing, "\n"); strings.Contains(got, "per second") != c.numbers || (all == "") != (c.missing == "") || !strings.Contains(all, c.missing) {
 			t.Errorf("%s: missing %q\n%s", name, missing, got)
 		}
 	}
@@ -303,6 +322,9 @@ func only(name string, hours int, ended bool, change func(*Head, []Row), ids ...
 	if change != nil {
 		change(&head, rows)
 	}
+	for i := range rows { // each says it too, the way real ones do
+		rows[i].Try = head.Try
+	}
 	return later(file(name, &head, rows, ended), hours)
 }
 
@@ -312,10 +334,12 @@ func TestALaterRunStandsIn(t *testing.T) {
 	const fine, kill = "fine", "correct/kill"
 	noisy := func(_ *Head, r []Row) { r[0].Noisy = 1 }
 	slow := func(_ *Head, r []Row) {
-		r[0].Wrong, r[0].Slow, r[0].Middle = "it couldn't keep up: 9 calls were never sent", true, nil
+		r[0].Wrong, r[0].Kind, r[0].Middle = "it couldn't keep up: 9 calls were never sent", must.Slow, nil
 	}
-	wrong := func(_ *Head, r []Row) { r[0].Wrong, r[0].Middle = "it lied", nil }
-	faster := func(_ *Head, r []Row) { r[0] = Row{ID: fine, Form: "pg"}.Sum([]Round{round(777, false)}) }
+	wrong := func(_ *Head, r []Row) { r[0].Wrong, r[0].Kind, r[0].Middle = "it lied", must.Wrong, nil }
+	faster := func(_ *Head, r []Row) {
+		r[0] = Row{ID: fine, Form: "pg"}.Sum(slices.Repeat([]Round{round(777, false)}, 5))
+	}
 	for name, c := range map[string]struct {
 		files   []*bytes.Buffer
 		has     []string
@@ -324,15 +348,15 @@ func TestALaterRunStandsIn(t *testing.T) {
 	}{
 		"a noisy one": {
 			files: []*bytes.Buffer{only("a", 0, true, noisy, fine, kill), only("b", 1, true, nil, fine)},
-			has:   []string{"Run a in ", "1 rounds, from b", "instead of the one from a", "1 of 1 rounds were noisy", "closed per second 100.0", "passed, from a"},
+			has:   []string{"Run a in ", "5 rounds, from b", "instead of the one from a", "1 of 5 rounds were noisy", "closed per second 100.0", "passed, from a"},
 		},
 		"a slow one": {
 			files: []*bytes.Buffer{only("a", 0, true, slow, fine, kill), only("b", 1, true, nil, fine)},
-			has:   []string{"1 rounds, from b", "instead of the one from a: it couldn't keep up: 9 calls", "per second"},
+			has:   []string{"5 rounds, from b", "instead of the one from a: it couldn't keep up: 9 calls", "per second"},
 		},
 		"a stopped one": {
 			files: []*bytes.Buffer{only("a", 0, false, nil, fine), only("b", 1, true, nil, kill)},
-			has:   []string{"1 rounds, from a", "passed, from b", "per second"}, hasNot: []string{"stopped"},
+			has:   []string{"5 rounds, from a", "passed, from b", "per second"}, hasNot: []string{"stopped"},
 		},
 		"the second was stopped": {
 			files: []*bytes.Buffer{only("a", 0, true, nil, fine, kill), only("b", 1, false, nil, fine)},
@@ -348,40 +372,40 @@ func TestALaterRunStandsIn(t *testing.T) {
 		},
 		"the second is noisy": {
 			files:  []*bytes.Buffer{only("a", 0, true, nil, fine, kill), only("b", 1, true, noisy, fine)},
-			has:    []string{"1 rounds, from a", "instead of the one from b", "per second"},
+			has:    []string{"5 rounds, from a", "instead of the one from b", "per second"},
 			hasNot: []string{"run it again"},
 		},
 		"both are noisy": {
 			files:   []*bytes.Buffer{only("a", 0, true, noisy, fine, kill), only("b", 1, true, noisy, fine)},
 			has:     []string{"so run it again, from b"},
-			missing: "b fine was noisy: 1 of 1 rounds were noisy",
+			missing: "b fine was noisy: 1 of 5 rounds were noisy",
 		},
 		"both are good, and the later one counts": {
 			files: []*bytes.Buffer{only("b", 1, true, faster, fine), only("a", 0, true, nil, fine, kill)},
-			has:   []string{"Run a in ", "1 rounds, from b", "closed per second 777.0"}, hasNot: []string{"instead of", "100.0"},
+			has:   []string{"Run a in ", "5 rounds, from b", "closed per second 777.0"}, hasNot: []string{"instead of", "100.0"},
 		},
 		"the first gave a wrong answer": {
 			files: []*bytes.Buffer{only("a", 0, true, wrong, fine, kill), only("b", 1, true, nil, fine)},
-			has:   []string{"NO RESULT: it lied, in a"}, hasNot: []string{"per second"},
+			has:   []string{"NO RESULT: it lied, in a"}, hasNot: []string{"per second"}, missing: "b fine gave a wrong answer: it lied, in a",
 		},
 		"a try-out gave a wrong answer": {
 			files: []*bytes.Buffer{only("a", 0, true, nil, fine, kill), only("b", 1, true, func(h *Head, r []Row) {
 				wrong(h, r)
 				h.Try, h.Size = true, data.Small
 			}, fine)},
-			has: []string{"NO RESULT: it lied, in b"}, hasNot: []string{"per second"},
+			has: []string{"NO RESULT: it lied, in b"}, hasNot: []string{"per second"}, missing: "a fine gave a wrong answer: it lied, in b",
 		},
 		"a try-out was slow": {
 			files: []*bytes.Buffer{only("a", 0, true, nil, fine, kill), only("b", 1, true, func(h *Head, r []Row) { slow(h, r); h.Try = true }, fine)},
-			has:   []string{"per second 100.0", "couldn't keep up: 9 calls were never sent"},
+			has:   []string{"per second 100.0", "couldn't keep up: 9 calls were never sent"}, missing: "b gives no results: it's a try-out",
 		},
 		"another commit gave a wrong answer": {
 			files: []*bytes.Buffer{only("a", 0, true, nil, fine, kill), only("b", 1, true, func(h *Head, r []Row) { wrong(h, r); h.Fabriq.Commit = "def" }, fine)},
-			has:   []string{"per second 100.0", "NO RESULT: it lied"},
+			has:   []string{"per second 100.0", "NO RESULT: it lied"}, missing: "b fine gave a wrong answer: it lied, in b",
 		},
 		"other settings": {
 			files:   []*bytes.Buffer{only("a", 0, true, noisy, fine, kill), only("b", 1, true, func(h *Head, _ []Row) { h.Shape.Memory = 5 }, fine)},
-			has:     []string{"NO RESULT: 1 of 1 rounds were noisy, so run it again"},
+			has:     []string{"NO RESULT: 1 of 5 rounds were noisy, so run it again"},
 			missing: "a fine was noisy",
 		},
 		"another rate": {
@@ -396,7 +420,7 @@ func TestALaterRunStandsIn(t *testing.T) {
 		},
 		"one that was refused": {
 			files: []*bytes.Buffer{only("a", 0, true, func(_ *Head, r []Row) {
-				r[0].Wrong, r[0].Refused, r[0].Middle = "-rates can't give it more than 4", true, nil
+				r[0].Wrong, r[0].Kind, r[0].Middle = "-rates can't give it more than 4", must.Refused, nil
 			}, fine, kill)},
 			has:     []string{"NO RESULT: -rates can't give it more than 4, so run it again"},
 			missing: "a fine was refused: -rates",
@@ -439,7 +463,7 @@ func TestWhichRunsBelongTogether(t *testing.T) {
 		return len(together([]*run{&one, {name: "b", head: &head2}}))
 	}
 	for name, change := range map[string]func(*Head){
-		"the same": func(*Head) {}, "another load": func(h *Head) { h.Load = 9 }, "another timer": func(h *Head) { h.Timer.P50 = 9 }, "other rows": func(h *Head) { h.Planned = nil },
+		"the same": func(*Head) {}, "another load": func(h *Head) { h.Load = 9 }, "another timer": func(h *Head) { h.Timer.P50 = 9 }, "other rates": func(h *Head) { h.Rates = map[string]float64{"fine": 5} }, "other rows": func(h *Head) { h.Planned = nil },
 	} {
 		if group(change) != 1 {
 			t.Errorf("%s: they belong together", name)
@@ -485,7 +509,7 @@ func TestWhatTheReportSaysAboutRuns(t *testing.T) {
 		return in
 	}
 	got, _ := text(open("a.jsonl", only("a", 0, true, nil, "correct/kill")), open("other.jsonl", only("b", 1, true, nil, "fine")))
-	has(t, got, "Run a, b in other.jsonl full size", "1 rounds, from b in other.jsonl", "passed, from a")
+	has(t, got, "Run a, b in other.jsonl full size", "5 rounds, from b in other.jsonl", "passed, from a")
 	both := only("a", 0, true, nil, "correct/kill")
 	both.Write(only("a", 1, true, nil, "fine").Bytes())
 	got, missing := text(both)
@@ -514,8 +538,8 @@ func TestEachFormNeedsItsOwnTests(t *testing.T) {
 		h.Planned = append(h.Planned, "other")
 		r[0].Form = "pg"
 	}, "fine")
-	good := Row{ID: "other", Form: "full"}.Sum([]Round{round(100, false)})
-	must.Do(json.NewEncoder(f).Encode(Line{Run: "a", Row: &good}))
+	good := Row{ID: "other", Form: "full"}.Sum(slices.Repeat([]Round{round(100, false)}, 5))
+	must.Do(json.NewEncoder(f).Encode(Line{Run: "a", At: time.Now(), Row: &good}))
 	_, missing := text(f)
 	if len(missing) != 2 || !strings.Contains(missing[0], "only when full also passes") || !strings.Contains(missing[1], "only when pg also passes") {
 		t.Errorf("missing %q", missing)

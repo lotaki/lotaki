@@ -19,8 +19,8 @@ import (
 func life() []Case {
 	const add = "Add a tenant"
 	return []Case{
-		{ID: "idle/tenants", Row: "10,000 mostly idle tenants", Forms: Both, Open: idleTenants},
 		{ID: "idle/memory", Row: "Memory with nothing happening", Forms: Both, Open: idleMemory},
+		{ID: "idle/tenants", Row: "10,000 mostly idle tenants", Forms: Both, Open: idleTenants},
 		{ID: "tenant/shared", Row: add, Forms: Both, Open: tenantShared},
 		{ID: "tenant/schema", Row: add, Forms: []string{stack.FormPostgres}, Open: tenantOwn("schema")},
 		{ID: "tenant/database", Row: add, Forms: []string{stack.FormPostgres}, Open: tenantOwn("database")},
@@ -44,9 +44,9 @@ func settle(ctx context.Context, f *stack.Fabric, tenant string) (last string, v
 	row := want
 	card := put("card", &row)
 	var got stack.Card
-	must.Do(f.Relational().Get(inside, "card", card.AggID, &got))
+	answered(f.Relational().Get(inside, "card", card.AggID, &got))
 	want.ID, want.TenantID, want.Version = card.AggID, tenant, 1
-	must.True(got == want, "the first card is %+v, and it should be %+v", got, want)
+	must.Right(got == want, "the first card is %+v, and it should be %+v", got, want)
 	return card.AggID, card.Version
 }
 
@@ -58,10 +58,11 @@ const mostIdleFull = 500
 // idleTenants adds tenants with a board and a card each, a part every round,
 // and looks at how much more memory everything holds once it's quiet again.
 func idleTenants(e *Env) Work {
-	each := e.S.Idle / e.Plan.Rounds
+	all := e.S.Idle
 	if e.Plan.Shape.Form == stack.FormFull {
-		each = min(e.S.Idle, mostIdleFull) / e.Plan.Rounds
+		all = min(all, mostIdleFull)
 	}
+	each := max(all/e.Plan.Rounds, 1) // a try-out may have more rounds than tenants
 	return Work{Once: func() map[string]float64 {
 		before := e.memory()
 		for range each {
@@ -145,11 +146,11 @@ func tenantOwn(kind string) func(*Env) Work {
 				return map[string]float64{"ms a tenant": took}
 			},
 			Close: func() {
-				must.Do(cat.Close())
+				steps := []func(){func() { must.Do(cat.Close()) }}
 				for _, name := range append(made, "bench_schemas") {
-					run(`DROP DATABASE ` + pgx.Identifier{name}.Sanitize() + ` WITH (FORCE)`)
+					steps = append(steps, func() { run(`DROP DATABASE ` + pgx.Identifier{name}.Sanitize() + ` WITH (FORCE)`) })
 				}
-				must.Do(conn.Close(e.Ctx))
+				must.All(append(steps, func() { must.Do(conn.Close(e.Ctx)) })...)
 			},
 		}
 	}
@@ -168,7 +169,7 @@ func (e *Env) tablesOf(entry catalog.Entry) (n int64) {
 
 // checkTenant wants a new tenant to be in use, with tables of its own.
 func checkTenant(entry catalog.Entry, tables int64) {
-	must.True(entry.State == catalog.StateActive && entry.Version != "" && tables > 0, "%+v has %d tables", entry, tables)
+	must.Right(entry.State == catalog.StateActive && entry.Version != "" && tables > 0, "%+v has %d tables", entry, tables)
 }
 
 // startFromNothing starts a second set of containers with nothing in them and
@@ -180,10 +181,10 @@ func startFromNothing(e *Env) Work {
 	spare := stack.Find(e.Plan.Boxes(), shape)
 	return Work{Close: e.E.Borrow(spare), Once: func() map[string]float64 {
 		spare.Stop()
-		defer func() {
+		defer must.After(func() {
 			spare.Used() // once more, while they're there
 			spare.Stop()
-		}()
+		})
 		out := map[string]float64{}
 		start := time.Now()
 		spare.Start(e.Ctx)
@@ -191,7 +192,7 @@ func startFromNothing(e *Env) Work {
 		spare.Prepare(e.Ctx)
 		out["tables are there after ms"] = ms(time.Since(start))
 		f := spare.Open(e.Ctx, stack.Want{Worker: true})
-		defer f.Close()
+		defer must.After(f.Close)
 		card, version := settle(e.Ctx, f, "first")
 		out["first rows read after ms"] = ms(time.Since(start))
 		f.Seen(stack.Tenant(e.Ctx, "first"), "search", "card", card, version)

@@ -14,10 +14,10 @@ import (
 func totals() []Case {
 	const all, half = "Total by group over 100 million rows", "Total by group, for someone who can see half the rows"
 	return []Case{
-		{ID: "totals/postgres/all", Row: all, Forms: Totals, Open: totalsIn(postgresTotals, data.Teams)},
-		{ID: "totals/clickhouse/all", Row: all, Forms: Totals, Open: totalsIn(clickhouseTotals, data.Teams)},
-		{ID: "totals/postgres/half", Row: half, Forms: Totals, Open: totalsIn(postgresTotals, data.Teams/2)},
-		{ID: "totals/clickhouse/half", Row: half, Forms: Totals, Open: totalsIn(clickhouseTotals, data.Teams/2)},
+		{ID: "totals/postgres/all", Reads: "postgres", Row: all, Forms: Totals, Open: totalsIn(postgresTotals, data.Teams)},
+		{ID: "totals/clickhouse/all", Reads: "clickhouse", Row: all, Forms: Totals, Open: totalsIn(clickhouseTotals, data.Teams)},
+		{ID: "totals/postgres/half", Reads: "postgres", Row: half, Forms: Totals, Open: totalsIn(postgresTotals, data.Teams/2)},
+		{ID: "totals/clickhouse/half", Reads: "clickhouse", Row: half, Forms: Totals, Open: totalsIn(clickhouseTotals, data.Teams/2)},
 	}
 }
 
@@ -71,7 +71,7 @@ func checkTotals(answer []Total, want map[int]Total) {
 	for _, t := range answer {
 		got[t.Grp] = t
 	}
-	must.True(len(answer) == len(want) && maps.Equal(got, want), "the totals are wrong: %d groups, %+v", len(answer), answer)
+	must.Right(len(answer) == len(want) && maps.Equal(got, want), "the totals are wrong: %d groups, %+v", len(answer), answer)
 }
 
 func postgresTotals(e *Env, teams int) []Total {

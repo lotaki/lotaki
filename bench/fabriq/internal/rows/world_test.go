@@ -49,8 +49,9 @@ type world struct {
 	points   []query.Point
 	watching map[string][]chan livequery.LiveDelta // by board
 	snapshot func(rows []livequery.Row) []livequery.Row
+	closers  []func() // what closing any fabriq from now on does as well
 	readers  []chan query.Delta
-	typed    int
+	page     *crdt.TextState
 	gets     int64 // of Redis
 	sets     int64
 	opened   int // how many fabriqs were opened
@@ -59,6 +60,11 @@ type world struct {
 	slow    time.Duration                     // how long every read takes
 	write   func(id string, v map[string]any) // changes what gets into the table
 	top     int64                             // what the highest place is said to be
+	older   int64                             // readings from long ago
+	broken  func() error                      // what goes wrong with a write
+	deaf    func(view int) bool               // which live views never hear of a change
+	echo    bool                              // live views hear of every change twice
+	opening error                             // what goes wrong with a live view
 	read    func(c *stack.Card)               // changes what a read gives
 	member  func(m *stack.Member)             // and what a read of a person gives
 	similar func(q query.VectorQuery) []query.VectorMatch
@@ -93,6 +99,7 @@ func play(t *testing.T) (*Env, *world) {
 	w := &world{
 		e: e, reg: stack.Registry(false), rows: map[string]map[string]any{}, kinds: map[string]string{}, versions: map[string]int64{},
 		since: map[string]time.Time{}, vectors: map[string][]float32{}, lag: map[string]time.Duration{}, watching: map[string][]chan livequery.LiveDelta{},
+		page: crdt.NewTextState(),
 	}
 	e.below = w
 	e.open = w.open
@@ -133,7 +140,7 @@ func (w *world) open(want stack.Want) *stack.Fabric {
 	return stack.Hold(must.Get(fabriq.New(reg, fabriq.Ports{
 		Store: w, Relational: rel, Search: worldSearch{w: w}, Graph: worldGraph{w: w}, Vector: worldVectors{w: w},
 		Timeseries: worldTimes{w: w}, ProjectionState: w, Documents: worldPages{w: w}, Spatial: worldPlaces{w: w},
-	}, fabriq.WithWaitPollInterval(time.Millisecond))), stores, reg)
+	}, fabriq.WithWaitPollInterval(time.Millisecond))), stores, reg, w.closers...)
 }
 
 // AppliedVersion is what the projections have done: everything that is older
@@ -182,6 +189,11 @@ func (w *world) version(id string) int64 {
 func (w *world) InTenantTx(ctx context.Context, fn func(context.Context, command.Tx) error) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.broken != nil {
+		if err := w.broken(); err != nil {
+			return err
+		}
+	}
 	return fn(ctx, worldTx{w: w, tenant: must.Get(tenant.Require(ctx))})
 }
 
@@ -217,14 +229,25 @@ func (t worldTx) ApplyChange(_ context.Context, ent *registry.Entity, _ command.
 		if w.delta != nil {
 			w.delta(&d)
 		}
-		for _, ch := range w.watching[row["board"].(string)] {
-			time.AfterFunc(w.lag["live"], func() { ch <- d })
+		for i, ch := range w.watching[row["board"].(string)] {
+			if w.deaf != nil && w.deaf(i) {
+				continue
+			}
+			time.AfterFunc(w.lag["live"], func() {
+				ch <- d
+				if w.echo {
+					ch <- d
+				}
+			})
 		}
 	}
 	return nil
 }
 
 func (w *world) live(ctx context.Context, _ *stack.Fabric, q livequery.LiveQuery) (snap livequery.Snapshot, deltas <-chan livequery.LiveDelta, end func(), err error) {
+	if w.opening != nil {
+		return snap, nil, nil, w.opening
+	}
 	board := q.Where[0].Value.(string)
 	if n := must.Get(strconv.Atoi(board[1:])); w.hidden(ctx, "a live view", data.CardID(n*data.CardsPerBoard)) {
 		return snap, nil, func() {}, nil
@@ -306,7 +329,17 @@ func (w *world) marked(mark string) (rows, workspaces int64) {
 func (w *world) stored() int64 {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return int64(len(w.points))
+	return w.older + int64(len(w.points))
+}
+
+// lastBatch looks at every reading, like the real one.
+func (w *world) lastBatch() (last int64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, p := range w.points {
+		last = max(last, (p.At.Unix()-firstReading().Unix())/10)
+	}
+	return last
 }
 
 func (w *world) between(from, to int64) (all, good int64) {
@@ -463,7 +496,7 @@ func (g worldGraph) TraverseAndHydrate(ctx context.Context, _ string, params map
 	var ids []string
 	g.w.mu.Lock()
 	for id, row := range g.w.rows {
-		if g.w.kinds[id] == "card" && row["blocked_by"] == params["id"] {
+		if g.w.kinds[id] == "card" && row["blocked_by"] == params["id"] && time.Since(g.w.since[id]) >= g.w.lag["graph"] {
 			ids = append(ids, id)
 		}
 	}
@@ -536,7 +569,9 @@ type worldPages struct {
 func (p worldPages) ApplyUpdate(_ context.Context, _ string, update []byte) error {
 	p.w.mu.Lock()
 	defer p.w.mu.Unlock()
-	p.w.typed++
+	var changes []crdt.ChangeRecord
+	must.Do(json.Unmarshal(update, &changes))
+	must.Do(p.w.page.Apply(changes[0].TextOp, changes[0].NodeID, changes[0].HLC))
 	for i, ch := range p.w.readers {
 		payloads, lag := [][]byte{update}, time.Duration(0)
 		if p.w.letter != nil {
@@ -557,7 +592,7 @@ func (p worldPages) ApplyUpdate(_ context.Context, _ string, update []byte) erro
 func (p worldPages) Snapshot(context.Context, string) (document.Materialized, error) {
 	p.w.mu.Lock()
 	defer p.w.mu.Unlock()
-	return document.Materialized{Snapshot: must.Get(json.Marshal(map[string]string{"body": strings.Repeat("x", p.w.typed)}))}, nil
+	return document.Materialized{Snapshot: must.Get(json.Marshal(map[string]string{"body": p.w.page.Value()}))}, nil
 }
 
 // retype gives an edit with another text.

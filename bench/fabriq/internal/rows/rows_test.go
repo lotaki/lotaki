@@ -3,6 +3,7 @@ package rows
 import (
 	"math/rand/v2"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -13,8 +14,10 @@ import (
 
 	"lotaki.dev/bench/fabriq/internal/box"
 	"lotaki.dev/bench/fabriq/internal/data"
+	"lotaki.dev/bench/fabriq/internal/machine"
 	"lotaki.dev/bench/fabriq/internal/measure"
 	"lotaki.dev/bench/fabriq/internal/must"
+	"lotaki.dev/bench/fabriq/internal/result"
 	"lotaki.dev/bench/fabriq/internal/stack"
 )
 
@@ -42,6 +45,9 @@ func TestWhatIsRefused(t *testing.T) {
 		`no size "huge"`:      {Size: "huge"},
 		`matches "nonsense"`:  {Size: "small", Shape: stack.Shape{Form: "pg"}, Only: "nonsense"},
 		`the form "big" matc`: {Size: "small", Shape: stack.Shape{Form: "big"}},
+		"], and the one that started it with map[github.com/xraph/fabriq:v1.10.6]": {
+			Size: "small", Shape: stack.Shape{Form: "pg"}, Head: &result.Head{Modules: map[string]string{"github.com/xraph/fabriq": "v1.10.6"}},
+		},
 	} {
 		if err := must.Catch(func() { Measure(t.Context(), p, nil, nil) }); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("got %v, want %q", err, want)
@@ -179,6 +185,16 @@ func TestHear(t *testing.T) {
 	if err := must.Catch(func() { hear(deltas, time.Millisecond) }); err == nil || !strings.Contains(err.Error(), "no change arrived in 1ms") {
 		t.Errorf("silence gave %v", err)
 	}
+	// What is there counts, however late somebody looks.
+	for range 100 {
+		deltas <- change(livequery.OpEnter, "b", 0)
+		if d := hear(deltas, -time.Second); d.AggID != "b" {
+			t.Fatalf("heard %+v", d)
+		}
+	}
+	if err := must.Catch(func() { hear(deltas, -time.Second) }); must.Of(err) != must.Lost || !strings.Contains(err.Error(), "a change never arrived: ") {
+		t.Errorf("silence gave %v", err)
+	}
 	close(deltas)
 	if err := must.Catch(func() { hear(deltas, time.Minute) }); err == nil || !strings.Contains(err.Error(), "closed the live view") {
 		t.Errorf("a closed view gave %v", err)
@@ -233,8 +249,12 @@ func TestTotalsOf(t *testing.T) {
 // The head of a file says which modules were built in, and which of them came
 // from a checkout and not from a release.
 func TestModules(t *testing.T) {
-	got := Modules()
-	if got["github.com/xraph/fabriq"] != "from the checkout" || !strings.HasPrefix(got["github.com/jackc/pgx/v5"], "v5.") || got["golang.org/x/sync"] != "" {
+	got, fabriq := Modules(), "from the checkout"
+	info, _ := debug.ReadBuildInfo()
+	if made := machine.Built(info, ""); made.Released { // go.mod names a release
+		fabriq = made.Commit
+	}
+	if got["github.com/xraph/fabriq"] != fabriq || !strings.HasPrefix(got["github.com/jackc/pgx/v5"], "v5.") || got["golang.org/x/sync"] != "" {
 		t.Errorf("built with %v", got)
 	}
 }

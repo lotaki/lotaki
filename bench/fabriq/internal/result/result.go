@@ -3,7 +3,9 @@
 package result
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -26,6 +28,10 @@ type Line struct {
 	Round *Round    `json:"round,omitempty"`
 	Row   *Row      `json:"row,omitempty"`
 	End   *End      `json:"end,omitempty"`
+
+	// gone is a field that every line of this sort has, and this one hadn't when
+	// it was read.
+	gone string
 }
 
 // Head says what was measured, on what, and how.
@@ -38,6 +44,7 @@ type Head struct {
 	Length    float64                   `json:"round_seconds"`
 	WarmUp    float64                   `json:"warm_up_seconds"`
 	Share     float64                   `json:"steady_share"`
+	Rates     map[string]float64        `json:"fixed_rates,omitempty"` // from -rates, by row
 	MaxLoad   float64                   `json:"max_load"`
 	MaxOthers float64                   `json:"max_others_cores"`
 	Load      float64                   `json:"load"`
@@ -78,6 +85,7 @@ func (h Head) Unfit() []string {
 	add(h.WarmUp < shortest, "a result needs a warm-up of 10 seconds or more, and this takes %g", h.WarmUp)
 	add(h.MaxOthers > mostOthers, "in a result others may use %g cores at most, and here the limit was %g", mostOthers, h.MaxOthers)
 	add(h.Where != "inside", "a result needs fabriq in a container, and this ran on the %s", h.Where)
+	add(!h.Fabriq.Released, "a result needs a released version of fabriq, and this was built from %s", h.Fabriq.Source())
 	return out
 }
 
@@ -103,6 +111,9 @@ type Round struct {
 	Steady  *measure.Round     `json:"steady,omitempty"`
 	Once    map[string]float64 `json:"once,omitempty"`
 	Memory  map[string]int64   `json:"memory_bytes"`
+	// Read is what an engine read from the disk in each half, for the rows whose
+	// data may or may not fit into its memory.
+	Read map[string]int64 `json:"read_bytes,omitempty"`
 }
 
 // End is the last line of a run that got to the end. A file without it is from
@@ -130,12 +141,35 @@ type Row struct {
 	Calls  map[string]int            `json:"calls,omitempty"`
 	Middle map[string]measure.Spread `json:"numbers,omitempty"`
 	Checks map[string]float64        `json:"checks,omitempty"`
+	// Lost is how often somebody waited for a change that never arrived. It's
+	// kept beside the kind, because it has to be said even when the row is run
+	// again and is good.
+	Lost int64 `json:"lost_changes,omitempty"`
+	// Kind is what sort of failure a row had, if it had one. It's given where
+	// the failure happens, and nothing else decides what the row is worth.
+	Kind must.Kind `json:"failure,omitempty"`
 	// Wrong says why there is no result. A row with it has no numbers.
 	Wrong string `json:"wrong,omitempty"`
-	// Slow says that nothing was wrong but the speed: it couldn't keep up.
-	Slow bool `json:"slow,omitempty"`
-	// Refused says that it was never measured, because of what -rates asked.
-	Refused bool `json:"refused,omitempty"`
+}
+
+// Fail notes a failure. The worst one counts, and the first of those.
+func (r *Row) Fail(kind must.Kind, format string, args ...any) {
+	if kind.Worse(r.Kind) {
+		r.Kind, r.Wrong = kind, fmt.Sprintf(format, args...)
+	}
+}
+
+// Closed adds what went wrong when the row was closed. That never takes the
+// place of what failed before.
+func (r Row) Closed(err error) Row {
+	switch {
+	case err == nil:
+	case r.Kind != "":
+		r.Wrong = must.Also(errors.New(r.Wrong), err).Error()
+	default:
+		r.Kind, r.Wrong, r.Calls, r.Middle = must.Of(err), err.Error(), nil, nil
+	}
+	return r
 }
 
 // halves lists the timed halves of a round.
@@ -181,6 +215,9 @@ func (r Round) numbers() map[string]float64 {
 		for p, value := range percentiles(half) {
 			out[name+" "+p] = value
 		}
+		if bytes, known := r.Read[name]; known && half.Calls > 0 {
+			out[name+" MB read from disk a call"] = float64(bytes) / (1 << 20) / float64(half.Calls)
+		}
 	}
 	for name, bytes := range r.Memory {
 		out["memory "+name+" bytes"] = float64(bytes)
@@ -193,7 +230,20 @@ func (r Round) numbers() map[string]float64 {
 // one short stop of a busy machine is more than 5% of them.
 func behind(half *measure.Round) bool {
 	short := half.Planned > 0 && half.Planned < measure.Real.Seconds()
-	return !short && half.PerSecond < 0.95*half.Offered
+	return !short && half.PerSecond < measure.Enough*half.Offered
+}
+
+// judge notes what was wrong with a half.
+func (r *Row) judge(half *measure.Round) {
+	if half.Failed > 0 {
+		r.Fail(cmp.Or(half.Kind, must.Broke), "%d of %d calls failed, the first with: %s", half.Failed, half.Calls+int(half.Failed), half.FirstFail)
+	}
+	if half.Unsent > 0 {
+		r.Fail(must.Slow, "it couldn't keep up: %d calls were never sent", half.Unsent)
+	}
+	if behind(half) {
+		r.Fail(must.Slow, "it couldn't keep up: it did %.1f calls a second of %.1f", half.PerSecond, half.Offered)
+	}
 }
 
 // Sum fills in the numbers of a row from its rounds. One failed or wrong
@@ -208,15 +258,8 @@ func (r Row) Sum(rounds []Round) Row {
 		}
 		for _, name := range slices.Sorted(maps.Keys(round.halves())) {
 			half := round.halves()[name]
-			if half.Failed > 0 && r.Wrong == "" {
-				r.Wrong = fmt.Sprintf("%d of %d calls failed, the first with: %s", half.Failed, half.Calls+int(half.Failed), half.FirstFail)
-			}
-			if half.Unsent > 0 && r.Wrong == "" {
-				r.Wrong, r.Slow = fmt.Sprintf("it couldn't keep up: %d calls were never sent", half.Unsent), true
-			}
-			if behind(half) && r.Wrong == "" {
-				r.Wrong, r.Slow = fmt.Sprintf("it couldn't keep up: it did %.1f calls a second of %.1f", half.PerSecond, half.Offered), true
-			}
+			r.Lost += half.Lost
+			r.judge(half)
 			if least, ok := calls[name]; !ok || half.Calls < least {
 				calls[name] = half.Calls
 			}
@@ -225,7 +268,7 @@ func (r Row) Sum(rounds []Round) Row {
 			all[name] = append(all[name], value)
 		}
 	}
-	if r.Wrong != "" {
+	if r.Kind != "" {
 		return r
 	}
 	r.Calls, r.Middle = calls, map[string]measure.Spread{}
@@ -242,6 +285,78 @@ func (r Row) test() bool { return IsTest(r.ID) }
 
 // IsTest says whether a row with this name is a test of correctness.
 func IsTest(id string) bool { return strings.HasPrefix(id, "correct/") }
+
+// lacks says what a line would need before anything can be made of it, or gives
+// nil. A line can be good JSON and still have lost what matters.
+func (l Line) lacks() error {
+	things := 0
+	for _, there := range []bool{l.Head != nil, l.Round != nil, l.Row != nil, l.End != nil} {
+		if there {
+			things++
+		}
+	}
+	what := ""
+	switch {
+	case l.Run == "":
+		what = "the name of its run"
+	case l.At.IsZero():
+		what = "its time"
+	case things != 1:
+		what = "one thing in it, a head, a round, a row or an end"
+	case l.Head != nil: // what it lacks counts against the whole run, see unfit
+	case l.Round != nil:
+		what = l.Round.lacks()
+	case l.Row != nil:
+		// A failure counts with whatever is left of it. Only a result has to be whole.
+		if what = l.Row.lacks(); what == "" && l.Row.Kind == "" && l.Row.Wrong == "" {
+			what = l.gone
+		}
+	case l.End.Rows < 1:
+		what = "the number of rows"
+	}
+	if what == "" {
+		return nil
+	}
+	return fmt.Errorf("it has no sign of %s", what)
+}
+
+func (r Round) lacks() string {
+	switch {
+	case r.ID == "" || r.Form == "":
+		return "which row and which form it's about"
+	case len(r.halves()) == 0 && r.Once == nil && r.Memory == nil:
+		return "anything that was measured"
+	}
+	return ""
+}
+
+func (r Row) lacks() string {
+	switch {
+	case r.ID == "" || r.Form == "":
+		return "which row and which form it's about"
+	case r.Kind != "" && !r.Kind.Known():
+		return fmt.Sprintf("a kind of failure that this program knows, only %q", r.Kind)
+	case r.Kind != "" || r.Wrong != "": // it's no result, so it needs no numbers
+		return ""
+	case r.Rounds < 1:
+		return "a round"
+	case len(r.Middle) == 0:
+		return "a number"
+	}
+	for name, s := range r.Middle {
+		if !(s.Low <= s.Middle && s.Middle <= s.High) {
+			return fmt.Sprintf("a middle for %q that lies between the lowest and the highest", name)
+		}
+	}
+	for _, half := range []string{"closed", "steady"} {
+		_, calls := r.Calls[half]
+		_, rate := r.Middle[half+" per second"]
+		if len(r.Calls) > 0 && !calls || calls != rate {
+			return "the " + half + " half"
+		}
+	}
+	return ""
+}
 
 // File writes lines.
 type File struct {

@@ -36,7 +36,7 @@ func others() []Case {
 	}
 	return append(out, Case{
 		ID: "typing", Row: "50 people typing in one document, until everyone sees each edit", Forms: Full,
-		Clients: data.Full.Typists, Most: 2_000, Open: typing,
+		Clients: data.Full.Typists, Most: 10_000, Open: typing,
 		// Everybody types five times a second.
 		Rate: func(e *Env) float64 { return 5 * float64(e.S.Typists) },
 	})
@@ -64,7 +64,7 @@ func readings(n int64) []query.Point {
 // at the end that every reading arrived as it was sent. ready makes a batch
 // before the clock starts.
 func (e *Env) counting(ready func(n int64) []query.Point, save func(points []query.Point) error) Work {
-	before := e.below.stored() // more than the batches there were
+	stored, before := e.below.stored(), e.below.lastBatch()
 	var next atomic.Int64
 	next.Store(before)
 	return Work{
@@ -75,7 +75,7 @@ func (e *Env) counting(ready func(n int64) []query.Point, save func(points []que
 		),
 		Check: func() map[string]float64 {
 			all, good := e.below.between(before, next.Load())
-			checkReadings(next.Load()-before, all, good, e.below.stored()-before)
+			checkReadings(next.Load()-before, all, good, e.below.stored()-stored)
 			return map[string]float64{"readings a call": batch}
 		},
 	}
@@ -86,8 +86,8 @@ func (e *Env) counting(ready func(n int64) []query.Point, save func(points []que
 // the batches had would be more than were saved.
 func checkReadings(batches, readings, good, more int64) {
 	want := batches * batch
-	must.True(readings == want && more == want, "%d readings were saved, and %d are there at their times and %d in all", want, readings, more)
-	must.True(good == want, "%d of the %d readings aren't what was saved", want-good, want)
+	must.Right(readings == want && more == want, "%d readings were saved, and %d are there at their times and %d in all", want, readings, more)
+	must.Right(good == want, "%d of the %d readings aren't what was saved", want-good, want)
 }
 
 func sensorsThroughFabriq(e *Env) Work {
@@ -95,9 +95,17 @@ func sensorsThroughFabriq(e *Env) Work {
 	return e.counting(readings, func(points []query.Point) error { return e.F.Timeseries().BulkWrite(ctx, "tag_readings", points) })
 }
 
+// directPool has as many connections as fabriq has. Left alone, it would have
+// one for each core.
+func directPool(e *Env) (*pgxpool.Pool, error) {
+	cfg := must.Get(pgxpool.ParseConfig(e.E.Owner()))
+	cfg.MaxConns = int32(e.Plan.Shape.Pool)
+	return pgxpool.NewWithConfig(e.Ctx, cfg)
+}
+
 // sensorsDirect uses COPY, the quickest way into TimescaleDB.
 func sensorsDirect(e *Env) Work {
-	pool := must.Get(pgxpool.New(e.Ctx, e.E.Owner()))
+	pool := must.Get(directPool(e))
 	w := e.counting(readings, func(points []query.Point) error {
 		_, err := pool.CopyFrom(e.Ctx, pgx.Identifier{"tag_readings"}, []string{"time", "tenant_id", "tag_id", "value", "quality"},
 			pgx.CopyFromSlice(len(points), func(i int) ([]any, error) {
@@ -145,10 +153,10 @@ func averages(s data.Size, sensor int) []float64 {
 }
 
 func checkHours(got []*Hour, want []float64, from time.Time) {
-	must.True(len(got) == len(want), "there are %d hours", len(got))
+	must.Right(len(got) == len(want), "there are %d hours", len(got))
 	for i, h := range got {
 		at := from.Add(time.Duration(i) * time.Hour)
-		must.True(h.Hour.Equal(at) && math.Abs(h.Average-want[i]) < 1e-6, "the average at %v is %f, and it should be %f at %v", h.Hour, h.Average, want[i], at)
+		must.Right(h.Hour.Equal(at) && math.Abs(h.Average-want[i]) < 1e-6, "the average at %v is %f, and it should be %f at %v", h.Hour, h.Average, want[i], at)
 	}
 }
 
@@ -171,11 +179,11 @@ func checkNear(s data.Size, got []query.SpatialMatch, q data.Place) {
 	for i, m := range got {
 		ids[i] = m.ID
 	}
-	must.True(slices.Equal(ids, q.Want), "%d things are near and %d should be: %v", len(ids), len(q.Want), ids)
+	must.Right(slices.Equal(ids, q.Want), "%d things are near and %d should be: %v", len(ids), len(q.Want), ids)
 	for _, m := range got {
 		card := s.Card(numberOf(m.ID))
 		far := math.Hypot(card.X-q.X, card.Y-q.Y)
-		must.True(math.Abs(m.DistanceM-far) < 1e-3, "%s is %f m away, and not %f", m.ID, far, m.DistanceM)
+		must.Right(math.Abs(m.DistanceM-far) < 1e-3, "%s is %f m away, and not %f", m.ID, far, m.DistanceM)
 	}
 }
 
@@ -240,7 +248,7 @@ type typed struct {
 }
 
 // check wants everybody to have got what was typed.
-func (e *edit) check() { must.True(e.wrong == "", "%q was typed, and %s", e.content, e.wrong) }
+func (e *edit) check() { must.Right(e.wrong == "", "%q was typed, and %s", e.content, e.wrong) }
 
 // letter is what a change puts into the text of a page.
 func letter(c crdt.ChangeRecord) string {
@@ -280,6 +288,7 @@ func typing(e *Env) Work {
 		mu    sync.Mutex
 		text  *crdt.TextState
 		clock int64
+		end   crdt.TextRef // their last letter
 	}
 	all := make([]person, people)
 	for i := range all {
@@ -291,7 +300,8 @@ func typing(e *Env) Work {
 		me.clock++
 		name := fmt.Sprintf("p%03d-", c.Worker%people)
 		now := crdt.HLC{Timestamp: me.clock, NodeID: name}
-		op := must.Get(me.text.Insert(crdt.TextRef{}, "x", name, now))
+		op := must.Get(me.text.Insert(me.end, string(alphabet[(me.clock-1)%26]), name, now))
+		me.end = crdt.TextRef{Origin: op.Origin, Offset: me.text.Len() - 1}
 		change := crdt.ChangeRecord{
 			Table: "pages", PK: strings.TrimPrefix(page, "page/"), Field: "body", CRDTType: crdt.TypeText,
 			HLC: now, NodeID: name, TextOp: op,
@@ -303,7 +313,7 @@ func typing(e *Env) Work {
 		select {
 		case <-it.done:
 		case <-time.After(typingLimit):
-			must.True(false, "not everybody had the edit after %v", typingLimit)
+			must.Stop(must.Lost, "a change never arrived: not everybody had the edit after %v", typingLimit)
 		}
 		return it.edit, nil
 	}, func(_ typed, mine *edit) {
@@ -318,16 +328,32 @@ func typing(e *Env) Work {
 			op(c)
 		},
 		Check: func() map[string]float64 {
-			state := must.Get(json.Marshal(must.Get(e.F.Document().Snapshot(ctx, page))))
-			body := strings.Repeat("x", int(count.Load()))
-			checkPage(string(state), body)
+			state := must.Get(e.F.Document().Snapshot(ctx, page))
+			var now struct{ Body string }
+			must.Do(json.Unmarshal(state.Snapshot, &now))
+			checkPage(now.Body, int(count.Load()), people)
 			return map[string]float64{"edits": float64(count.Load())}
 		},
 		Close: func() { stop(); readers.Wait() },
 	}
 }
 
-// checkPage looks for the whole text in a page.
-func checkPage(page, text string) {
-	must.True(strings.Contains(page, `"`+text+`"`), "the page doesn't have all %d edits", len(text))
+const alphabet = "abcdefghijklmnopqrstuvwxyz"
+
+// checkPage wants a page to have every letter, and each person's letters in one
+// piece and in order. Everybody types the alphabet, over and over. So a letter
+// comes after the one before it in the alphabet, or it's an a and somebody's
+// first one.
+func checkPage(page string, edits, people int) {
+	must.Right(len(page) == edits, "%d letters were typed, and the page has %d", edits, len(page))
+	pieces, last := 0, -1
+	for i := range len(page) {
+		now := strings.IndexByte(alphabet, page[i])
+		if last < 0 || now != (last+1)%len(alphabet) {
+			pieces++
+			must.Right(now == 0, "letter %d of the page is out of order: %.60s", i, page[max(0, i-30):])
+		}
+		last = now
+	}
+	must.Right(pieces <= people, "%d people typed, and the page has %d pieces", people, pieces)
 }

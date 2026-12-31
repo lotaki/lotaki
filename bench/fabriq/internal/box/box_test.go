@@ -33,7 +33,7 @@ func standIn(t *testing.T, script string) (calls func() []string) {
 func TestOnlyOurOwnContainers(t *testing.T) {
 	calls := standIn(t, "exit 0\n")
 	for _, name := range []string{"", "a b", "../x", "A", "x;y", "*"} {
-		for _, do := range []string{"stop", "kill", "again", "exec", "logs", "memory", "usage", "id"} {
+		for _, do := range []string{"stop", "kill", "again", "exec", "logs", "memory", "usage", "reads", "id"} {
 			if err := must.Catch(func() { Docker{}.Do(Ask{Do: do, Name: name}) }); err == nil {
 				t.Errorf("%s of %q was let through", do, name)
 			}
@@ -64,6 +64,7 @@ func TestWhatDockerIsTold(t *testing.T) {
 		{Ask{Do: "memory", Name: "x"}, "stats --no-stream --format {{.MemUsage}} lotaki-bench-fabriq-x"},
 		{Ask{Do: "digest", Spec: spec}, "image inspect --format {{.Id}} some:1"},
 		{Ask{Do: "usage", Name: "x"}, "exec lotaki-bench-fabriq-x cat /sys/fs/cgroup/cpu.stat"},
+		{Ask{Do: "reads", Name: "x"}, "exec lotaki-bench-fabriq-x cat /sys/fs/cgroup/io.stat"},
 		{Ask{Do: "id", Name: "x"}, "inspect --format {{.Id}} lotaki-bench-fabriq-x"},
 		{Ask{Do: "names"}, "ps --all --filter label=lotaki.bench=fabriq --filter name=^/lotaki-bench-fabriq- --format {{.Names}}"},
 	} {
@@ -221,5 +222,28 @@ func TestServer(t *testing.T) {
 	}
 	if text, err := json.Marshal(Ask{Do: "x"}); err != nil || !strings.Contains(string(text), `"do":"x"`) {
 		t.Errorf("%s %v", text, err)
+	}
+}
+
+// Containers on Linux come in at the address that this machine has on their
+// network. With Docker Desktop it has none, or there's no network, or no Docker.
+func TestWhereContainersKnock(t *testing.T) {
+	for answer, want := range map[string]string{
+		"echo 127.0.0.1": "http://127.0.0.1:", "echo ::1": "http://[::1]:",
+		"echo 192.0.2.1": "http://host.docker.internal:", "echo '<no value>'": "http://host.docker.internal:", "echo": "http://host.docker.internal:", "exit 1": "http://host.docker.internal:",
+	} {
+		calls := standIn(t, answer+"\n")
+		s := Serve(echo{}, nil)
+		if got := calls(); got[0] != "network inspect --format {{(index .IPAM.Config 0).Gateway}} lotaki-bench-fabriq-net" {
+			t.Errorf("docker was asked %q", got)
+		}
+		if !strings.HasPrefix(s.URL, want) {
+			t.Errorf("%q leads to %s, want %s", answer, s.URL, want)
+		}
+		r := Remote{URL: strings.Replace(s.URL, "host.docker.internal", "127.0.0.1", 1), Key: s.Key}
+		if got := r.Do(Ask{Do: "stop", Name: "x"}); got != "stop x" {
+			t.Errorf("%q: nobody answers at %s: %q", answer, s.URL, got)
+		}
+		s.Close()
 	}
 }

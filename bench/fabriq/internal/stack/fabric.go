@@ -71,9 +71,9 @@ func (e *Engines) Config(w Want) fabriq.Config {
 }
 
 // Hold keeps an open fabriq together with what the rows need of it. It has no
-// worker.
-func Hold(f *fabriq.Fabriq, stores *fabriq.Stores, reg *registry.Registry) *Fabric {
-	return &Fabric{Fabriq: f, Stores: stores, Reg: reg, Errs: make(chan error, 8), stop: func() {}}
+// worker, and Close runs closers as well.
+func Hold(f *fabriq.Fabriq, stores *fabriq.Stores, reg *registry.Registry, closers ...func()) *Fabric {
+	return &Fabric{Fabriq: f, Stores: stores, Reg: reg, Errs: make(chan error, 8), stop: func() {}, closers: closers}
 }
 
 // Open opens fabriq. Close it when done.
@@ -151,10 +151,7 @@ func (f *Fabric) Close() {
 	}
 	f.stop()
 	f.workers.Wait()
-	for _, c := range f.closers {
-		c()
-	}
-	must.Do(f.Fabriq.Close())
+	must.All(append(f.closers, func() { must.Do(f.Fabriq.Close()) })...)
 }
 
 // Forget takes cards out of the row cache, out of Redis and out of this

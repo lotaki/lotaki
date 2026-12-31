@@ -3,6 +3,7 @@ package stack
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -174,13 +175,11 @@ func (e *Engines) each(do func(box.Spec)) {
 	for _, s := range e.Specs {
 		go func() { failed <- must.Catch(func() { do(s) }) }()
 	}
-	var first error
+	var all []error
 	for range e.Specs {
-		if err := <-failed; err != nil {
-			first = err
-		}
+		all = append(all, <-failed)
 	}
-	must.Do(first)
+	must.Do(errors.Join(all...))
 }
 
 // address finds the container of an engine, or gives "" when the form has none.
@@ -340,6 +339,19 @@ func (e *Engines) Disk() map[string]int64 {
 		text := e.Boxes.Do(box.Ask{Do: "exec", Name: s.Name, Args: []string{"du", "-sk", s.Data}})
 		return 1024 * must.Get(strconv.ParseInt(strings.Fields(text)[0], 10, 64))
 	})
+}
+
+// FromDisk is how much a container has read from the disk since it started, in
+// bytes. What it finds in memory isn't in it. It says false when there is no such
+// container, or when Docker doesn't count that.
+func (e *Engines) FromDisk(engine string) (bytes int64, known bool) {
+	if engine == "" {
+		return 0, false
+	}
+	err := must.Catch(func() {
+		bytes = machine.FromDisk(e.Boxes.Do(box.Ask{Do: "reads", Name: e.Shape.set() + engine}))
+	})
+	return bytes, err == nil
 }
 
 // sizes asks about every container at the same time, because Docker takes

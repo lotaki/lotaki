@@ -1,6 +1,7 @@
 package rows
 
 import (
+	"errors"
 	"hash/maphash"
 	"math"
 	"math/big"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/xraph/fabriq"
 	"github.com/xraph/fabriq/core/query"
 
 	"lotaki.dev/bench/fabriq/internal/data"
@@ -18,6 +20,20 @@ import (
 	"lotaki.dev/bench/fabriq/internal/must"
 	"lotaki.dev/bench/fabriq/internal/stack"
 )
+
+// answered takes an error from fabriq. When fabriq says that a row isn't there,
+// about one that is, that's an answer and a wrong one. Any other error says that
+// something broke down.
+func answered(err error) {
+	must.Right(!errors.Is(err, fabriq.ErrNotFound), "fabriq doesn't find a row that is there: %v", err)
+	must.Do(err)
+}
+
+// have is answered for a value.
+func have[T any](v T, err error) T {
+	answered(err)
+	return v
+}
 
 // clocked makes the operation of a row out of three parts: what has to be ready
 // before, what is timed, and the check of the answer. Every row with calls is
@@ -29,7 +45,7 @@ func clocked[Q, A any](ready func(c *measure.Call) Q, ask func(Q) (A, error), ch
 		c.Start()
 		answer, err := ask(question)
 		c.Stop()
-		must.Do(err)
+		answered(err)
 		check(question, answer)
 	}
 }
@@ -103,19 +119,19 @@ func (b book) has(c *stack.Card) bool {
 // real stops at the first card that isn't what the formulas say.
 func (b book) real(got []*stack.Card) {
 	for _, c := range got {
-		must.True(b.has(c), "%s has a wrong value, or isn't a card of this workspace: %+v", c.ID, *c)
+		must.Right(b.has(c), "%s has a wrong value, or isn't a card of this workspace: %+v", c.ID, *c)
 	}
 }
 
 // list checks an answer that has an order.
 func (b book) list(got []*stack.Card, want []string) {
-	must.True(slices.Equal(cardIDs(got), want), "the list is wrong: %v, with %.0f%% of the right ones", cardIDs(got), 100*share(cardIDs(got), want))
+	must.Right(slices.Equal(cardIDs(got), want), "the list is wrong: %v, with %.0f%% of the right ones", cardIDs(got), 100*share(cardIDs(got), want))
 	b.real(got)
 }
 
 // set checks an answer whose order doesn't matter.
 func (b book) set(got []*stack.Card, want []string) {
-	must.True(same(cardIDs(got), want), "there are %d cards and there should be %d: %v", len(got), len(want), cardIDs(got))
+	must.Right(same(cardIDs(got), want), "there are %d cards and there should be %d: %v", len(got), len(want), cardIDs(got))
 	b.real(got)
 }
 
@@ -123,11 +139,11 @@ func (b book) set(got []*stack.Card, want []string) {
 // with the word and of the right kind. Which 20 come first is up to the
 // engine.
 func (b book) texts(got []*stack.Card, q data.Text) {
-	must.True(len(got) == min(q.Total, data.Hits), "%q finds %d cards and there are %d", q.Word, len(got), q.Total)
-	must.True(len(slices.Compact(slices.Sorted(slices.Values(cardIDs(got))))) == len(got), "%q finds a card twice: %v", q.Word, cardIDs(got))
+	must.Right(len(got) == min(q.Total, data.Hits), "%q finds %d cards and there are %d", q.Word, len(got), q.Total)
+	must.Right(len(slices.Compact(slices.Sorted(slices.Values(cardIDs(got))))) == len(got), "%q finds a card twice: %v", q.Word, cardIDs(got))
 	for _, card := range got {
 		has := data.Card{Title: card.Title, Body: card.Body}.Has(q.Word)
-		must.True(card.Kind == q.Kind && has, "%s shouldn't be found by %q", card.ID, q.Word)
+		must.Right(card.Kind == q.Kind && has, "%s shouldn't be found by %q", card.ID, q.Word)
 	}
 	b.real(got)
 }
@@ -179,18 +195,20 @@ func (j *judge) answer(question int, got []query.VectorMatch, full bool) {
 	seen := map[string]bool{}
 	for _, hit := range got {
 		n := numberOf(hit.ID)
-		must.True(n >= 0 && n < j.e.S.BigCards() && hit.ID == data.CardID(n), "%q isn't a card of this workspace", hit.ID)
-		must.True(!seen[hit.ID], "%s came back twice", hit.ID)
+		must.Right(n >= 0 && n < j.e.S.BigCards() && hit.ID == data.CardID(n), "%q isn't a card of this workspace", hit.ID)
+		must.Right(!seen[hit.ID], "%s came back twice", hit.ID)
 		seen[hit.ID] = true
 		card := j.stand(question, n)
-		must.True(card.site == site, "%s is of %s, and the question was about %s", hit.ID, card.site, site)
-		must.True(card.like <= last+rounding, "%s is closer than the one before it, %.6f after %.6f", hit.ID, card.like, last)
+		must.Right(card.site == site, "%s is of %s, and the question was about %s", hit.ID, card.site, site)
+		must.Right(card.like <= last+rounding, "%s is closer than the one before it, %.6f after %.6f", hit.ID, card.like, last)
 		last = card.like
 	}
-	must.True(len(got) <= data.Nearest && (!full || len(got) == data.Nearest), "%d cards came back, and there should be %d", len(got), data.Nearest)
+	must.Right(len(got) <= data.Nearest, "%d cards came back, and %d were asked for", len(got), data.Nearest)
+	// Fewer isn't wrong. The search was set too low to be of use.
+	must.True(!full || len(got) == data.Nearest, "%d cards came back, and there should be %d", len(got), data.Nearest)
 	for _, hit := range got {
 		like := j.stand(question, numberOf(hit.ID)).like
-		must.True(math.Abs(hit.Score-like) <= rounding, "%s is said to be %.6f alike, and it's %.6f", hit.ID, hit.Score, like)
+		must.Right(math.Abs(hit.Score-like) <= rounding, "%s is said to be %.6f alike, and it's %.6f", hit.ID, hit.Score, like)
 	}
 }
 
@@ -227,8 +245,8 @@ func newTally() *tally { return &tally{of: map[int64]*counts{}, least: 1} }
 // add counts one answer. An answer that has more than most things, or one of
 // them twice, is wrong whatever else is in it.
 func (t *tally) add(question int64, got, want []string, most int) {
-	must.True(len(got) <= most, "%d things came back and %d is the most", len(got), most)
-	must.True(len(slices.Compact(slices.Sorted(slices.Values(got)))) == len(got), "something came back twice: %v", got)
+	must.Right(len(got) <= most, "%d things came back and %d is the most", len(got), most)
+	must.Right(len(slices.Compact(slices.Sorted(slices.Values(got)))) == len(got), "something came back twice: %v", got)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	q, ok := t.of[question]

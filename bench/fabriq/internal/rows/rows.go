@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"os/exec"
@@ -90,8 +91,9 @@ type Env struct {
 
 // connect has the rows use fabriq and the containers.
 func (e *Env) connect() {
-	e.below = tables{e.Ctx, e.E}
-	e.open = func(w stack.Want) *stack.Fabric { return e.E.Open(e.Ctx, w) }
+	run := e.Ctx // what is open here outlives a row
+	e.below = tables{run, e.E}
+	e.open = func(w stack.Want) *stack.Fabric { return e.E.Open(run, w) }
 	e.live = func(ctx context.Context, f *stack.Fabric, q livequery.LiveQuery) (livequery.Snapshot, <-chan livequery.LiveDelta, func(), error) {
 		snap, deltas, handle, err := f.LiveQuery(ctx, q)
 		return snap, deltas, handle.Close, err
@@ -110,6 +112,7 @@ type Case struct {
 	Most    int64              // most calls in a half. 0 is no limit
 	Rate    func(*Env) float64 // for the steady half, when the plan decides it
 	Correct bool               // a test of correctness: one round is enough
+	Reads   string             // the engine whose reads from the disk are printed with the time
 	Open    func(*Env) Work
 }
 
@@ -155,6 +158,7 @@ func Measure(ctx context.Context, p Plan, out *result.File, say stack.Say) {
 	must.True(ok, "there is no size %q", p.Size)
 	cases := Pick(p.Shape.Form, p.Only)
 	must.True(len(cases) > 0, "no row of the form %q matches %q", p.Shape.Form, p.Only)
+	sameBuild(p.Head.Modules, Modules())
 
 	e := &Env{Ctx: ctx, Plan: p, E: stack.Find(p.Boxes(), p.Shape), S: size, V: data.NewVectors(), Say: say}
 	e.connect()
@@ -167,12 +171,12 @@ func Measure(ctx context.Context, p Plan, out *result.File, say stack.Say) {
 		e.Q, e.Cards = size.Ask(e.V), newBook(size)
 	}
 	e.Reopen()
-	defer func() { e.F.Close() }()
+	defer must.After(func() { e.F.Close() })
 
 	head := *p.Head
 	head.Load = p.figure("load")
 	head.Settings, head.Versions = e.E.Settings(ctx)
-	head.Modules, head.Images, head.RoundTrip = Modules(), map[string][]string{}, map[string]map[string]any{}
+	head.Images, head.RoundTrip = map[string][]string{}, map[string]map[string]any{}
 	for _, s := range e.E.Specs {
 		head.Images[s.Name] = slices.Concat(s.Env, s.Args)
 	}
@@ -192,15 +196,15 @@ func Measure(ctx context.Context, p Plan, out *result.File, say stack.Say) {
 // all measures cases one after the other and writes what report needs: the
 // head, which says what is planned, every row, and the end.
 func (e *Env) all(cases []Case, head result.Head, out *result.File) {
-	head.Planned, head.Correct = names(cases), names(correctIn(e.Plan.Shape.Form))
+	head.Planned, head.Correct, head.Rates = names(cases), names(correctIn(e.Plan.Shape.Form)), e.Plan.Rates
 	out.Put(result.Line{Head: &head})
 	for i, c := range cases {
 		e.Say("%d of %d: %s", i+1, len(cases), c.ID)
 		row := e.measure(c, out)
-		must.Do(e.Ctx.Err()) // it was told to stop, and that isn't a finding
 		out.Put(result.Line{Row: &row})
-		if row.Wrong != "" {
-			e.Say("  no result: %s", row.Wrong)
+		must.Do(e.Ctx.Err())
+		if row.Kind != "" {
+			e.Say("  no result, %s: %s", row.Kind, row.Wrong)
 		}
 	}
 	out.Put(result.Line{End: &result.End{Rows: len(cases)}})
@@ -219,8 +223,15 @@ func correctIn(form string) []Case {
 	return slices.DeleteFunc(Pick(form, ""), func(c Case) bool { return !c.Correct })
 }
 
+// sameBuild makes sure that the program which measures has the same fabriq in it
+// as the one that started it and looked up which that is. go.mod may have been
+// changed in between.
+func sameBuild(outside, inside map[string]string) {
+	must.True(maps.Equal(outside, inside), "this program was built with %v, and the one that started it with %v", inside, outside)
+}
+
 // Modules lists the versions of the Go modules built into this program. The
-// ones that come from the local checkout have the commit in the head instead.
+// ones that come from a checkout have its commit in the head instead.
 func Modules() map[string]string {
 	out := map[string]string{}
 	info, _ := debug.ReadBuildInfo()
@@ -253,13 +264,17 @@ var longest = 30 * time.Minute
 
 func (e *Env) measure(c Case, out *result.File) result.Row {
 	clients := max(c.Clients, 1)
-	row := result.Row{ID: c.ID, Row: c.Row, Form: e.Plan.Shape.Form, Try: e.Plan.Try, Clients: clients}
+	row := result.Row{ID: c.ID, Row: c.Row, Form: e.Plan.Shape.Form, Try: e.Plan.Try, Clients: clients, Fixed: e.Plan.Rates[c.ID]}
+	// A call that was given up is still under way. It ends with its row, so that
+	// it can't write anything while the next one looks.
+	run := e.Ctx
+	mine, stop := context.WithCancel(run)
+	e.Ctx = mine
+	defer func() { stop(); e.Ctx = run }()
 	var rounds []result.Round
+	var w Work
 	err := must.Catch(func() {
-		w := c.Open(e)
-		if w.Close != nil {
-			defer w.Close()
-		}
+		w = c.Open(e)
 		most := cmp.Or(w.Most, c.Most)
 		rest := func() {
 			// Before too, because some rows open fabriq again when they rest,
@@ -270,16 +285,18 @@ func (e *Env) measure(c Case, out *result.File) result.Row {
 			}
 			must.Do(e.F.Trouble())
 		}
-		row.Fixed = e.Plan.Rates[c.ID]
-		why := e.refused(w, most, row.Fixed)
-		row.Refused = why != ""
-		must.True(!row.Refused, "%s", why)
+		if why := e.refused(w, most, row.Fixed); why != "" {
+			must.Stop(must.Refused, "%s", why)
+		}
 		var rate float64
 		if w.Op != nil {
 			others := e.watch()
 			warm := measure.Closed(e.Ctx, clients, e.Plan.WarmUp, most, w.Op)
 			row.WarmUp = others()
-			must.True(warm.Failed == 0, "%d calls failed in the warm-up, the first with: %s", warm.Failed, warm.FirstFail)
+			if warm.Failed > 0 {
+				row.Lost = warm.Lost
+				must.Stop(warm.Kind, "%d calls failed in the warm-up, the first with: %s", warm.Failed, warm.FirstFail)
+			}
 			rate = e.rate(c, warm)
 			if slower := e.longEnough(most, rate); slower < rate {
 				row.Lowered = rate
@@ -292,11 +309,15 @@ func (e *Env) measure(c Case, out *result.File) result.Row {
 			count = 1
 		}
 		for n := range count {
-			r := result.Round{ID: c.ID, Form: row.Form, N: n + 1, Before: e.Plan.figure("load"), Noise: map[string]result.Noise{}}
+			r := result.Round{ID: c.ID, Form: row.Form, N: n + 1, Before: e.Plan.figure("load"), Noise: map[string]result.Noise{}, Read: map[string]int64{}}
 			watched := func(what string, run func()) {
+				before, known := e.E.FromDisk(c.Reads)
 				others := e.watch()
 				run()
 				noise := others()
+				if after, still := e.E.FromDisk(c.Reads); known && still {
+					r.Read[what] = after - before
+				}
 				r.Noise[what] = noise
 				r.Others, r.Highest = max(r.Others, noise.Average), max(r.Highest, noise.Highest)
 			}
@@ -329,10 +350,28 @@ func (e *Env) measure(c Case, out *result.File) result.Row {
 			must.Do(measure.Within(longest, func() { row.Checks = w.Check() }))
 		}
 	})
-	if err != nil {
-		row.Wrong = err.Error()
+	switch {
+	case e.Ctx.Err() != nil:
+		row.Fail(must.Stopped, "the run was stopped")
+	case err != nil:
+		row.Fail(must.Of(err), "%v", err)
+		if must.Has(err, must.Lost) {
+			row.Lost = max(row.Lost, 1)
+		}
 	}
-	return row.Sum(rounds)
+	row = row.Sum(rounds)
+	// Closing comes after the row has been judged, so nothing that goes wrong
+	// here can take the place of what was wrong before.
+	stopped := e.Ctx.Err() != nil
+	if w.Close != nil {
+		err = must.Catch(w.Close)
+	} else {
+		err = nil
+	}
+	if e.Ctx.Err() != nil && !stopped {
+		err = must.Error(must.Stopped, "the run was stopped")
+	}
+	return row.Closed(err)
 }
 
 // rate is how many calls a second the steady half sends: a number from the
@@ -367,7 +406,7 @@ func (e *Env) refused(w Work, most int64, fixed float64) string {
 		return "it has no steady half, so -rates can't give it a rate"
 	}
 	if highest := e.longEnough(most, fixed); highest < fixed {
-		return fmt.Sprintf("a half of this row has %d calls at most, so -rates can't give it more than %.0f a second", most, highest)
+		return fmt.Sprintf("a half of this row has %d calls at most, so -rates can't give it more than %g a second", most, math.Floor(highest))
 	}
 	return ""
 }

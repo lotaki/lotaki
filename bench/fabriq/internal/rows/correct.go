@@ -15,6 +15,7 @@ import (
 
 	"github.com/xraph/fabriq"
 	"github.com/xraph/fabriq/core/command"
+	"github.com/xraph/fabriq/core/fabriqerr"
 	"github.com/xraph/fabriq/core/livequery"
 	"github.com/xraph/fabriq/core/policy"
 	"github.com/xraph/fabriq/core/query"
@@ -49,7 +50,7 @@ func correct() []Case {
 func twoPeople(e *Env) map[string]float64 {
 	card := e.ownCard(0, 1)
 	ctx, cards := e.in(card.Workspace), repo[stack.Card](e)
-	start := must.Get(cards.Get(ctx, card.ID))
+	start := have(cards.Get(ctx, card.ID))
 	var added, refused atomic.Int64
 	var wg sync.WaitGroup
 	errs := make([]error, 16)
@@ -57,7 +58,7 @@ func twoPeople(e *Env) map[string]float64 {
 		wg.Go(func() {
 			errs[p] = must.Catch(func() {
 				for range 50 {
-					now := must.Get(cards.Get(ctx, card.ID))
+					now := have(cards.Get(ctx, card.ID))
 					_, err := e.F.Exec(ctx, command.Command{
 						Entity: "card", Op: command.OpPatch, AggID: card.ID, ExpectedVersion: &now.Version,
 						Patch: map[string]any{"position": now.Position + 1},
@@ -66,7 +67,7 @@ func twoPeople(e *Env) map[string]float64 {
 						refused.Add(1)
 						continue
 					}
-					must.Do(err)
+					answered(err)
 					added.Add(1)
 				}
 			})
@@ -74,14 +75,14 @@ func twoPeople(e *Env) map[string]float64 {
 	}
 	wg.Wait()
 	must.Do(errors.Join(errs...))
-	end := must.Get(cards.Get(ctx, card.ID))
+	end := have(cards.Get(ctx, card.ID))
 	checkAdded(added.Load(), end.Position-start.Position, end.Version-start.Version)
 	return map[string]float64{"added": float64(added.Load()), "refused": float64(refused.Load())}
 }
 
 // checkAdded wants every success to have counted once.
 func checkAdded(added, more, versions int64) {
-	must.True(more == added && versions == added, "%d additions gave %d more and %d versions", added, more, versions)
+	must.Right(more == added && versions == added, "%d additions gave %d more and %d versions", added, more, versions)
 }
 
 func searchAfterWrite(e *Env) map[string]float64 {
@@ -125,9 +126,9 @@ type look func() (*view, <-chan livequery.LiveDelta, func())
 
 func (e *Env) look(ctx context.Context, board string, limit int) look {
 	return func() (*view, <-chan livequery.LiveDelta, func()) {
-		snap, deltas, handle, err := e.F.LiveQuery(ctx, boardQuery(board, limit))
+		snap, deltas, end, err := e.live(ctx, e.F, boardQuery(board, limit))
 		must.Do(err)
-		return &view{ids: shown(snap)}, deltas, handle.Close
+		return &view{ids: shown(snap)}, deltas, end
 	}
 }
 
@@ -237,17 +238,19 @@ func liveResults(e *Env) map[string]float64 {
 	must.Get(e.F.ReconcileLiveQueries(ctx))
 	close(mended)
 	done.Wait()
-	must.Do(errors.Join(errs...))
-	checkViews(&wrong, views)
+	checkViews(wrong.Load(), errs)
 	return map[string]float64{
 		"changes": changes, "views": views, "hang-ups": float64(hangUps.Load()),
 		"views that were wrong before ReconcileLiveQueries": float64(drifted.Load()),
 	}
 }
 
-// checkViews wants every view to have been right in the end.
-func checkViews(wrong *atomic.Int64, views int) {
-	must.True(wrong.Load() == 0, "%d of %d views differ from a fresh list, even after ReconcileLiveQueries", wrong.Load(), views)
+// checkViews wants every view to have been right in the end. One that was wrong is
+// wrong, whatever happened to another one. errs has one entry for each view.
+func checkViews(wrong int64, errs []error) {
+	must.Do(errors.Join(must.Catch(func() {
+		must.Right(wrong == 0, "%d of %d views differ from a fresh list, even after ReconcileLiveQueries", wrong, len(errs))
+	}), errors.Join(errs...)))
 }
 
 // differ is 1 when two lists aren't equal and 0 when they are.
@@ -262,13 +265,26 @@ func differ(a, b []string) int64 {
 func (e *Env) ownOnly(what string, ids []string) {
 	for _, id := range ids {
 		number := numberOf(id)
-		must.True(e.S.WorkspaceOf(number/data.CardsPerBoard) == 1, "%s shows %s of another workspace", what, id)
+		must.Right(e.S.WorkspaceOf(number/data.CardsPerBoard) == 1, "%s shows %s of another workspace", what, id)
 	}
+}
+
+// sayNo wants a read to be turned down, and in the right way. Any other error is
+// a breakdown, because it says nothing about who may read what.
+func sayNo(what string, err, want error) {
+	must.Right(err != nil, "%s works, and it should say %v", what, want)
+	must.True(errors.Is(err, want), "%s says %v, and it should say %v", what, err, want)
+}
+
+// refused says whether fabriq turned a read down, which is always safe. Any
+// other error doesn't say that somebody may not read, only that nobody can.
+func refused(err error) bool {
+	return err != nil && fabriqerr.CodeOf(err) == fabriqerr.CodePermissionDenied
 }
 
 // nothing wants an answer to be empty.
 func nothing(what string, found int) {
-	must.True(found == 0, "%s shows %d things of another workspace", what, found)
+	must.Right(found == 0, "%s shows %d things of another workspace", what, found)
 }
 
 // tenants tries every kind of read from another workspace.
@@ -276,7 +292,7 @@ func tenants(e *Env) map[string]float64 {
 	other, q := e.in(1), e.Q
 	cards := repo[stack.Card](e)
 	_, err := cards.Get(other, data.CardID(0))
-	must.True(errors.Is(err, fabriq.ErrNotFound), "reading a card of another workspace says %v", err)
+	sayNo("reading a card of another workspace", err, fabriq.ErrNotFound)
 	own := func(what string, ids []string, err error) {
 		must.Do(err)
 		e.ownOnly(what, ids)
@@ -308,7 +324,7 @@ func tenants(e *Env) map[string]float64 {
 		tries += 8
 	}
 	_, err = cards.Get(e.Ctx, data.CardID(0))
-	must.True(errors.Is(err, fabriq.ErrNoTenant), "reading without a workspace says %v", err)
+	sayNo("reading without a workspace", err, fabriq.ErrNoTenant)
 	return map[string]float64{"reads tried": float64(tries)}
 }
 
@@ -316,20 +332,21 @@ func tenants(e *Env) map[string]float64 {
 // see one site and a few shares.
 func hidden(e *Env) map[string]float64 {
 	f := e.E.Open(e.Ctx, stack.Want{})
-	defer f.Close()
+	defer must.After(f.Close)
 	guarded, _ := f.As(e.Ctx, e.E, stack.Engineer)
 	ctx, few := e.in(0), e.S.SharedFew()
 	allowed := func(id string) bool { return few[numberOf(id)] || e.S.Card(numberOf(id)).Site == data.OwnSite }
 	secret := firstHidden(allowed)
 	cards := must.Get(query.For[stack.Card](f.Reg, guarded.Relational())).WithSearch(guarded.Search()).WithVector(guarded.Vector()).WithGraph(guarded.Graph())
 	_, err := cards.Get(ctx, secret)
-	must.True(err != nil, "a hidden card can be read by ID")
+	sayNo("reading a hidden card by ID", err, fabriq.ErrNotFound)
 	seen, out := 0, map[string]float64{}
 	check := func(what string, ids []string, err error) {
-		if err != nil {
-			out["times refused: "+what]++ // saying no is safe
+		if refused(err) {
+			out["times refused: "+what]++
 			return
 		}
+		must.Do(err)
 		allAllowed(what, ids, allowed)
 		seen += len(ids)
 	}
@@ -348,14 +365,14 @@ func hidden(e *Env) map[string]float64 {
 			handle.Close()
 		}
 	}
-	must.True(seen > 0, "the engineer sees nothing at all")
+	must.Right(seen > 0, "the engineer sees nothing at all")
 	out["cards shown"] = float64(seen)
 	return out
 }
 
 func allAllowed(what string, ids []string, allowed func(id string) bool) {
 	for _, id := range ids {
-		must.True(allowed(id), "%s shows the hidden card %s", what, id)
+		must.Right(allowed(id), "%s shows the hidden card %s", what, id)
 	}
 }
 
@@ -431,9 +448,9 @@ func (e *Env) survived(safe []string) {
 // checkSurvived wants a row and an event for every acknowledged write, and no
 // row without an event.
 func checkSurvived(safe []string, rows, events, half int64) {
-	must.True(rows == int64(len(safe)), "%d writes were acknowledged and %d are there", len(safe), rows)
-	must.True(events == rows, "%d writes have %d events", rows, events)
-	must.True(half == 0, "%d rows have no event", half)
+	must.Right(rows == int64(len(safe)), "%d writes were acknowledged and %d are there", len(safe), rows)
+	must.Right(events == rows, "%d writes have %d events", rows, events)
+	must.Right(half == 0, "%d rows have no event", half)
 }
 
 // killDuringWrites kills the program with fabriq in it five times.

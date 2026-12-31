@@ -96,7 +96,7 @@ func (e *Env) getCards(pick func(n int64) int, next *atomic.Int64, get func(ctx 
 		err := get(ctx, w.id, &got)
 		return &got, err
 	}, func(w wanted, got *stack.Card) {
-		must.True(e.isCard(got, w.n), "asked for %s and got %+v", w.id, *got)
+		must.Right(e.isCard(got, w.n), "asked for %s and got %+v", w.id, *got)
 	})
 }
 
@@ -134,7 +134,7 @@ func (e *Env) through(m remembered, hot bool) Work {
 	if hot {
 		for n := range int64(hotCards) {
 			var got stack.Card
-			must.Do(m.get(e.in(0), data.CardID(e.newCard(n)), &got))
+			answered(m.get(e.in(0), data.CardID(e.newCard(n)), &got))
 		}
 	} else {
 		w.Op, w.Most = e.getCards(e.newCard, &next, m.get), int64(e.S.BigCards())
@@ -210,7 +210,7 @@ func cacheShares(local bool, asked, gets, sets int64) map[string]float64 {
 // input does.
 func serve(e *Env) {
 	f := e.E.Open(e.Ctx, stack.Want{})
-	defer f.Close()
+	defer must.After(f.Close)
 	listen := must.Get(net.Listen("tcp", "127.0.0.1:0"))
 	server := remotegrpc.NewServer(remote.NewHandler(f.Fabriq, f.Reg), remotegrpc.TenantOnly(
 		func(context.Context) (string, error) { return data.Tenant(0), nil },
@@ -234,10 +234,7 @@ func getOverNetwork(e *Env) Work {
 		Op: e.getOp(func(ctx context.Context, id string, into *stack.Card) error {
 			return f.Relational().Get(ctx, "card", id, into)
 		}),
-		Close: func() {
-			must.Do(input.Close())
-			must.Do(server.Wait())
-		},
+		Close: func() { must.All(func() { must.Do(input.Close()) }, func() { must.Do(server.Wait()) }) },
 	}
 }
 
@@ -279,7 +276,7 @@ func list50(e *Env) Work {
 		e.Cards.list(got.cards, each(e.Q.Lists, n).Want)
 		for _, card := range got.cards {
 			who, ok := query.PreloadAs[stack.Member](got.people, "ASSIGNED_TO", card.Assignee)
-			must.True(ok && isMember(who, card.Assignee), "the person of %s is missing or wrong: %+v", card.ID, who)
+			must.Right(ok && isMember(who, card.Assignee), "the person of %s is missing or wrong: %+v", card.ID, who)
 		}
 	})}
 }
@@ -367,7 +364,7 @@ func vectorTuned(e *Env) Work {
 	judge := e.judge()
 	ef := goodEnough([]int{40, 100, 200, 400, 1000}, func(ef int) (right, whole float64) {
 		f := with(ef)
-		defer f.Close()
+		defer must.After(f.Close)
 		return e.quality(func(q int) []string {
 			got := must.Get(nearest(e.in(0), f, judge.questions[q], e.Q.Vectors[q].Site))
 			judge.answer(q, got, false) // a short one means that ef is too low
@@ -464,7 +461,7 @@ func recallWork[T any](e *Env, ask func(question int64) (T, error), cards func(T
 			q, got := each(e.Q.Recalls, n), cards(answer)
 			e.Cards.real(got)
 			ids := cardIDs(got)
-			must.True(slices.Contains(ids, q.Card), "%s isn't among the %d cards recalled", q.Card, len(ids))
+			must.Right(slices.Contains(ids, q.Card), "%s isn't among the %d cards recalled", q.Card, len(ids))
 			counted.add(n%int64(len(e.Q.Recalls)), ids, q.Want, recallMost)
 		}),
 		Check: func() map[string]float64 {

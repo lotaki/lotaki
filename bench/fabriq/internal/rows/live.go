@@ -3,6 +3,7 @@ package rows
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"runtime"
 	"slices"
@@ -20,7 +21,7 @@ import (
 
 func live() []Case {
 	return []Case{
-		{ID: "live/delay", Row: "Write until a live client sees it", Forms: Both, Most: 5_000, Open: liveDelay},
+		{ID: "live/delay", Row: "Write until a live client sees it", Forms: Both, Most: 10_000, Open: liveDelay},
 		{ID: "live/clients", Row: "10,000 live clients on one table", Forms: Both, Open: liveClients},
 	}
 }
@@ -33,17 +34,31 @@ func boardQuery(board string, limit int) livequery.LiveQuery {
 	}
 }
 
+// patience is how long a change may take to reach a live view.
+var patience = 20 * time.Second
+
 // hear waits for the next change of a live view.
 func hear(deltas <-chan livequery.LiveDelta, within time.Duration) livequery.LiveDelta {
 	var d livequery.LiveDelta
 	open := true
 	select {
-	case d, open = <-deltas:
-	case <-time.After(within):
-		must.True(false, "no change arrived in %v", within)
+	case d, open = <-deltas: // it's there already, and that counts even when the time is up
+	default:
+		select {
+		case d, open = <-deltas:
+		case <-time.After(within):
+			must.Stop(must.Lost, "a change never arrived: no change arrived in %v", within)
+		}
 	}
 	must.True(open, "fabriq closed the live view")
 	return d
+}
+
+// heard is what fabriq said about a change: the version it made, and what the
+// live view got.
+type heard struct {
+	version int64
+	last    livequery.LiveDelta
 }
 
 // liveDelay changes a card on a board that somebody is looking at, and waits
@@ -54,29 +69,50 @@ func liveDelay(e *Env) Work {
 	_, deltas, end, err := e.live(ctx, e.F, boardQuery(card.Board, data.CardsPerBoard))
 	must.Do(err)
 	was := e.below.card(card.ID) // before each half, from the table
-	want := was
+	want, changes := was, int64(0)
 	return Work{
 		Rest: func() {
 			e.caughtUp()
 			now := e.below.card(card.ID)
-			must.True(now == want && now.Title != was.Title, "%s was changed from %+v to %+v and the table has %+v", card.ID, was, want, now)
-			was = now
+			must.Right(now == want && now.Title != was.Title, "%s was changed from %+v to %+v and the table has %+v", card.ID, was, want, now)
+			must.Right(now.Version == was.Version+changes, "%d changes made version %d out of %d", changes, now.Version, was.Version)
+			was, changes = now, 0
 		},
 		Op: clocked(func(*measure.Call) changing {
 			title := fmt.Sprintf("live %d", time.Now().UnixNano())
 			return changing{word: title, command: patch(card, map[string]any{"title": title})}
-		}, func(it changing) (last livequery.LiveDelta, err error) {
+		}, func(it changing) (got heard, err error) {
 			r, err := e.F.Exec(ctx, it.command)
-			must.Do(err)
-			for last.AggID != card.ID || last.Version < r.Version {
-				last = hear(deltas, 20*time.Second)
+			answered(err)
+			for got.version = r.Version; got.last.AggID != card.ID || got.last.Version < r.Version; {
+				got.last = hear(deltas, patience)
 			}
-			return last, nil
-		}, func(it changing, last livequery.LiveDelta) {
-			want.Title, want.Version = it.word, want.Version+1
-			checkChange(last, want)
+			return got, nil
+		}, func(it changing, got heard) {
+			// A call before may have broken down after its change was made. So
+			// the version is counted in the end, when nothing has.
+			want.Title, want.Version = it.word, got.version
+			changes++
+			checkChange(got.last, want)
 		}),
 		Close: func() { end(); stop() },
+	}
+}
+
+// everybody wants every view to have heard of a change. A view that hasn't says
+// why, and the worst of that counts. Silence is said first, because it's the one
+// thing that mustn't get lost when another view broke down.
+func everybody(never []error) {
+	views := len(never)
+	never = slices.DeleteFunc(never, func(err error) bool { return err == nil })
+	if len(never) > 0 {
+		says := never[0]
+		for _, err := range slices.Backward(never) {
+			if must.Has(err, must.Lost) {
+				says = err
+			}
+		}
+		must.Stop(must.Of(errors.Join(never...)), "%d of %d live views never got it, and one says: %w", len(never), views, says)
 	}
 }
 
@@ -84,7 +120,7 @@ func liveDelay(e *Env) Work {
 func checkChange(d livequery.LiveDelta, want stack.Card) {
 	var row stack.Card
 	must.Do(json.Unmarshal(d.Row, &row))
-	must.True(d.AggID == want.ID && d.Version == want.Version && fingerprint(&row) == fingerprint(&want),
+	must.Right(d.AggID == want.ID && d.Version == want.Version && fingerprint(&row) == fingerprint(&want),
 		"version %d of %s came as %+v, and it should be %+v", d.Version, d.AggID, row, want)
 }
 
@@ -127,7 +163,7 @@ func shown(snap livequery.Snapshot) []string {
 func liveClients(e *Env) Work {
 	return Work{Once: func() map[string]float64 {
 		f := e.open(stack.Want{})
-		defer f.Close()
+		defer must.After(f.Close)
 		ctx, stop := context.WithCancel(e.in(0))
 		defer stop()
 		before, boxes := heap(), e.E.Memory()
@@ -149,7 +185,7 @@ func liveClients(e *Env) Work {
 			})
 		}
 		opening.Wait()
-		must.Do(slices.MaxFunc(errs, func(a, b error) int { return len(fmt.Sprint(a)) - len(fmt.Sprint(b)) }))
+		must.Do(errors.Join(errs...))
 		out := map[string]float64{"opening took ms": ms(time.Since(start)), "clients": float64(len(channels))}
 		for i, snap := range snaps {
 			e.Cards.view(snap, i%e.S.BigBoards)
@@ -169,16 +205,20 @@ func liveClients(e *Env) Work {
 		card := e.S.Card(0)
 		start = time.Now()
 		r := must.Get(f.Exec(ctx, patch(card, map[string]any{"lane": card.Lane})))
-		var heard []livequery.LiveDelta
+		var all []livequery.LiveDelta
+		var never []error
 		for i := 0; i < len(channels); i += e.S.BigBoards {
-			heard = append(heard, hear(channels[i], 30*time.Second))
+			// All of them wait together, so one that hears nothing takes no
+			// time away from the others.
+			never = append(never, must.Catch(func() { all = append(all, hear(channels[i], time.Until(start.Add(patience)))) }))
 		}
 		out["until all on one board knew ms"] = ms(time.Since(start))
 		want := *stored(card)
 		want.Version = r.Version
-		for _, d := range heard {
+		for _, d := range all {
 			checkChange(d, want)
 		}
+		everybody(never)
 		for _, end := range ends {
 			end()
 		}
