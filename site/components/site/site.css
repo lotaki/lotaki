@@ -382,128 +382,212 @@
     display: block;
     color: var(--mute);
   }
+  /* the front page has a longer title, so the paper gets a little less */
+  .top.home {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  }
+  .home h1 {
+    font-size: clamp(33px, 3.75vw, 55px);
+    line-height: 1.12;
+  }
+
+  /* Studio, on the front page */
   .app {
     display: grid;
-    grid-template-columns: 206px minmax(0, 1fr) 336px;
+    grid-template-columns: 214px minmax(0, 1fr) 336px;
+    grid-template-rows: auto auto 1fr auto;
     background: var(--deep);
   }
   .side {
-    padding: 18px 12px;
+    grid-row: 1/-1;
+    padding: 16px 12px;
     border-right: 1px solid var(--line);
+    font-size: 14.5px;
+  }
+  .side .logo {
     display: flex;
-    flex-direction: column;
-    gap: 3px;
+    gap: 10px;
+    align-items: center;
+    padding: 0 10px 14px;
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--ink);
+    letter-spacing: -0.012em;
+  }
+  .side .logo svg {
+    width: 22px;
+    height: 22px;
   }
   .side .who {
     display: flex;
-    gap: 11px;
+    gap: 6px;
     align-items: center;
-    padding: 0 8px 16px;
-    font-weight: 500;
-  }
-  .side .who b {
-    width: 32px;
-    height: 32px;
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid var(--line2);
     border-radius: 7px;
-    background: var(--water);
-    color: #08211e;
-    display: grid;
-    place-items: center;
-    font-weight: 600;
+    background: var(--pan);
     font-size: 14px;
   }
-  .side .who small {
-    display: block;
+  .side .who b {
+    margin-right: 4px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .side .i {
+    width: 16px;
+    height: 16px;
+  }
+  .side .who .i {
+    width: 13px;
+    height: 13px;
+  }
+  .side .who .i:last-child {
+    margin-left: auto;
+  }
+  .side p {
+    padding: 16px 10px 6px;
+    font-size: 14px;
     color: var(--mute);
-    font-size: 13px;
-    font-weight: 400;
   }
   .side li {
     display: flex;
     gap: 10px;
     align-items: center;
-    padding: 8px;
+    padding: 7px 10px;
     border-radius: 6px;
     color: var(--mute);
-    font-size: 14.5px;
-  }
-  .side li .i {
-    width: 16px;
-    height: 16px;
   }
   .side li em {
     margin-left: auto;
-    font: 13px var(--mono);
+    font-style: normal;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+  }
+  .side .wait {
+    margin-block: -2px;
+    padding: 1px 7px;
+    border-radius: 4px;
+    background: var(--sand);
+    color: #1c1608;
   }
   .side .on {
     background: var(--up);
     color: var(--ink);
   }
-  .side p {
-    padding: 20px 8px 6px;
-    font-size: 13px;
-    color: var(--mute);
-  }
-  .mid {
-    background: var(--pan);
-    display: flex;
-    flex-direction: column;
-  }
   .qs {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 1px;
-    background: var(--line);
+    grid-column: 2/-1;
+    display: flex;
     border-bottom: 1px solid var(--line);
+    background: var(--bg);
   }
   .qs button {
+    display: flex;
+    gap: 9px;
+    align-items: center;
     min-height: 46px;
-    padding: 0 10px;
-    background: var(--pan);
+    padding: 0 18px;
+    border-right: 1px solid var(--line);
     color: var(--mute);
     font-size: 14.5px;
-    text-align: center;
     transition:
       color 0.2s,
       background 0.2s;
+  }
+  .qs .i {
+    width: 15px;
+    height: 15px;
+  }
+  .qs code {
+    font-size: 13px;
   }
   .qs button:hover {
     color: var(--ink);
   }
   .qs [aria-pressed='true'] {
     color: var(--ink);
-    background: var(--up);
+    background: var(--deep);
+    box-shadow: 0 1px var(--deep);
+  }
+  .app .scr {
+    grid-column: 2/-1;
+    gap: 4px 12px;
+  }
+  .scr > .i {
+    width: 16px;
+    height: 16px;
+    color: var(--mute);
+  }
+  .mid {
+    grid-column: 2;
+    container-type: inline-size;
+    background: var(--pan);
+    display: flex;
+    flex-direction: column;
   }
   .dq {
-    padding: 13px 20px;
+    padding: 12px 20px;
     border-bottom: 1px solid var(--line);
+    background: var(--deep);
     font: 13.5px/1.6 var(--mono);
     color: var(--mute);
-    min-height: 48px;
   }
   .dq b {
     font-weight: 400;
     color: var(--water);
   }
+  .cols,
+  .tk button {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr) 156px 136px 56px;
+    gap: 0 16px;
+    align-items: center;
+    width: 100%;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--line);
+  }
+  .cols {
+    height: 42px;
+    font-size: 14px;
+    color: var(--mute);
+  }
+  .cols > span {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    white-space: nowrap;
+  }
+  .cols > :last-child {
+    justify-content: end;
+  }
+  .cols .i {
+    flex: none;
+    width: 14px;
+    height: 14px;
+  }
+  .cols kbd {
+    padding: 0 5px;
+    border: 1px solid var(--line2);
+    border-radius: 4px;
+    font:
+      13px/18px var(--font-instrument),
+      sans-serif;
+  }
+  .cols i {
+    width: 34px;
+    height: 6px;
+    margin-left: auto;
+  }
   .tk {
-    min-height: 290px;
     flex: 1;
     display: flex;
     flex-direction: column;
   }
   .tk button {
-    flex: 1;
-    max-height: 80px;
-  }
-  .tk button {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 112px 58px;
-    gap: 14px;
-    align-items: center;
-    width: 100%;
-    min-height: 58px;
-    padding: 7px 20px;
-    border-bottom: 1px solid var(--line);
+    flex: 1 0 auto;
+    min-height: 46px;
+    max-height: 56px;
+    padding-block: 5px;
     transition: background 0.2s;
   }
   .tk button:hover {
@@ -511,11 +595,14 @@
   }
   .tk [aria-pressed='true'] {
     background: var(--up);
+    box-shadow: inset 2px 0 var(--water);
+  }
+  .tk code {
+    font-size: 13.5px;
   }
   .tk small {
-    display: block;
     color: var(--mute);
-    font-size: 14px;
+    font-size: 14.5px;
   }
   .tk em {
     font: 13px var(--mono);
@@ -525,10 +612,69 @@
   .tk .hot em {
     color: var(--water);
   }
+  /* what changed last, and who did it */
+  .tk .cell {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    align-self: stretch;
+    margin: -5px -10px;
+    padding: 0 10px;
+  }
+  .tk .hot .cell {
+    background: #1d3f3b;
+  }
+  .tk .cell b {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--water);
+    color: #10201d;
+    font-size: 13px;
+    font-weight: 500;
+  }
   .tk p {
     padding: 22px 20px;
     color: var(--mute);
     font-size: 14.5px;
+  }
+  @container (max-width: 700px) {
+    .cols,
+    .tk button {
+      grid-template-columns: 96px minmax(0, 1fr) 150px 56px;
+    }
+    .cols > :nth-child(4) {
+      display: none;
+    }
+    .tk small {
+      grid-area: 2/2;
+      font-size: 14px;
+    }
+    .tk button > :not(small, :nth-child(2)) {
+      grid-row: 1/3;
+    }
+    .tk button {
+      flex: none;
+      padding-block: 7px;
+      max-height: none;
+    }
+    .tk .cell {
+      margin-block: -7px;
+    }
+  }
+  @container (max-width: 505px) {
+    .cols,
+    .tk button {
+      grid-template-columns: minmax(0, 1fr) 112px;
+      padding-inline: 16px;
+    }
+    .cols > :is(:first-child, :last-child),
+    .tk :is(code, em, b) {
+      display: none;
+    }
+    .tk small {
+      grid-area: 2/1;
+    }
   }
   .st {
     display: flex;
@@ -541,11 +687,29 @@
     content: '';
     width: 8px;
     height: 8px;
-    border-radius: 50%;
-    box-shadow: inset 0 0 0 2px var(--c);
-  }
-  .st.f::before {
+    border-radius: 1px;
     background: var(--c);
+  }
+  .ftr {
+    grid-column: 2/-1;
+    display: flex;
+    gap: 20px;
+    padding: 9px 20px;
+    border-top: 1px solid var(--line);
+    background: var(--bg);
+    font-size: 14px;
+    color: var(--mute);
+  }
+  /* always one line, or the page would move while it runs by itself */
+  .ftr span {
+    flex: none;
+    white-space: nowrap;
+  }
+  .ftr :nth-child(2):not(:last-child) {
+    color: var(--water);
+  }
+  .ftr :last-child {
+    margin-left: auto;
   }
   .scr {
     grid-column: 1/-1;
@@ -589,6 +753,9 @@
     color: var(--mute);
     letter-spacing: 0;
     margin-bottom: 3px;
+  }
+  .ins h2 span {
+    display: block;
   }
   .ins > p {
     font-size: 14px;
@@ -688,8 +855,16 @@
   .scr label b {
     font-weight: 500;
   }
-  .past .tk .hot em {
+  .past .tk .hot em,
+  .past .ftr :nth-child(2):not(:last-child) {
     color: var(--sand);
+  }
+  .past .tk .hot .cell {
+    background: #3a3222;
+  }
+  .past .tk .cell b {
+    background: var(--sand);
+    color: #1c1608;
   }
   .cap {
     display: flex;
@@ -700,6 +875,11 @@
     padding-top: 12px;
     font-size: 14px;
     color: var(--mute);
+  }
+  .cap > span {
+    flex: 1 1 0;
+    min-width: min(100%, 60ch);
+    text-wrap: balance;
   }
   .cap button {
     display: flex;
@@ -1645,9 +1825,9 @@
   &.off * {
     animation: none !important;
   }
-  @media (max-width: 1180px) {
+  @media (max-width: 1260px) {
     .app {
-      grid-template-columns: minmax(0, 1fr) 316px;
+      grid-template-columns: 0 minmax(0, 1fr) 316px;
     }
     .side {
       display: none;
@@ -1720,7 +1900,8 @@
     }
   }
   @media (max-width: 760px) {
-    .top {
+    .top,
+    .top.home {
       grid-template-columns: minmax(0, 1fr);
     }
     .hill {
@@ -1736,9 +1917,20 @@
       padding-bottom: 22px;
     }
     .app {
-      grid-template-columns: minmax(0, 1fr);
+      grid-template-columns: 0 minmax(0, 1fr);
+      grid-template-rows: none;
+    }
+    .qs button {
+      flex: 1 1 auto;
+      justify-content: center;
+      padding: 0 8px;
+    }
+    .qs .i,
+    .app .scr > .i {
+      display: none;
     }
     .ins {
+      grid-column: 2;
       border-left: 0;
       border-top: 1px solid var(--line);
     }
@@ -1784,13 +1976,8 @@
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 18px 16px;
     }
-    .tk button {
-      grid-template-columns: minmax(0, 1fr) 104px;
-      padding-inline: 16px;
-    }
-    .tk em {
-      display: none;
-    }
+    .ftr,
+    .ins,
     .dq {
       padding-inline: 16px;
     }
@@ -1862,6 +2049,10 @@
     }
   }
   @media (max-width: 480px) {
+    /* the table and the log say the same, and there's no room for it */
+    .ftr :nth-child(2):not(:last-child) {
+      display: none;
+    }
     .wh {
       padding-block: 10px;
       gap: 14px;

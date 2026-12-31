@@ -53,11 +53,12 @@ any other, and `<br>`, which starts a new line. That goes for links in HTML too,
 Markdown. What isn't an HTML tag stays as you wrote it, so `<String>` is still there, and so is a tag you
 never close, such as the `<table>` in a sentence about tables.
 
-Every word you write should be on the page. The build counts the letters of both and tells you when there
-are fewer on the page. That happens to words on the first line of a code block, next to the language, because
-only `title="..."` shows up there. The count leaves out what isn't meant to be read: HTML comments,
-`[//]: # (a comment)`, the address and the title of a link, and in a code block the name of the language,
-`lineNumbers`, `noCopy` and numbers between `{` and `}`.
+Every word you write should be on the page. The build counts the letters of both and tells you when
+there are fewer on the page. That happens to words on the first line of a code block, next to the
+language, because only a `title="..."` after the language shows up there. The count leaves out what
+isn't meant to be read: HTML comments, `[//]: # (a comment)`, the address and the title of a link, and
+in a code block the name of the language, `lineNumbers` or `lineNumbers=4`, `noCopy`, and numbers
+between `{` and `}`.
 
 The address of a page is the name of its file. Characters that mean something else in an address turn
 into a `-`, and if two files would end up with the same one, the second gets a number. A very long name is

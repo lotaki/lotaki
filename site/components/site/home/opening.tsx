@@ -2,11 +2,11 @@
 
 import Link from 'next/link';
 import { useReducer, useRef, type CSSProperties } from 'react';
-import { Icon } from '../icon';
+import { Icon, Mark, type IconName } from '../icon';
 import { RAMP } from '../paper/colors';
 import { Relief } from '../paper/relief';
 import type { Picture } from '../paper/types';
-import { Marked, MotionButton, num, useEvery } from '../ui';
+import { Marked, MotionButton, num, plural, useEvery } from '../ui';
 import {
   clock,
   deskReducer,
@@ -16,6 +16,7 @@ import {
   STATUSES,
   TICKETS,
   type Desk,
+  type Row,
 } from './desk-state';
 
 /** What it does until you touch it: three changes, then a look back. */
@@ -63,9 +64,80 @@ function track(desk: Desk) {
 function Status({ status }: { status: number }) {
   const s = STATUSES[status];
   return (
-    <span className={status === 3 ? 'st f' : 'st'} style={{ '--c': s.color } as CSSProperties}>
+    <span className="st" style={{ '--c': s.color } as CSSProperties}>
       {s.name}
     </span>
+  );
+}
+
+/** How many of the rows you see have which status, as a bar. */
+function share(rows: Row[]) {
+  let end = 0;
+  const parts = STATUSES.map(({ color }, i) => {
+    const from = end;
+    end += (rows.filter((r) => r.status === i).length / rows.length) * 100;
+    return `${color} ${from}% ${end}%`;
+  });
+  return `linear-gradient(90deg, ${parts.join()})`;
+}
+
+const MENU: [part: string, items: [icon: IconName, name: string, count?: number][]][] = [
+  [
+    'Work',
+    [
+      ['bot', 'Agents', 3],
+      ['inbox', 'Approvals', 3],
+      ['history', 'Runs', 6],
+    ],
+  ],
+  [
+    'Data',
+    [
+      ['table-2', 'Tables', 30],
+      ['text-search', 'Queries', 6],
+      ['square-function', 'Functions', 4],
+      ['braces', 'Schema'],
+      ['git-branch', 'Branches', 4],
+    ],
+  ],
+  [
+    'Access',
+    [
+      ['users', 'People', 9],
+      ['key-round', 'Keys', 3],
+    ],
+  ],
+];
+
+/** The menu of Studio. It's a picture, so nothing in it can be pressed. */
+function Menu({ on }: { on: string }) {
+  return (
+    <div className="side">
+      <p className="logo">
+        <Mark />
+        Lotaki Studio
+      </p>
+      <p className="who">
+        <b>Acme</b>
+        <Icon name="git-branch" />
+        main
+        <Icon name="chevrons-up-down" />
+      </p>
+      {MENU.map(([part, items]) => (
+        <div key={part}>
+          <p>{part}</p>
+          <ul>
+            {items.map(([icon, name, count]) => (
+              <li key={name} className={name === on ? 'on' : undefined}>
+                <Icon name={icon} />
+                {name}
+                {count && <em className={name === 'Approvals' ? 'wait' : undefined}>{count}</em>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -105,7 +177,7 @@ export function Opening() {
 
   return (
     <>
-      <div className="top">
+      <div className="top home">
         <div>
           <h1>
             Your data, and how it got there.
@@ -130,7 +202,24 @@ export function Opening() {
         onFocusCapture={touch}
         onPointerDownCapture={touch}
       >
+        <Menu on={desk.query ? 'Queries' : 'Tables'} />
+
+        <div className="qs" role="group" aria-label="Query">
+          {QUERIES.map((q, i) => (
+            <button
+              key={q.name}
+              type="button"
+              aria-pressed={i === desk.query}
+              onClick={() => act({ type: 'query', query: i })}
+            >
+              <Icon name={i ? 'text-search' : 'table-2'} />
+              {i ? <code>{q.name}</code> : q.name}
+            </button>
+          ))}
+        </div>
+
         <div className="scr">
+          <Icon name="clock" />
           <label htmlFor="log-position">
             <b>LSN {num(lsn)}</b>
             <small>{live ? `${clock(minute)}, now` : clock(minute)}</small>
@@ -162,54 +251,30 @@ export function Opening() {
           </button>
         </div>
 
-        <div className="side">
-          <div className="who">
-            <b>A</b>
-            <span>
-              Acme<small>Tenant</small>
-            </span>
-          </div>
-          <ul>
-            <li className="on">
-              <Icon name="ticket" />
-              Tickets<em>{TICKETS.length}</em>
-            </li>
-            <li>
-              <Icon name="users" />
-              Customers<em>42</em>
-            </li>
-            <li>
-              <Icon name="receipt" />
-              Invoices<em>310</em>
-            </li>
-          </ul>
-          <p>In this moment</p>
-          <ul>
-            {STATUSES.map((s, i) => (
-              <li key={s.name}>
-                <Status status={i} />
-                <em>{rows.filter((r) => r.status === i).length}</em>
-              </li>
-            ))}
-          </ul>
-        </div>
-
         <div className="mid">
-          <div className="qs" role="group" aria-label="Query">
-            {QUERIES.map((q, i) => (
-              <button
-                key={q.name}
-                type="button"
-                aria-pressed={i === desk.query}
-                onClick={() => act({ type: 'query', query: i })}
-              >
-                {q.name}
-              </button>
-            ))}
-          </div>
           <p className="dq">
             <Marked text={QUERIES[desk.query].text} />
           </p>
+          <div className="cols" aria-hidden="true">
+            <span>
+              <Icon name="hash" />
+              Ticket <kbd>PK</kbd>
+            </span>
+            <span>
+              <Icon name="type" />
+              Subject
+            </span>
+            <span>
+              <Icon name="circle-dot" />
+              Status
+              {found.length > 0 && <i style={{ background: share(found.map((i) => rows[i])) }} />}
+            </span>
+            <span>
+              <Icon name="link" />
+              Customer <kbd>FK</kbd>
+            </span>
+            <span>LSN</span>
+          </div>
           <div className="tk" role="group" aria-label="Tickets">
             {found.map((i) => (
               <button
@@ -219,11 +284,13 @@ export function Opening() {
                 className={i === changed ? 'hot' : undefined}
                 onClick={() => act({ type: 'ticket', ticket: i })}
               >
-                <span>
-                  {TICKETS[i].subject}
-                  <small>{TICKETS[i].customer}</small>
+                <code>{TICKETS[i].id}</code>
+                <span>{TICKETS[i].subject}</span>
+                <span className="cell">
+                  <Status status={rows[i].status} />
+                  {i === changed && <b>{log[at - 1].who}</b>}
                 </span>
-                <Status status={rows[i].status} />
+                <small>{TICKETS[i].customer}</small>
                 <em>{num(rows[i].lsn)}</em>
               </button>
             ))}
@@ -237,6 +304,7 @@ export function Opening() {
               Ticket {TICKETS[desk.ticket].id}, {TICKETS[desk.ticket].customer}
             </small>
             {TICKETS[desk.ticket].subject}
+            <span>{plural(rows[desk.ticket].made, 'record')} made it what it is.</span>
           </h2>
           <div className="sg" role="group" aria-label="Ticket status">
             {STATUSES.map((s, i) => (
@@ -290,12 +358,24 @@ export function Opening() {
             </div>
           </div>
         </div>
+
+        <p className="ftr">
+          <span>{plural(found.length, 'row')}</span>
+          {at > 0 && (
+            <span>
+              {log[at - 1].who} set Status of {TICKETS[changed].id} to{' '}
+              {STATUSES[log[at - 1].status].name}
+            </span>
+          )}
+          <span>{live ? 'Live' : 'Read-only'}</span>
+        </p>
       </div>
 
       <div className="cap">
         <span>
           Each sheet of paper is one record in the log. Drag back and they lift off, and the tickets
-          go back too. Everything you can click on this page is a simulation with example data.
+          go back too. This is Lotaki Studio, and it&apos;s in design as well. Everything you can
+          click on this page is a simulation with example data.
         </span>
         <MotionButton />
       </div>

@@ -98,6 +98,10 @@ for (const [html, left] of [
   ['<picture><source srcset="a"><img src="b.png"></picture>', '  b.png '],
   ['<img src = "a.png">', 'a.png'],
   ['<img src="a&amp;b.png">', 'a&b.png'],
+  ['<img alt="b src=c.png d" src="a.png">', 'a.png'],
+  ['<img hidden alt=\'src="c.png"\' data-src=d.png SRC=a.png>', 'a.png'],
+  ['<img src="a.png" src="b.png">', 'a.png'],
+  ['<img src alt="b">', ''],
 ])
   assert.equal(words((await read(html))[1]), left, html);
 for (const tag of (
@@ -140,6 +144,9 @@ await assert.rejects(read('> '.repeat(400)), /levels deep/);
 assert.equal(missing('a b-c 1.10', '1 0 cab 1'), undefined);
 assert.equal(missing('one two, two', 'one'), 'two');
 assert.equal(missing('two two', 'two'), 'two');
+assert.equal(missing('q w e r t y', ''), 'q, w, e, r, t');
+assert.equal(missing('ab ab cd', 'a b cd ab x'), undefined);
+assert.equal(missing('ab ab cd ef', 'a b cd ab x'), 'ef');
 const { renderToStaticMarkup } = createRequire(import.meta.url)('react-dom/server');
 for (const [after, lost] of [
   ['title="Read me" {1,3-5} lineNumbers=4 noCopy', undefined],
@@ -150,8 +157,24 @@ for (const [after, lost] of [
   ['title=Read', 'title, Read'],
   ['title="One" title="Two"', 'One'],
   ['tab="Two"', 'tab, Two'],
+  ['{1, 3} noCopy{2}', undefined],
+  ['lineNumbers="Read this"', 'lineNumbers, Read, this'],
+  ["noCopy='Read this'", 'noCopy, Read, this'],
+  ['lineNumbersAre fine', 'lineNumbersAre, fine'],
 ])
   assert.equal((await show(`\`\`\`text ${after}\n+\n\`\`\``, {})).lost, lost, after);
+// a title in the place of the language, and a language without one
+for (const [first, lost] of [
+  ['title="Read-me.txt"', 'Read, me, txt'],
+  ["title='Read me'", 'Read, me'],
+  ['js{1,2}', undefined],
+  ['c++', undefined],
+  ['', undefined],
+])
+  assert.equal((await show(`\`\`\`${first}\n+\n\`\`\``, {})).lost, lost, first);
+// words that are also somewhere else
+const named = 'The filename is next.config.js.\n\n```js filename="next.config.js"\n+\n```';
+assert.equal((await show(named, {})).lost, 'filename, next, config, js');
 // a heading somebody wrote, and the one Fumadocs puts above the footnotes
 assert.equal((await show('## Footnote label\n\na', {})).lost, undefined);
 assert.equal((await show('```js Footnotes\n+\n```\n\n[^1]\n\n[^1]: a', {})).lost, 'Footnotes');
@@ -193,6 +216,7 @@ for (const [written, addresses] of [
     'b c.png!,e.png!,f.png!',
   ],
   ['<!-- <img src="a.png"> --> <img alt="b"> <b>', ''],
+  ['<img alt="b src=c.png d" src="a.png">', 'a.png!'],
 ])
   assert.equal((await found(written)).join(), addresses, written);
 

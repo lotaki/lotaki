@@ -26,9 +26,34 @@ export const TICKETS = [
     customer: 'Northwind',
     doubleCharge: false,
   },
+  {
+    id: '1035',
+    subject: 'Receipt for our yearly payment',
+    customer: 'Quiet Library',
+    doubleCharge: false,
+  },
+  {
+    id: '1034',
+    subject: 'A colleague left, remove them',
+    customer: 'Thistle Tea',
+    doubleCharge: false,
+  },
+  {
+    id: '1033',
+    subject: 'Move us to the Business plan',
+    customer: 'Little Fern',
+    doubleCharge: false,
+  },
+  {
+    id: '1032',
+    subject: 'Change the card on our account',
+    customer: 'Paper Crane',
+    doubleCharge: false,
+  },
 ];
 
-export type Row = { status: number; lsn: number };
+/** `made` is how many records it took so far. */
+export type Row = { status: number; lsn: number; made: number };
 /** `minute` counts from midnight. */
 export type LogRecord = {
   ticket: number;
@@ -39,14 +64,14 @@ export type LogRecord = {
 };
 
 export const QUERIES: { name: string; text: string; match: (row: Row, i: number) => boolean }[] = [
-  { name: 'All tickets', text: 'source ticket | <b>limit</b> 20', match: () => true },
+  { name: 'Tickets', text: 'source ticket | <b>limit</b> 20', match: () => true },
   {
-    name: 'Open now',
+    name: 'open_tickets',
     text: 'source ticket | <b>where</b> status == "open" | <b>limit</b> 20',
     match: (row) => row.status === 0,
   },
   {
-    name: 'About double charges',
+    name: 'charged_twice',
     text: 'source ticket | <b>match</b> text for "charged twice" | <b>limit</b> 20',
     match: (_, i) => TICKETS[i].doubleCharge,
   },
@@ -102,15 +127,27 @@ export function openDesk(): Desk {
     lsn: (lsn += records),
     minute: (minute += minutes),
   }));
-  const before = [0, 0, 1, 0, 2].map((status) => ({ status, lsn: start.lsn }));
+  const before = [
+    [0, 1],
+    [0, 2],
+    [1, 3],
+    [0, 1],
+    [2, 4],
+    [3, 3],
+    [2, 2],
+    [3, 5],
+    [3, 4],
+  ].map(([status, made]) => ({ status, made, lsn: start.lsn }));
   return { before, start, log, folded: 0, at: log.length, ticket: 0, query: 0, touched: false };
 }
 
 export function rowsAt(desk: Desk, at = desk.at): Row[] {
   const rows = [...desk.before];
-  for (const r of desk.log.slice(0, at)) rows[r.ticket] = { status: r.status, lsn: r.lsn };
+  for (const r of desk.log.slice(0, at)) rows[r.ticket] = after(rows[r.ticket], r);
   return rows;
 }
+
+const after = (row: Row, { status, lsn }: LogRecord): Row => ({ status, lsn, made: row.made + 1 });
 
 export const clock = (minute: number) =>
   `${Math.floor(minute / 60) % 24}:${String(minute % 60).padStart(2, '0')}`;
@@ -141,9 +178,7 @@ export function deskReducer(desk: Desk, action: DeskAction): Desk {
       const change = { ...desk, ticket, log };
       if (log.length > KEPT) {
         const oldest = log.shift()!;
-        change.before = desk.before.map((r, i) =>
-          i === oldest.ticket ? { status: oldest.status, lsn: oldest.lsn } : r,
-        );
+        change.before = desk.before.map((r, i) => (i === oldest.ticket ? after(r, oldest) : r));
         change.start = { lsn: oldest.lsn, minute: oldest.minute };
         change.folded = desk.folded + 1;
       }

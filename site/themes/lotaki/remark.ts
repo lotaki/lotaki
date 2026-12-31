@@ -1,5 +1,3 @@
-import { parseCodeBlockAttributes } from 'fumadocs-core/mdx-plugins/codeblock-utils';
-
 /** As much of a Markdown tree as this needs. */
 export type MarkdownNode = {
   type: string;
@@ -7,7 +5,8 @@ export type MarkdownNode = {
   depth?: number;
   url?: string;
   alt?: string | null;
-  /** What comes after the language of a piece of code. */
+  /** The first word after the ``` of a piece of code, and what comes after it. */
+  lang?: string | null;
   meta?: string | null;
   children?: MarkdownNode[];
   /** What a definition or a footnote is called, and what refers to it calls it. */
@@ -177,16 +176,17 @@ const DEEPEST = 300;
 const depthOf = (node: MarkdownNode): number =>
   1 + (node.children ?? []).reduce((most, child) => Math.max(most, depthOf(child)), 0);
 
+/** What's for the program next to a language. A title is above the code, so only its name goes. */
+const FOR_PROGRAM =
+  /(?<=^|\s)(lineNumbers(=\d+)?|noCopy)(?![\w="'-])|\btitle=(?=["'])|\{[\d\s,-]*\}/g;
+
 /** Everything somebody wrote in here to be read. */
 const wordsOf = (tree: MarkdownNode) =>
   [...all(tree)]
-    .flatMap(({ type, alt, value, meta }) => [
+    .flatMap(({ type, alt, value, lang, meta }) => [
       type.startsWith('image') ? alt : value,
-      // `lineNumbers` and `{1,2}` are for the program, and a title is above the code
-      parseCodeBlockAttributes(meta ?? '', ['lineNumbers', 'noCopy']).rest.replace(
-        /\btitle=(?=["'])|\{[\d\s,-]*\}/g,
-        '',
-      ),
+      // without a language, the first thing after it ends up in its place
+      `${/[="']/.test(lang ?? '') ? lang : ''} ${meta ?? ''}`.replace(FOR_PROGRAM, ''),
     ])
     .join(' ');
 
@@ -334,19 +334,12 @@ function* wordsIn(html: MarkdownNode, tags: Set<string>): Generator<MarkdownNode
   yield { type: 'text', value: read(text.slice(at)) };
 }
 
-/** What a tag says after a name, and where. */
+/** What a tag says after a name, and where. It goes from name to name, so the words between quotes are words. */
 function attribute(tag: string, name: string) {
-  const found = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>"']+))`, 'di').exec(
-    tag,
-  );
-  const which = found?.slice(1).findIndex((value) => value !== undefined) ?? 0;
-  const place = found?.indices![which + 1];
-  return (
-    place && {
-      value: read(found[which + 1]),
-      at: place[0],
-      length: place[1] - place[0],
-      bare: which === 2,
-    }
-  );
+  const all = tag.matchAll(/\s([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+)))?/dg);
+  const found = [...all].find((one) => one[1].toLowerCase() === name);
+  const which = found?.findIndex((value, i) => i > 1 && value !== undefined) ?? -1;
+  if (which < 0) return;
+  const [from, to] = found!.indices![which]!;
+  return { value: read(found![which]), at: from, length: to - from, bare: which === 4 };
 }

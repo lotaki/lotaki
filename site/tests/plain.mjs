@@ -83,6 +83,8 @@ for (const [written, left] of [
   ['a <img alt=b src=dot.png> c', 'a <img alt=b src="DOT"> c'],
   ['<img src=\'dot.png\'> <img src="dot.png">', '<img src=\'DOT\'> <img src="DOT">'],
   ['<img src=gone.png>', '<img src=gone.png>'],
+  ['<img alt="b src=dot.png c" src="gone.png">', '<img alt="b src=dot.png c" src="gone.png">'],
+  ['<img alt="b src=gone.png c" src=dot.png>', '<img alt="b src=gone.png c" src="DOT">'],
 ]) {
   write('new.md', `# New\n\n${written}\n`);
   assert.equal((await serve('/docs/new.md')).replace(DOT, 'DOT'), `# New\n\n${left}\n`);

@@ -7,6 +7,7 @@ import { PAGES } from '../components/site/pages.ts';
 import { GROUPS } from '../lib/docs.ts';
 import {
   difference,
+  faint,
   finish,
   hiddenFocus,
   layoutProblems,
@@ -657,45 +658,7 @@ test('contrast', async ({ open, ok }) => {
     const page = await open('/docs/agents');
     if (light) await page.locator('[data-theme-toggle]').click();
     await settle(page, 500);
-    const weak = await page.evaluate(() => {
-      const g = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext(
-        '2d',
-        { willReadFrequently: true },
-      );
-      const parts = (color) => {
-        g.clearRect(0, 0, 1, 1);
-        g.fillStyle = color;
-        g.fillRect(0, 0, 1, 1);
-        return [...g.getImageData(0, 0, 1, 1).data];
-      };
-      const lum = ([r, g, b]) =>
-        [r, g, b]
-          .map((v) => (v /= 255) && (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-          .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
-      const behind = (e) => {
-        for (; e; e = e.parentElement) {
-          const c = parts(getComputedStyle(e).backgroundColor);
-          if (c[3] > 250) return c;
-        }
-        return parts(getComputedStyle(document.body).backgroundColor);
-      };
-      const bad = new Set();
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-      while (walker.nextNode()) {
-        const e = walker.currentNode.parentElement;
-        if (
-          !walker.currentNode.data.trim() ||
-          e.closest('script,style') ||
-          !e.checkVisibility({ opacityProperty: true })
-        )
-          continue;
-        const [a, b] = [lum(parts(getComputedStyle(e).color)), lum(behind(e))].sort(
-          (x, y) => y - x,
-        );
-        if ((a + 0.05) / (b + 0.05) < 4.5) bad.add(walker.currentNode.data.trim().slice(0, 30));
-      }
-      return [...bad];
-    });
+    const weak = await faint(page);
     ok(light ? 'light' : 'dark', !weak.length, weak.slice(0, 8));
   }
 });

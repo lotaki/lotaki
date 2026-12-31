@@ -70,6 +70,7 @@ export type IconName =
   | 'ban'
   | 'circle-dollar-sign'
   | 'text-search'
+  | 'square-function'
   | 'chevron-left'
   | 'list'
   | 'maximize-2'

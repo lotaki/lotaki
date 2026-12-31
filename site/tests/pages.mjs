@@ -1,8 +1,10 @@
 // The landing page and its four sub pages. See lib.mjs for how to run it.
+import { readFile } from 'node:fs/promises';
 import {
   clickInBar,
   difference,
   finish,
+  faint,
   focused,
   group,
   hiddenFocus,
@@ -316,6 +318,53 @@ test('what the pages say', async ({ open, ok }) => {
 
 /* ---------- landing page ---------- */
 
+test('every icon has a drawing', async ({ ok }) => {
+  const read = (path) => readFile(new URL(path, import.meta.url), 'utf8');
+  const [names] = (await read('../components/site/icon.tsx')).match(/type IconName =[^;]+;/);
+  const drawn = new Set(
+    [...(await read('../public/icons.svg')).matchAll(/<symbol id="([^"]+)"/g)].map((m) => m[1]),
+  );
+  const wanted = [...names.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  const missing = wanted.filter((name) => !drawn.has(name));
+  ok('all of them', wanted.length > 50 && !missing.length, missing);
+});
+
+test('the contrast check itself', async ({ open, ok }) => {
+  const page = await open('/', { reducedMotion: 'reduce' });
+  await page.evaluate(() => {
+    const box = (style, inside) => `<div style="${style}">${inside}</div>`;
+    const text = (color, word) => `<i style="color: ${color}">${word}</i>`;
+    const cases = document.createElement('div');
+    cases.id = 'cases';
+    cases.innerHTML = [
+      box('background: #fff', text('#777', 'gray') + text('#767676', 'darker gray')),
+      // 4.17 to 1 and 5.4 to 1, because the box fades with its text
+      box('background: #fff', box('background: #111; opacity: 0.55', text('#fff', 'faded panel'))),
+      box(
+        'background: #1d1d1c',
+        box('background: #ebe8df; opacity: 0.55', text('#141414', 'faded button')),
+      ),
+      box(
+        'background: #fff',
+        box('background: #00000080', text('#333', 'on a shade') + text('#000', 'black on a shade')),
+      ),
+      box(
+        'background: #161616',
+        box('opacity: 0.7', box('opacity: 0.6', text('#ddd', 'faded twice'))),
+      ),
+      box('background: #fff', box('opacity: 0', text('#fff', 'not to be seen'))),
+      box('background: #161616', text('#ffffff66', 'see-through words')),
+    ].join('');
+    document.body.append(cases);
+  });
+  const weak = await faint(page, '#cases');
+  ok(
+    'finds the weak ones only',
+    weak.join() === 'gray,faded panel,on a shade,faded twice,see-through words',
+    weak,
+  );
+});
+
 test('the ticket desk', async ({ open, ok }) => {
   // without motion it doesn't run by itself, so it's the same however long the page takes
   const page = await open('/', { reducedMotion: 'reduce' });
@@ -327,30 +376,140 @@ test('the ticket desk', async ({ open, ok }) => {
 
   await slider.focus();
   const before = await text(page, 'label[for=log-position]');
+  // where each colour starts and ends, as a number of rows
+  const shares = () =>
+    page.locator('.cols i').evaluate((e) => {
+      const ends = [...getComputedStyle(e).backgroundImage.matchAll(/([\d.]+)%/g)].map(
+        (m) => +m[1],
+      );
+      const rows = document.querySelectorAll('.tk > button').length;
+      return [0, 2, 4, 6].map((i) => Math.round(((ends[i + 1] - ends[i]) * rows) / 100));
+    });
+  const readable = async (when) => {
+    const weak = await faint(page, '.home, .app, .cap');
+    ok(`you can read it all ${when}`, !weak.length, weak);
+  };
+  await readable('now');
+  ok('the heading shows the shares', (await shares()).join() === '1,2,1,5', await shares());
   await status.nth(3).click();
+  ok('and follows', (await shares()).join() === '1,1,1,6', await shares());
   ok('a change adds a record', (await text(page, 'label[for=log-position]')) !== before);
   ok('the row changes', /Solved/.test(await tickets.first().innerText()));
   ok('the log says who', /You/.test(await records.first().innerText()));
+  ok('and so does the row', /You/.test(await tickets.first().innerText()));
+  ok('only the last one', (await page.locator('.tk .cell b').count()) === 1);
+  const foot = () => text(page, '.ftr');
+  ok(
+    'the bar below too',
+    /^9 rows\s*You set Status of 1042 to Solved\s*Live$/.test(await foot()),
+    await foot(),
+  );
+  ok('it counts its records', /^5 records/.test(await text(page, '.ins h2 span')));
 
   await slider.focus();
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft');
   ok('the arrow keys go back', await hasClass(page, '.app', 'past'));
   ok('the row goes back too', !/Solved/.test(await tickets.first().innerText()));
   ok('the past is read-only', await status.first().isDisabled());
+  ok(
+    'and says so, with the change of then',
+    /^9 rows\s*Mika set Status of 1039 to In progress\s*Read-only$/.test(await foot()),
+    await foot(),
+  );
+  const names = await page.locator('.tk .cell b').allInnerTexts();
+  ok('the name in the row is of then', names.join() === 'Mika', names);
+  ok('on the right row', /1039/.test(await text(page, '.tk .hot')));
+  ok('the shares are of then', (await shares()).join() === '0,1,3,5', await shares());
+  await readable('looking back');
+  ok('with fewer records', /^3 records/.test(await text(page, '.ins h2 span')));
+  const menu = () => text(page, '.side .on');
+  ok('the menu says where you are', /^Tables/.test(await menu()), await menu());
   await queries.nth(1).click();
+  ok('also in a query', /^Queries/.test(await menu()), await menu());
   const then = await tickets.count();
+  ok('no rows, no shares', !then && !(await page.locator('.cols i').count()), then);
   await page.getByRole('button', { name: 'Back to now' }).click();
   ok('a query answers for its moment', then !== (await tickets.count()), then);
   ok(
     'back to now',
     !(await hasClass(page, '.app', 'past')) && (await focused(page, '#log-position')),
   );
+  ok('only of the rows you see', (await shares()).join() === '1,0,0,0', await shares());
   await queries.nth(2).click();
   ok('the search finds two', (await tickets.count()) === 2);
   await tickets.nth(1).click();
   ok('a ticket can be picked', (await tickets.nth(1).getAttribute('aria-pressed')) === 'true');
   await records.nth(3).click();
   ok('a record takes you there', await hasClass(page, '.app', 'past'));
+  await slider.focus();
+  await page.keyboard.press('Home');
+  ok('nothing changed before the first', !(await page.locator('.tk .cell b').count()));
+  ok('so nobody did it', /^2 rows\s*Read-only$/.test(await foot()), await foot());
+});
+
+test('the front page at every size', async ({ open, ok }) => {
+  for (const width of [360, 390, 530, 700, 770, 850, 900, 1000, 1240, 1262, 1440, 2560]) {
+    const page = await open('/', { width, reducedMotion: 'reduce' });
+    const saw = await page.evaluate(() => {
+      const all = (selector) =>
+        [...document.querySelectorAll(selector)].filter((e) => e.checkVisibility());
+      const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector('h1').firstChild);
+      const rows = all('.tk > button');
+      return {
+        lines: range.getClientRects().length,
+        rows: rows.map((e) => e.offsetHeight),
+        cut: all('.tk *, .cols *, .side *, .qs *, .ftr, .ftr *')
+          .filter(
+            (e) =>
+              e instanceof HTMLElement &&
+              e.scrollWidth > e.clientWidth + 1 &&
+              getComputedStyle(e).display !== 'inline',
+          )
+          .map((e) => e.textContent),
+        inside: rows.every((row) => {
+          const { top, bottom } = row.getBoundingClientRect();
+          return [...row.children].every((e) => {
+            const r = e.getBoundingClientRect();
+            return !r.height || (r.top >= top - 1 && r.bottom <= bottom + 1);
+          });
+        }),
+        beside: box('.ins').left >= box('.mid').right,
+        below: box('.ins').top >= box('.mid').bottom,
+        wide: [box('.ins').width, box('.mid').width],
+        menu: all('.side').length === 1,
+        bar: document.querySelector('.ftr').offsetHeight,
+      };
+    });
+    ok(
+      `${width}: the title`,
+      saw.lines === ([360, 390, 770, 850].includes(width) ? 2 : 1),
+      saw.lines,
+    );
+    ok(
+      `${width}: nine rows you can press`,
+      saw.rows.length === 9 && Math.min(...saw.rows) >= 44,
+      saw.rows,
+    );
+    ok(`${width}: none too high`, Math.max(...saw.rows) < 82, saw.rows);
+    ok(`${width}: nothing sticks out of a row`, saw.inside);
+    ok(`${width}: all the words fit`, !saw.cut.length, saw.cut);
+    ok(
+      `${width}: the ticket is next to the table`,
+      width > 760 ? saw.beside : saw.below && saw.wide[0] === saw.wide[1],
+      saw.wide,
+    );
+    ok(`${width}: the menu, if there's room`, saw.menu === width > 1260);
+    ok(`${width}: one line at the bottom`, saw.bar < 44, saw.bar);
+    // a query with two rows doesn't stretch them
+    await group(page, 'Query').getByRole('button').nth(2).click();
+    const tall = await page
+      .locator('.tk > button')
+      .first()
+      .evaluate((e) => e.offsetHeight);
+    ok(`${width}: two rows are as high as nine`, tall < 82, tall);
+  }
 });
 
 test('a long log', async ({ open, ok }) => {
@@ -367,6 +526,9 @@ test('a long log', async ({ open, ok }) => {
     (v) => +v.replace(/\D/g, ''),
   );
   ok('rows keep their versions', Math.max(...versions) === oldest, [oldest, versions]);
+  // 4 at first, and 45 changes, of which the last 40 can still be taken back
+  const made = await text(page, '.ins h2 span');
+  ok('and how many records they took', /^9 records/.test(made), made);
   await page.keyboard.press('ArrowRight');
   const step = (await position()) - oldest;
   ok('positions stay in order', step > 0 && step < 4, step);
@@ -794,7 +956,7 @@ for (const [width, height] of [
           Math.round(end * n),
         );
         // three that used to jump, in the gaps between chapters
-        if (width === 1440) places.push({ '/agents': 4818, '/plan': 2697, '/': 3950 }[path] ?? 700);
+        if (width === 1440) places.push({ '/agents': 4818, '/plan': 2697, '/': 3980 }[path] ?? 700);
         for (const [i, place] of places.entries()) {
           await page.evaluate((y) => scrollTo(0, y), place);
           await settle(page, 120);

@@ -227,3 +227,56 @@ export async function hiddenFocus(page, presses = 90) {
   }
   return { hidden, stops };
 }
+
+/**
+ * The texts in `root` with less than 4.5 to 1 between them and the boxes they're in, see-through and faded ones
+ * included. It can't see a gradient or a picture as a background, or something next to the text that lies under it.
+ */
+export const faint = (page, root = 'body') =>
+  page.evaluate((root) => {
+    const g = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext(
+      '2d',
+      { willReadFrequently: true },
+    );
+    const parts = (color) => {
+      g.clearRect(0, 0, 1, 1);
+      g.fillStyle = color;
+      g.fillRect(0, 0, 1, 1);
+      const [r, green, b, a] = g.getImageData(0, 0, 1, 1).data;
+      return [r, green, b, a / 255];
+    };
+    const over = (top, under) => {
+      const below = under[3] * (1 - top[3]);
+      const alpha = top[3] + below;
+      return [0, 1, 2]
+        .map((i) => (alpha ? (top[i] * top[3] + under[i] * below) / alpha : 0))
+        .concat(alpha);
+    };
+    const light = (color) =>
+      color
+        .slice(0, 3)
+        .map((v) => (v /= 255) && (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+        .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const bad = new Set();
+    for (const from of document.querySelectorAll(root)) {
+      const walker = document.createTreeWalker(from, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const said = walker.currentNode.data.trim();
+        const e = walker.currentNode.parentElement;
+        if (!said || e.closest('script,style') || !e.checkVisibility({ opacityProperty: true }))
+          continue;
+        // a dot of the text and a dot next to it, from the inside out: opacity fades a box with all that's in it
+        let dots = [parts(getComputedStyle(e).color), [0, 0, 0, 0]];
+        for (let up = e; up; up = up.parentElement) {
+          const { backgroundColor, opacity } = getComputedStyle(up);
+          dots = dots.map((dot) => {
+            const [r, green, b, a] = over(dot, parts(backgroundColor));
+            return [r, green, b, a * opacity];
+          });
+        }
+        const [a, b] = dots.map((dot) => light(over(dot, [255, 255, 255, 1])));
+        if ((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < 4.5) bad.add(said.slice(0, 30));
+      }
+    }
+    return [...bad];
+  }, root);
