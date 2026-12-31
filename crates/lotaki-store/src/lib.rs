@@ -1,10 +1,14 @@
 //! Keeps a lane's log and its tables. It doesn't know what a row is.
 
 mod check;
+mod disk;
 mod error;
+pub mod log;
 mod memory;
 mod store;
+pub mod xxh3;
 
+pub use disk::{Disk, DiskFile, LaneOptions, OpenMode, OsDisk};
 pub use error::StoreError;
 pub use memory::Memory;
 pub use store::{
