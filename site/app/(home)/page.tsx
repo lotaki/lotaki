@@ -110,6 +110,7 @@ export default function HomePage() {
                   <div className="wh">Ticket, access rules</div>
                   <Code
                     label="Access rules in the schema"
+                    lang="rules"
                     text={`allow read
   when user.team == team
 allow insert
@@ -244,9 +245,10 @@ allow delete
               <div className="v">
                 <Code
                   label="A test database in Rust"
+                  lang="rust"
                   text={`#[tokio::test]
 async fn refunds_once() {
-    let db = lotaki::<b>test</b>().await;
+    let db = lotaki::test().await;
     let acme = db.tenant("acme")
         .full_access();
 }`}
@@ -357,6 +359,7 @@ async fn refunds_once() {
             <>
               <Code
                 label="Opening a Lotaki database"
+                lang="rust"
                 text={`let db = lotaki::open("./data").await?;
 let acme = db.tenant("acme")
     .as_person(jo.id);`}

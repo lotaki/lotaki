@@ -89,9 +89,10 @@ export function IsolationChapter() {
         <div className="flu">
           <Code
             label="Tenant-scoped handle in Rust"
+            lang="rust"
             text={`let acme = db
-    .<b>tenant</b>("acme")
-    .<b>as_person</b>(session.user_id);
+    .tenant("acme")
+    .as_person(session.user_id);
 
 acme.from::<Invoice>().all().await?;`}
           />

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, type ComponentProps, type ReactNode } from 'react';
+import { coloured, type Language } from './code';
 import { Icon, type IconName } from './icon';
 import { toggleMotion } from './paper/stage';
 import { useMotion } from './paper/relief';
@@ -32,17 +33,32 @@ export function Marked({ text }: { text: string }) {
   });
 }
 
+/** Code highlighted with Studio's colour tokens. */
+export function Coloured({ text, language }: { text: string; language: Language }) {
+  return coloured(text, language).map(({ text: part, look }, i) =>
+    look ? (
+      <span key={i} className={look}>
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  );
+}
+
 /** Code you can scroll with the keyboard. */
 export function Code({
   label,
   text,
+  lang,
   ...rest
-}: { label: string; text: string } & Omit<ComponentProps<'pre'>, 'aria-label' | 'children'>) {
+}: { label: string; text: string; lang?: Language } & Omit<
+  ComponentProps<'pre'>,
+  'aria-label' | 'children'
+>) {
   return (
     <pre tabIndex={0} role="group" aria-label={label} {...rest}>
-      <code>
-        <Marked text={text} />
-      </code>
+      <code>{lang ? <Coloured text={text} language={lang} /> : <Marked text={text} />}</code>
     </pre>
   );
 }

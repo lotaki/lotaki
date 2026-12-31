@@ -238,6 +238,7 @@ copy();
 let { fine } = await run(['tests/theme.mjs'], { NODE_V8_COVERAGE: join(COVER, 'node') }).done;
 fine = (await run(['--no-warnings', 'tests/plain.mjs']).done).fine && fine;
 fine = (await run(['tests/marketing.mjs']).done).fine && fine;
+fine = (await run(['tests/code.mjs']).done).fine && fine;
 for (const build of ['real', 'odd']) {
   documents(build);
   const more = { NODE_V8_COVERAGE: join(COVER, 'node'), SITE_BUILD: `.next-${build}` };

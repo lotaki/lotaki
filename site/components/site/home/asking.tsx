@@ -135,6 +135,7 @@ export function QueryChapter() {
         <div className="flu">
           <Code
             label="A query in Rust"
+            lang="rust"
             text={`let tickets = acme.from::<Ticket>()
     .filter(|t| t.status.eq(Open)
         .and(t.customer.eq(customer)))
@@ -142,7 +143,7 @@ export function QueryChapter() {
     .with(|t| t.customer())
     .limit(20);
 
-tickets<b>${ENDINGS[ending]}</b>.await?;`}
+tickets${ENDINGS[ending]}.await?;`}
           />
         </div>
         <div className="res" ref={results} role="status" aria-live={announce ? 'polite' : 'off'}>
@@ -372,10 +373,11 @@ export function RecallChapter() {
         <div className="flu">
           <Code
             label="Recall in Rust"
+            lang="rust"
             text={`let context = acme
-    .<b>recall</b>("why was Northwind charged twice?")
+    .recall("why was Northwind charged twice?")
     .from(["ticket", "invoice", "note"])
-    .budget(<b>${num(budget).replace(',', '_')}</b>)          <i>// tokens</i>
+    .budget(${num(budget).replace(',', '_')})          // tokens
     .await?;`}
           />
           <div className="bud" style={{ marginTop: 'auto' }}>

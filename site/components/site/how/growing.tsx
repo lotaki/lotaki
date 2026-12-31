@@ -142,7 +142,8 @@ export function Profiles() {
       />
       <Code
         label="The configuration file"
-        text={`profile = <b>"${profile.name}"</b>\nmemory = "${profile.memory}"`}
+        lang="toml"
+        text={`profile = "${profile.name}"\nmemory = "${profile.memory}"`}
       />
       <p className="nt" role="status">
         {profile.what}

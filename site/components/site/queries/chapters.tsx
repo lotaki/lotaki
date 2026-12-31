@@ -106,44 +106,44 @@ const PIPELINES: {
   {
     name: 'Hybrid search & triage',
     useCase: 'Support & RAG',
-    code: `<b>source</b> ticket
-| <b>where</b> status == "open"
-| <b>match</b> text for $q as text_score
-| <b>near</b> embedding to $vec as vec_score
-| <b>with</b> customer
-| <b>sort</b> text_score desc
-| <b>limit</b> 10`,
+    code: `source ticket
+| where status == "open"
+| match text for $q as text_score
+| near embedding to $vec as vec_score
+| with customer
+| sort text_score desc
+| limit 10`,
     why: 'Combines structured filters, full-text search, vector similarity, and customer joins in one streaming pass with zero external sync.',
   },
   {
     name: 'Time-series SLA rollups',
     useCase: 'Observability',
-    code: `<b>source</b> events
-| <b>where</b> level == "ERROR"
-| <b>timeBucket</b> ts every "15m"
-| <b>groupBy</b> host
-| <b>aggregate</b> count(*) as errors,
+    code: `source events
+| where level == "ERROR"
+| timeBucket ts every "15m"
+| groupBy host
+| aggregate count(*) as errors,
     percentile(latency, 95) as p95
-| <b>sort</b> p95 desc`,
+| sort p95 desc`,
     why: 'Buckets raw events and computes exact p95 latencies inside Lotaki using streaming aggregations that spill to disk on huge tables.',
   },
   {
     name: 'Point-in-time audits',
     useCase: 'Finance & ledger',
-    code: `<b>source</b> invoice
-| <b>asOf</b> $quarter_end
-| <b>where</b> \`balance > 0\`
-| <b>groupBy</b> region
-| <b>aggregate</b> sum(balance) as owed`,
+    code: `source invoice
+| asOf $quarter_end
+| where \`balance > 0\`
+| groupBy region
+| aggregate sum(balance) as owed`,
     why: 'Replays an entire analytical pipeline against an exact historical timestamp, with type-checked DTL expressions inside backticks.',
   },
   {
     name: 'Graph blast radius',
     useCase: 'Dependencies',
-    code: `<b>walk</b> depends_on from service($id)
-| <b>where</b> env == "prod"
-| <b>with</b> owner
-| <b>window</b> rank() over (
+    code: `walk depends_on from service($id)
+| where env == "prod"
+| with owner
+| window rank() over (
     partition by tier
     order by risk desc
   )`,
@@ -187,7 +187,7 @@ export function PipelinesChapter() {
           onPick={setPicked}
         />
         <div className="flu">
-          <Code label="A DQL pipeline" text={pipe.code} />
+          <Code label="A DQL pipeline" lang="dql" text={pipe.code} />
           <p className="nt" role="status">
             {pipe.why}
           </p>
@@ -218,9 +218,9 @@ const FN_KINDS = ['action (ACID tx)', 'procedure (External APIs)'] as const;
 
 const FN_CODE: Record<string, { code: string; note: string }> = {
   '0-0': {
-    code: `import { <b>action</b> } from "@lotaki/server";
+    code: `import { action } from "@lotaki/server";
 
-export const finish = <b>action</b>({
+export const finish = action({
   writes: { task: ["status"] },
   run: async (tx, { id }) => {
     const t = await tx.task.load(id);
@@ -232,10 +232,10 @@ export const finish = <b>action</b>({
     note: 'An action runs inside one ACID transaction, retries cleanly on conflict, declares exact written columns in your schema, and supports dry-run previews.',
   },
   '1-0': {
-    code: `from lotaki import Id, <b>action</b>
+    code: `from lotaki import Id, action
 from lotaki_app import Task
 
-@<b>action</b>(writes={Task: ["status"]})
+@action(writes={Task: ["status"]})
 async def finish(tx, id: Id[Task]) -> bool:
     t = await tx.task.load(id)
     if t.status == "done":
@@ -245,9 +245,9 @@ async def finish(tx, id: Id[Task]) -> bool:
     note: 'Write tables and transactional actions in pure Python with pip install lotaki. No Rust compiler and no Docker required.',
   },
   '0-1': {
-    code: `import { <b>procedure</b> } from "@lotaki/server";
+    code: `import { procedure } from "@lotaki/server";
 
-export const refund = <b>procedure</b>({
+export const refund = procedure({
   writes: { invoice: ["status"] },
   run: async (ctx, { id }) => {
     await stripe.refunds.create({ invoice: id });
@@ -261,10 +261,10 @@ export const refund = <b>procedure</b>({
     note: 'A procedure runs outside calls like Stripe, email, or LLMs once without retrying side effects, commits via idempotent write keys, and asks approval for agents in propose mode.',
   },
   '1-1': {
-    code: `from lotaki import Id, <b>procedure</b>
+    code: `from lotaki import Id, procedure
 from lotaki_app import Invoice
 
-@<b>procedure</b>(writes={Invoice: ["status"]})
+@procedure(writes={Invoice: ["status"]})
 async def refund(ctx, id: Id[Invoice]):
     await stripe.refund(invoice=id)
     await ctx.write(
@@ -317,7 +317,12 @@ export function FunctionsChapter() {
           value={kind}
           onPick={setKind}
         />
-        <Code label="Server function" text={entry.code} style={{ padding: '20px 22px' }} />
+        <Code
+          label="Server function"
+          lang={lang ? 'python' : 'ts'}
+          text={entry.code}
+          style={{ padding: '20px 22px' }}
+        />
         <p className="nt" role="status">
           {entry.note}
         </p>
@@ -354,7 +359,7 @@ const UPDATES: {
     name: 'Close the old ones',
     result: '12 rows',
     tone: 'k',
-    code: '<b>update</b> ticket\n| <b>where</b> status == "waiting" and last_seen < $cutoff\n| <b>set</b> status = "solved"',
+    code: 'update ticket\n| where status == "waiting" and last_seen < $cutoff\n| set status = "solved"',
     why: '12 tickets change in one transaction, with your name in the log.',
     refused: false,
   },
@@ -362,7 +367,7 @@ const UPDATES: {
     name: 'Forget the filter',
     result: 'Refused',
     tone: 'n',
-    code: '<b>update</b> ticket\n| <b>set</b> status = "solved"',
+    code: 'update ticket\n| set status = "solved"',
     why: (
       <>
         Every ticket would change, so it wants you to add <code>all</code> if you mean it.
@@ -374,7 +379,7 @@ const UPDATES: {
     name: 'Leave $cutoff empty',
     result: 'Refused',
     tone: 'n',
-    code: '<b>update</b> ticket\n| <b>where</b> last_seen < $cutoff\n| <b>set</b> status = "solved"',
+    code: 'update ticket\n| where last_seen < $cutoff\n| set status = "solved"',
     why: "A parameter with nothing in it isn't allowed to decide which rows change.",
     refused: true,
   },
@@ -418,7 +423,11 @@ export function ChangeChapter() {
           onPick={setPicked}
         />
         <div className="flu">
-          <Code label="An update in DQL" text={update.code} />
+          <Code
+            label="An update in DQL"
+            lang={update.code.includes('<u>') ? undefined : 'dql'}
+            text={update.code}
+          />
           <p className="nt" role="status">
             {update.why}
           </p>
@@ -603,10 +612,14 @@ export function LiveChapter() {
         <div className="flu">
           <h3 className="hd">React &amp; Python</h3>
           <Code
-            label="A live list in React and Python"
-            text={
-              '<i>// React</i>\nconst { rows } = <b>useLive</b>(tickets);\n\n<i># Python</i>\nasync for diff in tickets.<b>live</b>(): ...'
-            }
+            label="A live list in React"
+            lang="ts"
+            text={'// React\nconst { rows } = useLive(tickets);'}
+          />
+          <Code
+            label="A live list in Python"
+            lang="python"
+            text={'# Python\nasync for diff in tickets.live(): ...'}
           />
         </div>
         <div className="flu">

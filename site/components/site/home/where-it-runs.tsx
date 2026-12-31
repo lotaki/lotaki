@@ -15,8 +15,8 @@ const Chip = ({ icon, name }: { icon: IconName; name: string }) => (
 export function WhereItRuns() {
   const [server, setServer] = useState(0);
   const open = server
-    ? 'let db = lotaki::<b>connect</b>("lotaki://localhost").await?;'
-    : 'let db = lotaki::<b>open</b>("./data").await?;';
+    ? 'let db = lotaki::connect("lotaki://localhost").await?;'
+    : 'let db = lotaki::open("./data").await?;';
   return (
     <div className="win">
       <Segmented
@@ -28,6 +28,7 @@ export function WhereItRuns() {
       />
       <Code
         label="Opening the database in Rust"
+        lang="rust"
         text={`${open}\nlet acme = db.tenant("acme")\n    .as_person(jo.id);`}
       />
       <div className="tied">

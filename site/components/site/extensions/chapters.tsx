@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import type { Language } from '../code';
 import { RAMP, RED, SUN, TEAL } from '../paper/colors';
 import { pile, type Picture } from '../paper/types';
 import { Chapter } from '../story';
@@ -119,13 +120,14 @@ export function CatalogChapter() {
 
 /* ---------- what a plugin can hook into ---------- */
 
-const PLUG_POINTS: { name: string; tag: string; code: string; why: string }[] = [
+const PLUG_POINTS: { name: string; tag: string; lang: Language; code: string; why: string }[] = [
   {
     name: 'Tables & migrations',
     tag: 'Namespaced',
+    lang: 'rust',
     code: `let db = App::open("./data")
-    .<b>plugin</b>(Search::default())
-    .<b>plugin</b>(KnowledgeGraph::new(
+    .plugin(Search::default())
+    .plugin(KnowledgeGraph::new(
         schema,
     ))
     .await?;`,
@@ -134,8 +136,9 @@ const PLUG_POINTS: { name: string; tag: string; code: string; why: string }[] = 
   {
     name: 'Query sources & indexes',
     tag: 'DQL & SDKs',
+    lang: 'rust',
     code: `acme.ask_text(
-    "source <b>kg.related_to</b>($id)
+    "source kg.related_to($id)
      | limit 10",
     params! { id: "S-101" },
 ).await?;`,
@@ -144,6 +147,7 @@ const PLUG_POINTS: { name: string; tag: string; code: string; why: string }[] = 
   {
     name: 'Before-commit hooks',
     tag: 'Atomic checks',
+    lang: 'rust',
     code: `hook.on_write(Edge::TABLE)
     .declares_writes([Edge::TABLE])
     .check(|tx, edge| {
@@ -154,6 +158,7 @@ const PLUG_POINTS: { name: string; tag: string; code: string; why: string }[] = 
   {
     name: 'Row policies & workers',
     tag: 'Zero leaks',
+    lang: 'rust',
     code: `policy.on_read(Edge::TABLE, |ctx, edge| {
     ctx.can_read(edge.from)
         && ctx.can_read(edge.to)
@@ -163,6 +168,7 @@ const PLUG_POINTS: { name: string; tag: string; code: string; why: string }[] = 
   {
     name: 'Studio UI & routes',
     tag: 'Static bundle',
+    lang: 'toml',
     code: `lotaki build --with lotaki-auth \\
     --with lotaki-kg`,
     why: 'Expose server routes under /_api/<plugin> and bundle optional Studio pages right into the server binary with strict per-page CSP hashes and zero Node runtime.',
@@ -204,7 +210,7 @@ export function SurfaceChapter() {
           onPick={setPicked}
         />
         <div className="flu">
-          <Code label="Plugin API example" text={point.code} />
+          <Code label="Plugin API example" lang={point.lang} text={point.code} />
           <p className="nt" role="status">
             {point.why}
           </p>

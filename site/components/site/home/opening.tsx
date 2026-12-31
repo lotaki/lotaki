@@ -6,7 +6,7 @@ import { Icon, Mark, type IconName } from '../icon';
 import { RAMP } from '../paper/colors';
 import { Relief } from '../paper/relief';
 import type { Picture } from '../paper/types';
-import { Marked, MotionButton, num, plural, useEvery } from '../ui';
+import { Coloured, MotionButton, num, plural, useEvery } from '../ui';
 import {
   clock,
   deskReducer,
@@ -253,7 +253,7 @@ export function Opening() {
 
         <div className="mid">
           <p className="dq">
-            <Marked text={QUERIES[desk.query].text} />
+            <Coloured text={QUERIES[desk.query].text} language="dql" />
           </p>
           <div className="cols" aria-hidden="true">
             <span>

@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useRef, useState } from 'react';
+import type { Language } from '../code';
 import { RAMP, TEAL } from '../paper/colors';
 import type { Picture } from '../paper/types';
 import { Hero } from '../page-parts';
@@ -38,6 +39,7 @@ const STEPS: { key: keyof Steps; name: string; what: string }[] = [
 ];
 
 const LANGUAGES = ['Rust', 'TypeScript', 'Python', 'DQL', 'SQL'];
+const LANG_IDS: Language[] = ['rust', 'ts', 'python', 'dql', 'sql'];
 const DQL = 3;
 const SQL = 4;
 
@@ -52,53 +54,49 @@ function write(language: number, steps: Steps, limit: number, live: boolean) {
   const lines = [
     [
       'let tickets = acme.from::<Ticket>()',
-      where && '    .<b>filter</b>(|t| t.status.eq(Open))',
-      match && '    .<b>matching</b>("charged twice")',
-      join && '    .<b>with</b>(|t| t.customer())',
-      sort && '    .<b>sort</b>(|_| score().desc())',
-      `    .<b>limit</b>(${limit});`,
+      where && '    .filter(|t| t.status.eq(Open))',
+      match && '    .matching("charged twice")',
+      join && '    .with(|t| t.customer())',
+      sort && '    .sort(|_| score().desc())',
+      `    .limit(${limit});`,
       '',
-      `tickets.<b>${live ? 'live' : 'all'}</b>().await?;`,
+      `tickets.${live ? 'live' : 'all'}().await?;`,
     ],
     [
       'const tickets = db.ticket',
-      where && '  .<b>filter</b>({ status: "open" })',
-      match && '  .<b>matching</b>("charged twice")',
-      join && '  .<b>with</b>("customer")',
-      sort && '  <i>// best match first</i>',
-      `  .<b>limit</b>(${limit});`,
+      where && '  .filter({ status: "open" })',
+      match && '  .matching("charged twice")',
+      join && '  .with("customer")',
+      sort && '  // best match first',
+      `  .limit(${limit});`,
       '',
-      live
-        ? 'const { rows } = <b>useLive</b>(tickets);'
-        : 'const rows = await tickets.<b>all</b>();',
+      live ? 'const { rows } = useLive(tickets);' : 'const rows = await tickets.all();',
     ],
     [
       'tickets = (db.ticket',
-      where && '    .<b>filter</b>(status="open")',
-      match && '    .<b>matching</b>("charged twice")',
-      join && '    .<b>with_</b>("customer")',
-      sort && '    <i># best match first</i>',
-      `    .<b>limit</b>(${limit}))`,
+      where && '    .filter(status="open")',
+      match && '    .matching("charged twice")',
+      join && '    .with_("customer")',
+      sort && '    # best match first',
+      `    .limit(${limit}))`,
       '',
-      live
-        ? 'async for change in tickets.<b>live</b>(): ...'
-        : 'rows = await tickets.<b>all</b>()',
+      live ? 'async for change in tickets.live(): ...' : 'rows = await tickets.all()',
     ],
     [
       'source ticket',
-      where && '| <b>where</b> status == "open"',
-      match && '| <b>match</b> text for "charged twice"',
-      join && '| <b>with</b> customer',
-      sort && '| <b>sort</b> score desc',
-      `| <b>limit</b> ${limit}`,
+      where && '| where status == "open"',
+      match && '| match text for "charged twice"',
+      join && '| with customer',
+      sort && '| sort score desc',
+      `| limit ${limit}`,
     ],
     [
-      join ? '<b>SELECT</b> t.*, c.name AS customer' : '<b>SELECT</b> t.*',
-      '<b>FROM</b> ticket t',
-      join && '<b>LEFT JOIN</b> customer c ON c.id = t.customer_id',
-      sqlWhere.length > 0 && `<b>WHERE</b> ${sqlWhere.join('\n  <b>AND</b> ')}`,
-      sort && '<b>ORDER BY</b> score DESC',
-      `<b>LIMIT</b> ${limit};`,
+      join ? 'SELECT t.*, c.name AS customer' : 'SELECT t.*',
+      'FROM ticket t',
+      join && 'LEFT JOIN customer c ON c.id = t.customer_id',
+      sqlWhere.length > 0 && `WHERE ${sqlWhere.join('\n  AND ')}`,
+      sort && 'ORDER BY score DESC',
+      `LIMIT ${limit};`,
     ],
   ][language];
   return lines.filter((line) => line !== false).join('\n');
@@ -213,7 +211,11 @@ export function Builder() {
                 if (i === DQL || i === SQL) setLive(false);
               }}
             />
-            <Code label="The query" text={write(language, steps, limit, live)} />
+            <Code
+              label="The query"
+              lang={LANG_IDS[language]}
+              text={write(language, steps, limit, live)}
+            />
           </div>
           <div className="qres">
             <div className="wh">

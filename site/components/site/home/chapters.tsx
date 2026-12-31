@@ -54,7 +54,8 @@ export function WriteChapter() {
           <h3>Your code</h3>
           <Code
             label="A write in Rust"
-            text={`acme.<b>write</b>(async move |tx| {
+            lang="rust"
+            text={`acme.write(async move |tx| {
     let mut invoice = tx.get(id).await?;
     invoice.status = Refunded;
     tx.save(&invoice).await?;
@@ -195,7 +196,8 @@ export function BranchChapter() {
         <Code
           className="ln"
           label="Making a branch in Rust"
-          text={'let trial = acme.<b>branch</b>("try-new-rules").await?;'}
+          lang="rust"
+          text={'let trial = acme.branch("try-new-rules").await?;'}
         />
         <table>
           <thead>

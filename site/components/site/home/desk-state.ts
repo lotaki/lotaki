@@ -64,15 +64,15 @@ export type LogRecord = {
 };
 
 export const QUERIES: { name: string; text: string; match: (row: Row, i: number) => boolean }[] = [
-  { name: 'Tickets', text: 'source ticket | <b>limit</b> 20', match: () => true },
+  { name: 'Tickets', text: 'source ticket | limit 20', match: () => true },
   {
     name: 'open_tickets',
-    text: 'source ticket | <b>where</b> status == "open" | <b>limit</b> 20',
+    text: 'source ticket | where status == "open" | limit 20',
     match: (row) => row.status === 0,
   },
   {
     name: 'charged_twice',
-    text: 'source ticket | <b>match</b> text for "charged twice" | <b>limit</b> 20',
+    text: 'source ticket | match text for "charged twice" | limit 20',
     match: (_, i) => TICKETS[i].doubleCharge,
   },
 ];

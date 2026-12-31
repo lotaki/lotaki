@@ -70,6 +70,7 @@ export default function QueriesPage() {
             <>
               <Code
                 label="Install Lotaki for TypeScript or Python"
+                lang="toml"
                 text={'npx lotaki dev\npip install lotaki && lotaki dev'}
               />
               <p>
@@ -81,7 +82,11 @@ export default function QueriesPage() {
           [
             'Instant in-memory tests',
             <>
-              <Code label="A test database in Rust" text="let db = lotaki::test().await;" />
+              <Code
+                label="A test database in Rust"
+                lang="rust"
+                text="let db = lotaki::test().await;"
+              />
               <p>
                 One isolated database per test, in memory, with a controllable clock and zero
                 containers to clean up.
