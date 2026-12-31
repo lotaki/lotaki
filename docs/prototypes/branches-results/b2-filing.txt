@@ -1,0 +1,41 @@
+
+### B2 filing: point read
+µs, brackets are the middle half of 15 rounds; load average 30 (29 to 30)
+
+| Variant | Median | 99th | Median, ratio to the first line | full range | 99th, ratio to the first line | full range |
+|---|---|---|---|---|---|---|
+| parent | 2.08 (2.00 to 2.12) | 5.08 (4.50 to 5.79) | 1.00 (1.00 to 1.00) | 1.00 to 1.00 | 1.00 (1.00 to 1.00) | 1.00 to 1.00 |
+| by replaced LSN, copy 1 | 3.46 (3.42 to 3.50) | 7.54 (6.75 to 8.92) | 1.67 (1.63 to 1.69) | 1.60 to 1.80 | 1.50 (1.40 to 1.71) | 1.22 to 1.90 |
+| by moment, copy 1 | 3.75 (3.62 to 3.92) | 8.58 (7.62 to 10.71) | 1.84 (1.76 to 1.86) | 1.72 to 1.88 | 1.71 (1.63 to 2.11) | 1.24 to 2.36 |
+| by moment, copy 1, no guess, only PREV | 3.21 (3.12 to 3.25) | 6.12 (5.50 to 6.75) | 1.54 (1.50 to 1.60) | 1.46 to 1.66 | 1.19 (1.06 to 1.48) | 0.73 to 1.79 |
+| by replaced LSN, copy 2 | 3.79 (3.71 to 3.96) | 9.38 (8.25 to 10.46) | 1.83 (1.79 to 1.89) | 1.70 to 1.98 | 1.89 (1.74 to 2.18) | 1.31 to 2.62 |
+| by moment, copy 2 | 3.67 (3.58 to 3.71) | 8.42 (7.42 to 10.38) | 1.76 (1.69 to 1.81) | 1.68 to 1.89 | 1.64 (1.53 to 2.02) | 1.30 to 2.58 |
+| by moment, copy 2, no guess, only PREV | 3.17 (3.08 to 3.21) | 6.29 (5.83 to 7.00) | 1.51 (1.50 to 1.57) | 1.41 to 1.60 | 1.23 (1.10 to 1.36) | 0.58 to 1.66 |
+
+### B2 filing: 200-row index range with rows
+µs, brackets are the middle half of 15 rounds; load average 30 (29 to 30)
+
+| Variant | Median | 99th | Median, ratio to the first line | full range | 99th, ratio to the first line | full range |
+|---|---|---|---|---|---|---|
+| parent | 351.58 (342.79 to 358.67) | 471.83 (440.42 to 665.58) | 1.00 (1.00 to 1.00) | 1.00 to 1.00 | 1.00 (1.00 to 1.00) | 1.00 to 1.00 |
+| by replaced LSN, copy 1 | 627.54 (614.12 to 645.75) | 768.71 (753.79 to 998.46) | 1.80 (1.75 to 1.82) | 1.66 to 1.90 | 1.69 (1.54 to 1.72) | 1.14 to 1.79 |
+| by moment, copy 1 | 628.71 (619.83 to 642.71) | 784.71 (757.88 to 1667.96) | 1.79 (1.78 to 1.81) | 1.72 to 1.82 | 1.76 (1.70 to 2.09) | 1.57 to 3.34 |
+| by moment, copy 1, no guess, only PREV | 608.29 (594.29 to 618.62) | 781.58 (755.54 to 939.12) | 1.74 (1.70 to 1.77) | 1.64 to 1.78 | 1.66 (1.54 to 1.77) | 0.50 to 2.02 |
+| by replaced LSN, copy 2 | 634.42 (621.25 to 657.04) | 803.79 (769.75 to 1309.12) | 1.81 (1.77 to 1.83) | 1.74 to 2.00 | 1.78 (1.67 to 2.05) | 1.59 to 3.74 |
+| by moment, copy 2 | 624.67 (608.50 to 637.33) | 768.79 (745.92 to 967.25) | 1.76 (1.75 to 1.81) | 1.71 to 1.84 | 1.67 (1.57 to 1.86) | 0.97 to 3.77 |
+| by moment, copy 2, no guess, only PREV | 602.79 (593.71 to 617.92) | 788.67 (734.17 to 1102.79) | 1.73 (1.69 to 1.75) | 1.66 to 1.80 | 1.68 (1.53 to 1.79) | 0.16 to 2.81 |
+
+### B2 filing: 200-entry index range alone
+µs, brackets are the middle half of 15 rounds; load average 30 (29 to 30)
+
+| Variant | Median | 99th | Median, ratio to the first line | full range | 99th, ratio to the first line | full range |
+|---|---|---|---|---|---|---|
+| parent | 29.42 (29.17 to 29.75) | 53.96 (45.58 to 58.54) | 1.00 (1.00 to 1.00) | 1.00 to 1.00 | 1.00 (1.00 to 1.00) | 1.00 to 1.00 |
+| by replaced LSN, copy 1 | 30.12 (29.83 to 30.29) | 55.12 (50.21 to 68.00) | 1.02 (1.01 to 1.03) | 0.99 to 1.04 | 1.09 (0.86 to 1.47) | 0.65 to 1.85 |
+| by moment, copy 1 | 30.04 (29.62 to 30.29) | 44.50 (36.38 to 55.83) | 1.01 (1.01 to 1.03) | 1.00 to 1.05 | 0.83 (0.67 to 1.11) | 0.65 to 2.15 |
+| by moment, copy 1, no guess, only PREV | 29.92 (29.71 to 30.33) | 59.04 (50.33 to 65.17) | 1.01 (1.01 to 1.03) | 0.99 to 1.04 | 1.16 (0.77 to 1.33) | 0.64 to 3.80 |
+| by replaced LSN, copy 2 | 30.00 (29.79 to 30.46) | 48.54 (45.17 to 62.96) | 1.02 (1.01 to 1.03) | 0.99 to 1.12 | 0.97 (0.86 to 1.42) | 0.74 to 4.63 |
+| by moment, copy 2 | 30.17 (29.71 to 30.42) | 45.67 (39.62 to 62.92) | 1.02 (1.01 to 1.03) | 0.98 to 1.05 | 0.99 (0.72 to 1.21) | 0.67 to 3.77 |
+| by moment, copy 2, no guess, only PREV | 30.04 (29.54 to 30.38) | 54.96 (43.25 to 66.38) | 1.02 (1.01 to 1.03) | 1.00 to 1.04 | 1.03 (0.82 to 1.26) | 0.69 to 1.75 |
+
+rows per range: parent 200; by replaced LSN, copy 1 200; by moment, copy 1 200; by moment, copy 1, no guess, only PREV 200; by replaced LSN, copy 2 200; by moment, copy 2 200; by moment, copy 2, no guess, only PREV 200

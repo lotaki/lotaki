@@ -1,0 +1,45 @@
+== failed flush, fjall [dstm] script DDSDfDDgDSSDFDD, unwritten pages readable but never written, reaction poisoned: 238 runs, one per flush
+     92  Ok(#)
+    125  failed while creating the database
+      1  no error seen: g#.new/#.jnl
+      6  no error seen: g#.new/keyspaces/#
+      1  no error seen: g#.new/keyspaces/#/.tmp#BKan
+      1  no error seen: g#.new/keyspaces/#/.tmpBPSgA#
+      1  no error seen: g#.new/keyspaces/#/.tmpyI#Qc
+      3  no error seen: g#.new/keyspaces/#/current
+      2  no error seen: g#.new/keyspaces/#/tables
+      2  no error seen: g#.new/keyspaces/#/tables/#
+      3  no error seen: g#.new/keyspaces/#/v#
+      1  no error seen: g#/#.jnl
+  the files opened again, more saves, opened again: {"right": 238}
+  power cut at any moment after the failure: {"after a save: right": 277293, "before the first save: right": 23465}
+== failed flush, fjall [dstm] script DDSDfDDgDSSDFDD, unwritten pages readable but never written, reaction newfiles: 238 runs, one per flush
+     92  Ok(#)
+    125  failed while creating the database
+      1  no error seen: g#.new/#.jnl
+      6  no error seen: g#.new/keyspaces/#
+      1  no error seen: g#.new/keyspaces/#/.tmp#LVc#F
+      1  no error seen: g#.new/keyspaces/#/.tmpBHp#VX
+      1  no error seen: g#.new/keyspaces/#/.tmpnEZ#L#
+      3  no error seen: g#.new/keyspaces/#/current
+      2  no error seen: g#.new/keyspaces/#/tables
+      2  no error seen: g#.new/keyspaces/#/tables/#
+      3  no error seen: g#.new/keyspaces/#/v#
+      1  no error seen: g#/#.jnl
+  the files opened again, more saves, opened again: {"right": 238}
+  power cut at any moment after the failure: {"after a save: right": 117885, "before the first save: right": 21832}
+== failed flush, fjall [dstm] script DDSDfDDgDSSDFDD, unwritten pages readable but never written, reaction copy: 238 runs, one per flush
+     92  Ok(#)
+    125  failed while creating the database
+      1  no error seen: g#.new/#.jnl
+      6  no error seen: g#.new/keyspaces/#
+      1  no error seen: g#.new/keyspaces/#/.tmpPxZJqc
+      1  no error seen: g#.new/keyspaces/#/.tmpXa#RT#
+      1  no error seen: g#.new/keyspaces/#/.tmpYtxk#J
+      3  no error seen: g#.new/keyspaces/#/current
+      2  no error seen: g#.new/keyspaces/#/tables
+      2  no error seen: g#.new/keyspaces/#/tables/#
+      3  no error seen: g#.new/keyspaces/#/v#
+      1  no error seen: g#/#.jnl
+  the files opened again, more saves, opened again: {"right": 238}
+  power cut at any moment after the failure: {"after a save: right": 47995, "before the first save: right": 21385}

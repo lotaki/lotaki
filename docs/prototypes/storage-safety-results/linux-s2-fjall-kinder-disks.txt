@@ -1,0 +1,131 @@
+Ok(()) lsn 27 kinds DDSDSDDDDSDDDDDDSSSDDDSDDDD
+replay /w/rec-f/log: 1068 records {"create": 108, "flush fsync": 168, "flush fsync (folder)": 112, "mark": 55, "mkdir": 28, "rename": 30, "rmdir": 14, "truncate": 6, "unlink": 58, "write": 489}: IDENTICAL
+  1068 cut points
+== power cuts, fjall [d] ordered : 10125 cases
+      693  after a save / any subset, torn at 4 KB right
+        3  after a save / any subset, torn at 512 refused by the engine
+      723  after a save / any subset, torn at 512 right
+      727  after a save / any subset, whole writes right
+      398  after a save / everything arrives      right
+       70  after a save / nothing unflushed arrives right
+      997  after a save / one arrives             right
+     2668  after a save / one is missing          right
+      137  before the first save / any subset, torn at 4 KB right
+      159  before the first save / any subset, torn at 512 right
+      147  before the first save / any subset, whole writes right
+      375  before the first save / everything arrives right
+        2  before the first save / nothing unflushed arrives right
+       19  before the first save / one arrives    right
+     3007  before the first save / one is missing right
+    e.g. [after a save / any subset, torn at 512] refused by the engine: record 618 (op 1 g1/1.jnl 5579), saved 9, started 11 -> fjall: FjallError: JournalRecovery(ChecksumMismatch) @0
+    e.g. [after a save / any subset, torn at 512] refused by the engine: record 762 (op 1 g1/3.jnl 6966), saved 15, started 16 -> fjall: FjallError: JournalRecovery(ChecksumMismatch) @0
+  1068 cut points
+== power cuts, fjall [dj] ordered : 10125 cases
+      693  after a save / any subset, torn at 4 KB right
+        3  after a save / any subset, torn at 512 refused by the engine
+      723  after a save / any subset, torn at 512 right
+      727  after a save / any subset, whole writes right
+      398  after a save / everything arrives      right
+       70  after a save / nothing unflushed arrives right
+       29  after a save / one arrives             refused by our check
+      968  after a save / one arrives             right
+       29  after a save / one is missing          refused by our check
+     2639  after a save / one is missing          right
+      137  before the first save / any subset, torn at 4 KB right
+      159  before the first save / any subset, torn at 512 right
+      147  before the first save / any subset, whole writes right
+      375  before the first save / everything arrives right
+        2  before the first save / nothing unflushed arrives right
+       19  before the first save / one arrives    right
+     3007  before the first save / one is missing right
+    e.g. [after a save / any subset, torn at 512] refused by the engine: record 618 (op 1 g1/1.jnl 5579), saved 9, started 11 -> fjall: FjallError: JournalRecovery(ChecksumMismatch) @0
+    e.g. [after a save / any subset, torn at 512] refused by the engine: record 762 (op 1 g1/3.jnl 6966), saved 15, started 16 -> fjall: FjallError: JournalRecovery(ChecksumMismatch) @0
+    e.g. [after a save / one arrives] refused by our check: record 981 (op 7 g1/1.jnl 0), saved 20, started 20 -> lane: journal damaged after 6, 16 was saved @0
+    e.g. [after a save / one is missing] refused by our check: record 981 (op 7 g1/1.jnl 0), saved 20, started 20 -> lane: journal damaged after 6, 16 was saved @0
+    e.g. [after a save / one is missing] refused by our check: record 982 (op 7 g1/2.jnl 0), saved 20, started 20 -> lane: journal damaged after 11, 16 was saved @0
+    e.g. [after a save / one arrives] refused by our check: record 982 (op 7 g1/2.jnl 0), saved 20, started 20 -> lane: journal damaged after 11, 16 was saved @0
+  1068 cut points
+== power cuts, fjall [dstm] ordered : 10125 cases
+      693  after a save / any subset, torn at 4 KB right
+      726  after a save / any subset, torn at 512 right
+      727  after a save / any subset, whole writes right
+      398  after a save / everything arrives      right
+       70  after a save / nothing unflushed arrives right
+      997  after a save / one arrives             right
+     2668  after a save / one is missing          right
+      137  before the first save / any subset, torn at 4 KB right
+      159  before the first save / any subset, torn at 512 right
+      147  before the first save / any subset, whole writes right
+      375  before the first save / everything arrives right
+        2  before the first save / nothing unflushed arrives right
+       19  before the first save / one arrives    right
+     3007  before the first save / one is missing right
+  1068 cut points
+== power cuts, fjall [d] journaled : 3086 cases
+        2  after a save / any subset, torn at 4 KB refused by the engine
+      113  after a save / any subset, torn at 4 KB right
+       14  after a save / any subset, torn at 512 refused by the engine
+      172  after a save / any subset, torn at 512 right
+       68  after a save / any subset, whole writes right
+      359  after a save / everything arrives      right
+       46  after a save / nothing unflushed arrives right
+       22  after a save / one arrives             right
+      734  after a save / one is missing          right
+       90  before the first save / any subset, torn at 4 KB right
+        1  before the first save / any subset, torn at 512 refused by the engine
+      116  before the first save / any subset, torn at 512 right
+       92  before the first save / any subset, whole writes right
+      382  before the first save / everything arrives right
+        2  before the first save / nothing unflushed arrives right
+       54  before the first save / one arrives    right
+      819  before the first save / one is missing right
+    e.g. [before the first save / any subset, torn at 512] refused by the engine: record 527 (op 1 g1/0.jnl 0), saved 0, started 1 -> fjall: FjallError: JournalRecovery(ChecksumMismatch) @0
+    e.g. [after a save / any subset, torn at 4 KB] refused by the engine: record 531 (op 1 g1/0.jnl 2510), saved 1, started 2 -> fjall: FjallError: JournalRecovery(ChecksumMismatch) @0
+    e.g. [after a save / any subset, torn at 512] refused by the engine: record 615 (op 1 g1/1.jnl 1068), saved 9, started 10 -> fjall: FjallError: JournalRecovery(ChecksumMismatch) @0
+    e.g. [after a save / any subset, torn at 512] refused by the engine: record 616 (op 1 g1/1.jnl 1068), saved 9, started 10 -> fjall: FjallError: JournalRecovery(ChecksumMismatch) @0
+    e.g. [after a save / any subset, torn at 4 KB] refused by the engine: record 762 (op 1 g1/3.jnl 6966), saved 15, started 16 -> fjall: FjallError: JournalRecovery(ChecksumMismatch) @0
+  1068 cut points
+== power cuts, fjall [dj] journaled : 3086 cases
+        2  after a save / any subset, torn at 4 KB refused by the engine
+      113  after a save / any subset, torn at 4 KB right
+       14  after a save / any subset, torn at 512 refused by the engine
+      172  after a save / any subset, torn at 512 right
+       68  after a save / any subset, whole writes right
+      359  after a save / everything arrives      right
+       46  after a save / nothing unflushed arrives right
+        1  after a save / one arrives             refused by our check
+       21  after a save / one arrives             right
+        3  after a save / one is missing          refused by our check
+      731  after a save / one is missing          right
+       90  before the first save / any subset, torn at 4 KB right
+        1  before the first save / any subset, torn at 512 refused by the engine
+      116  before the first save / any subset, torn at 512 right
+       92  before the first save / any subset, whole writes right
+      382  before the first save / everything arrives right
+        2  before the first save / nothing unflushed arrives right
+       54  before the first save / one arrives    right
+      819  before the first save / one is missing right
+    e.g. [before the first save / any subset, torn at 512] refused by the engine: record 527 (op 1 g1/0.jnl 0), saved 0, started 1 -> fjall: FjallError: JournalRecovery(ChecksumMismatch) @0
+    e.g. [after a save / any subset, torn at 4 KB] refused by the engine: record 531 (op 1 g1/0.jnl 2510), saved 1, started 2 -> fjall: FjallError: JournalRecovery(ChecksumMismatch) @0
+    e.g. [after a save / any subset, torn at 512] refused by the engine: record 615 (op 1 g1/1.jnl 1068), saved 9, started 10 -> fjall: FjallError: JournalRecovery(ChecksumMismatch) @0
+    e.g. [after a save / any subset, torn at 512] refused by the engine: record 616 (op 1 g1/1.jnl 1068), saved 9, started 10 -> fjall: FjallError: JournalRecovery(ChecksumMismatch) @0
+    e.g. [after a save / any subset, torn at 4 KB] refused by the engine: record 762 (op 1 g1/3.jnl 6966), saved 15, started 16 -> fjall: FjallError: JournalRecovery(ChecksumMismatch) @0
+    e.g. [after a save / one is missing] refused by our check: record 981 (op 7 g1/1.jnl 0), saved 20, started 20 -> lane: journal damaged after 6, 16 was saved @0
+    e.g. [after a save / one is missing] refused by our check: record 982 (op 7 g1/2.jnl 0), saved 20, started 20 -> lane: journal damaged after 6, 16 was saved @0
+    e.g. [after a save / one arrives] refused by our check: record 982 (op 7 g1/2.jnl 0), saved 20, started 20 -> lane: journal damaged after 11, 16 was saved @0
+  1068 cut points
+== power cuts, fjall [dstm] journaled : 3086 cases
+      115  after a save / any subset, torn at 4 KB right
+      186  after a save / any subset, torn at 512 right
+       68  after a save / any subset, whole writes right
+      359  after a save / everything arrives      right
+       46  after a save / nothing unflushed arrives right
+       22  after a save / one arrives             right
+      734  after a save / one is missing          right
+       90  before the first save / any subset, torn at 4 KB right
+      117  before the first save / any subset, torn at 512 right
+       92  before the first save / any subset, whole writes right
+      382  before the first save / everything arrives right
+        2  before the first save / nothing unflushed arrives right
+       54  before the first save / one arrives    right
+      819  before the first save / one is missing right

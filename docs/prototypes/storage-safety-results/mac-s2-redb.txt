@@ -1,0 +1,36 @@
+Ok(()) lsn 40 kinds DDSDSDDDDSDDDDDDSSSDDDSDDDDDDDSSDDDDDIDD
+replay /private/tmp/claude-501/s/611062688535/scratchpad/proto/storage-safety/tmp/rec-r/log: 676 records {"create": 2, "flush F_FULLFSYNC": 82, "flush F_FULLFSYNC (folder)": 3, "mark": 81, "mkdir": 1, "rename": 1, "truncate": 4, "write": 502}: IDENTICAL
+  676 cut points
+== power cuts, redb [-] any : 6881 cases
+      632  after a save / any subset, torn at 4 KB right
+     1044  after a save / any subset, torn at 512 right
+      619  after a save / any subset, whole writes right
+      475  after a save / everything arrives      right
+       70  after a save / nothing unflushed arrives right
+      378  after a save / one arrives             right
+     3534  after a save / one is missing          right
+        8  before the first save / any subset, torn at 4 KB right
+       16  before the first save / any subset, torn at 512 right
+        7  before the first save / any subset, whole writes right
+       34  before the first save / everything arrives right
+        2  before the first save / nothing unflushed arrives right
+        7  before the first save / one arrives    right
+       55  before the first save / one is missing right
+  676 cut points
+== power cuts, redb [i] any : 6881 cases
+      632  after a save / any subset, torn at 4 KB right
+     1044  after a save / any subset, torn at 512 right
+      619  after a save / any subset, whole writes right
+      475  after a save / everything arrives      right
+       70  after a save / nothing unflushed arrives right
+      378  after a save / one arrives             right
+     3534  after a save / one is missing          right
+        8  before the first save / any subset, torn at 4 KB right
+       16  before the first save / any subset, torn at 512 right
+        7  before the first save / any subset, whole writes right
+       34  before the first save / everything arrives right
+        2  before the first save / nothing unflushed arrives right
+        7  before the first save / one arrives    right
+       55  before the first save / one is missing right
+== double power cuts: 20 crashed databases, 1148 cut points
+  4941  right

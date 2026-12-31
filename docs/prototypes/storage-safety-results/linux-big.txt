@@ -1,0 +1,57 @@
+Ok(()) lsn 17 kinds BBBBBBBBDDDDDDDDD
+replay /w/rec-big/log: 980 records {"create": 99, "flush fsync": 153, "flush fsync (folder)": 117, "mark": 35, "mkdir": 28, "rename": 29, "rmdir": 14, "truncate": 2, "unlink": 49, "write": 454}: IDENTICAL
+    3 create      g1.new/0.jnl  off 0 aux 0 len 0
+  377 create      g1/0.jnl  off 0 aux 0 len 0
+  472 delete      g1.new/0.jnl  off 0 aux 0 len 0
+  532 rename      g1/0.new g1/0.jnl off 0 aux 0 len 0
+  601 create      g1/1.jnl  off 0 aux 0 len 0
+  916 delete      g1/0.jnl  off 0 aux 0 len 0
+  980 cut points
+== power cuts, fjall [dstmc] any : 8255 cases
+      423  after a save / any subset, torn at 4 KB right
+      421  after a save / any subset, torn at 512 right
+      426  after a save / any subset, whole writes right
+      323  after a save / everything arrives      right
+       64  after a save / nothing unflushed arrives right
+      717  after a save / one arrives             right
+     2090  after a save / one is missing          right
+      123  before the first save / any subset, torn at 4 KB right
+      127  before the first save / any subset, torn at 512 right
+      116  before the first save / any subset, whole writes right
+      378  before the first save / everything arrives right
+        3  before the first save / nothing unflushed arrives right
+       19  before the first save / one arrives    right
+     3025  before the first save / one is missing right
+# fjall BBBBBBBBDDfDDgDDFDDD crash acked 17 noted 16 last 17
+#   LANE: 16 bytes, 16 used
+#   g1/1.jnl: 67108864 bytes, 8192 used
+#   g1/keyspaces/0/current: 25 bytes, 25 used
+#   g1/keyspaces/0/tables/6: 6398 bytes, 6398 used
+#   g1/keyspaces/0/v8: 345 bytes, 345 used
+#   g1/keyspaces/1/current: 25 bytes, 25 used
+#   g1/keyspaces/1/tables/1: 1732 bytes, 1732 used
+#   g1/keyspaces/1/tables/2: 1446 bytes, 1446 used
+#   g1/keyspaces/1/v3: 382 bytes, 382 used
+#   g1/keyspaces/2/current: 25 bytes, 25 used
+#   g1/keyspaces/2/tables/1: 1633 bytes, 1633 used
+#   g1/keyspaces/2/tables/2: 1279 bytes, 1279 used
+#   g1/keyspaces/2/v3: 382 bytes, 382 used
+#   g1/keyspaces/3/current: 25 bytes, 25 used
+#   g1/keyspaces/3/tables/1: 2146 bytes, 2146 used
+#   g1/keyspaces/3/v2: 345 bytes, 345 used
+#   g1/keyspaces/4/current: 25 bytes, 25 used
+#   g1/keyspaces/4/tables/1: 2407 bytes, 2407 used
+#   g1/keyspaces/4/v0: 308 bytes, 308 used
+#   g1/keyspaces/4/v1: 345 bytes, 345 used
+#   g1/keyspaces/4/v2: 345 bytes, 345 used
+#   g1/keyspaces/5/current: 25 bytes, 25 used
+#   g1/keyspaces/5/tables/1: 8389856 bytes, 8389856 used
+#   g1/keyspaces/5/tables/2: 1218 bytes, 1218 used
+#   g1/keyspaces/5/v2: 345 bytes, 345 used
+#   g1/keyspaces/5/v3: 382 bytes, 382 used
+#   g1/lock: 0 bytes, 0 used
+#   g1/version: 4 bytes, 4 used
+== fjall opts [j] crash: 3 cases
+        3  (undamaged)                            right
+== fjall opts [dstm] crash: 3 cases
+        3  (undamaged)                            right

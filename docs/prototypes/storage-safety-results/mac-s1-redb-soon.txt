@@ -1,0 +1,24 @@
+# redb DDDDDDDSSSSSSSSDSSSSSSSSDSSI crash acked 25 noted 25 last 28
+#   LANE: 16 bytes, 16 used
+#   g1/db.redb: 282624 bytes, 282624 used
+== redb opts [i] crash: 83530 cases
+        3  (undamaged)                            right
+        1  LANE / block: random                   refused by our check
+        1  LANE / block: zeroed                   refused by our check
+        2  LANE / byte: 0x00                      refused by our check
+        3  LANE / byte: 0xFF                      refused by our check
+        3  LANE / byte: one bit                   refused by our check
+       13  redb file / block: random              refused by the engine
+       56  redb file / block: random              right
+       91  redb file / block: torn, end kept      refused by the engine
+      224  redb file / block: torn, end kept      right
+       11  redb file / block: torn, start kept    refused by the engine
+       31  redb file / block: torn, start kept    right
+       13  redb file / block: zeroed              refused by the engine
+       32  redb file / block: zeroed              right
+      610  redb file / byte: 0x00                 refused by the engine
+     1687  redb file / byte: 0x00                 right
+     2816  redb file / byte: 0xFF                 refused by the engine
+    37558  redb file / byte: 0xFF                 right
+     2816  redb file / byte: one bit              refused by the engine
+    37559  redb file / byte: one bit              right

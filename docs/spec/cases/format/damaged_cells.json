@@ -1,0 +1,129 @@
+[
+{
+"kind": [
+"bool"
+],
+"cell": "02",
+"why": "neither 0 nor 1"
+},
+{
+"kind": [
+"bool"
+],
+"cell": "",
+"why": "no bytes"
+},
+{
+"kind": [
+"bool"
+],
+"cell": "0100",
+"why": "too long"
+},
+{
+"kind": [
+"int"
+],
+"cell": "8000",
+"why": "not the shortest form"
+},
+{
+"kind": [
+"int"
+],
+"cell": "0000",
+"why": "something after the end"
+},
+{
+"kind": [
+"int"
+],
+"cell": "80808080808080808002",
+"why": "more than 64 bits"
+},
+{
+"kind": [
+"date"
+],
+"cell": "8080808020",
+"why": "a day outside 32 bits"
+},
+{
+"kind": [
+"float"
+],
+"cell": "3ff00000000000",
+"why": "seven bytes"
+},
+{
+"kind": [
+"float"
+],
+"cell": "7ff8000000000000",
+"why": "NaN"
+},
+{
+"kind": [
+"float"
+],
+"cell": "fff8000000000001",
+"why": "NaN"
+},
+{
+"kind": [
+"decimal",
+38,
+2
+],
+"cell": "0001",
+"why": "a byte too many"
+},
+{
+"kind": [
+"decimal",
+38,
+2
+],
+"cell": "ffff",
+"why": "a byte too many"
+},
+{
+"kind": [
+"decimal",
+38,
+2
+],
+"cell": "",
+"why": "no bytes"
+},
+{
+"kind": [
+"decimal",
+38,
+0
+],
+"cell": "0100000000000000000000000000000000",
+"why": "more than 128 bits"
+},
+{
+"kind": [
+"text"
+],
+"cell": "6cff",
+"why": "not UTF-8"
+},
+{
+"kind": [
+"text"
+],
+"cell": "65cc81",
+"why": "not NFC"
+},
+{
+"kind": [
+"uuid"
+],
+"cell": "000000000000000000000000000000",
+"why": "fifteen bytes"
+}
+]

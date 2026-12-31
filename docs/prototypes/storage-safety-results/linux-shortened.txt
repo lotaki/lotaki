@@ -1,0 +1,94 @@
+# fjall DDDDDDDDDDDDDDDDfDDDDDDDDcDDfDDDDDDDD crash acked 34 noted 33 last 34
+#   LANE: 16 bytes, 16 used
+#   g1/0.jnl: 8264 bytes, 8264 used
+#   g1/1.jnl: 67108864 bytes, 8192 used
+#   g1/2.jnl: 67108864 bytes, 8192 used
+#   g1/keyspaces/0/current: 25 bytes, 25 used
+#   g1/keyspaces/0/tables/6: 6398 bytes, 6398 used
+#   g1/keyspaces/0/v8: 345 bytes, 345 used
+#   g1/keyspaces/1/current: 25 bytes, 25 used
+#   g1/keyspaces/1/tables/2: 2313 bytes, 2313 used
+#   g1/keyspaces/1/tables/3: 1790 bytes, 1790 used
+#   g1/keyspaces/1/v3: 345 bytes, 345 used
+#   g1/keyspaces/1/v4: 382 bytes, 382 used
+#   g1/keyspaces/2/current: 25 bytes, 25 used
+#   g1/keyspaces/2/v0: 308 bytes, 308 used
+#   g1/keyspaces/3/current: 25 bytes, 25 used
+#   g1/keyspaces/3/v0: 308 bytes, 308 used
+#   g1/keyspaces/4/current: 25 bytes, 25 used
+#   g1/keyspaces/4/v0: 308 bytes, 308 used
+#   g1/keyspaces/5/current: 25 bytes, 25 used
+#   g1/keyspaces/5/v0: 308 bytes, 308 used
+#   g1/lock: 0 bytes, 0 used
+#   g1/version: 4 bytes, 4 used
+== fjall opts [] crash: 101 cases
+        3  (undamaged)                            right
+        1  journal, active / block: random        SILENT loss
+        7  journal, active / block: torn, end kept SILENT loss
+        7  journal, active / block: torn, start kept SILENT loss
+        1  journal, active / block: zeroed        SILENT loss
+        2  journal, active / byte: 0x00           SILENT loss
+        2  journal, active / byte: 0xFF           SILENT loss
+        2  journal, active / byte: 0xFF           refused by the engine
+        1  journal, active / byte: 0xFF           right
+        2  journal, active / byte: one bit        SILENT loss
+        2  journal, active / byte: one bit        refused by the engine
+        1  journal, active / byte: one bit        right
+        2  journal, sealed / block: random        SILENT wrong
+       14  journal, sealed / block: torn, end kept SILENT wrong
+       14  journal, sealed / block: torn, start kept SILENT wrong
+        2  journal, sealed / block: zeroed        SILENT wrong
+        2  journal, sealed / byte: 0x00           SILENT wrong
+        6  journal, sealed / byte: 0x00           refused by the engine
+        3  journal, sealed / byte: 0xFF           SILENT wrong
+       10  journal, sealed / byte: 0xFF           refused by the engine
+        2  journal, sealed / byte: 0xFF           right
+        3  journal, sealed / byte: one bit        SILENT wrong
+       10  journal, sealed / byte: one bit        refused by the engine
+        2  journal, sealed / byte: one bit        right
+    e.g. [journal, sealed / byte: one bit] SILENT wrong: g1/0.jnl byte 0 0x1->0x0 -> matches no moment; against 34 wrong: ["rows through index a", "rows through index b", "rows through index d", "range log", "range commit", "get commit 1"] (0 reads fail) @0
+    e.g. [journal, sealed / byte: 0x00] SILENT wrong: g1/0.jnl byte 0 0x1->0x0 -> matches no moment; against 34 wrong: ["rows through index a", "rows through index b", "rows through index d", "range log", "range commit", "get commit 1"] (0 reads fail) @0
+    e.g. [journal, sealed / byte: 0xFF] SILENT wrong: g1/0.jnl byte 0 0x1->0xff -> matches no moment; against 34 wrong: ["rows through index a", "rows through index b", "rows through index d", "range log", "range commit", "get commit 1"] (0 reads fail) @0
+    e.g. [journal, sealed / byte: one bit] SILENT wrong: g1/0.jnl byte 3988 0x0->0x10 -> matches no moment; against 34 wrong: ["rows through index b", "rows through index c", "rows through index d", "range log", "range commit", "get commit 7"] (0 reads fail) @0
+    e.g. [journal, sealed / byte: 0xFF] SILENT wrong: g1/0.jnl byte 3988 0x0->0xff -> matches no moment; against 34 wrong: ["rows through index b", "rows through index c", "rows through index d", "range log", "range commit", "get commit 7"] (0 reads fail) @0
+    e.g. [journal, sealed / block: random] SILENT wrong: g1/0.jnl block 0 bytes 0..4096 -> matches no moment; against 34 wrong: ["rows through index a", "rows through index b", "rows through index d", "range log", "range commit", "get commit 1"] (0 reads fail) @0
+    e.g. [journal, sealed / block: zeroed] SILENT wrong: g1/0.jnl block 0 bytes 0..4096 -> matches no moment; against 34 wrong: ["rows through index a", "rows through index b", "rows through index d", "range log", "range commit", "get commit 1"] (0 reads fail) @0
+    e.g. [journal, sealed / block: torn, end kept] SILENT wrong: g1/0.jnl block 0 bytes 0..512 -> matches no moment; against 34 wrong: ["rows through index a", "rows through index b", "rows through index d", "range log", "range commit", "get commit 1"] (0 reads fail) @0
+    e.g. [journal, sealed / block: torn, start kept] SILENT wrong: g1/0.jnl block 0 bytes 512..4096 -> matches no moment; against 34 wrong: ["rows through index a", "rows through index b", "rows through index d", "range log", "range commit", "get commit 2"] (0 reads fail) @0
+    e.g. [journal, sealed / block: torn, start kept] SILENT wrong: g1/0.jnl block 0 bytes 1024..4096 -> matches no moment; against 34 wrong: ["rows through index a", "rows through index b", "rows through index d", "range log", "range commit", "get commit 3"] (0 reads fail) @0
+    e.g. [journal, sealed / block: torn, end kept] SILENT wrong: g1/0.jnl block 0 bytes 0..1024 -> matches no moment; against 34 wrong: ["rows through index a", "rows through index b", "rows through index d", "range log", "range commit", "get commit 1"] (0 reads fail) @0
+    e.g. [journal, sealed / byte: 0x00] SILENT wrong: g1/1.jnl byte 0 0x1->0x0 -> matches no moment; against 34 wrong: ["rows through index a", "rows through index b", "rows through index c", "range log", "range commit", "get commit 17"] (0 reads fail) @0
+    e.g. [journal, sealed / block: zeroed] SILENT wrong: g1/1.jnl block 0 bytes 0..4096 -> matches no moment; against 34 wrong: ["rows through index a", "rows through index b", "rows through index c", "range log", "range commit", "get commit 17"] (0 reads fail) @0
+    e.g. [journal, sealed / block: random] SILENT wrong: g1/1.jnl block 0 bytes 0..4096 -> matches no moment; against 34 wrong: ["rows through index a", "rows through index b", "rows through index c", "range log", "range commit", "get commit 17"] (0 reads fail) @0
+    e.g. [journal, active / byte: 0x00] SILENT loss: g1/2.jnl byte 0 0x1->0x0 -> reads as LSN 26, 34 was saved (0 reads fail) @26
+    e.g. [journal, active / byte: one bit] SILENT loss: g1/2.jnl byte 0 0x1->0x0 -> reads as LSN 26, 34 was saved (0 reads fail) @26
+    e.g. [journal, active / byte: 0xFF] SILENT loss: g1/2.jnl byte 0 0x1->0xff -> reads as LSN 26, 34 was saved (0 reads fail) @26
+    e.g. [journal, active / byte: one bit] SILENT loss: g1/2.jnl byte 2991 0x2->0xa -> reads as LSN 31, 34 was saved (0 reads fail) @31
+    e.g. [journal, active / byte: 0x00] SILENT loss: g1/2.jnl byte 2991 0x2->0x0 -> reads as LSN 31, 34 was saved (0 reads fail) @31
+    e.g. [journal, active / byte: 0xFF] SILENT loss: g1/2.jnl byte 2991 0x2->0xff -> reads as LSN 31, 34 was saved (0 reads fail) @31
+    e.g. [journal, active / block: zeroed] SILENT loss: g1/2.jnl block 0 bytes 0..4096 -> reads as LSN 26, 34 was saved (0 reads fail) @26
+    e.g. [journal, active / block: random] SILENT loss: g1/2.jnl block 0 bytes 0..4096 -> reads as LSN 26, 34 was saved (0 reads fail) @26
+    e.g. [journal, active / block: torn, start kept] SILENT loss: g1/2.jnl block 0 bytes 512..4096 -> reads as LSN 26, 34 was saved (0 reads fail) @26
+    e.g. [journal, active / block: torn, end kept] SILENT loss: g1/2.jnl block 0 bytes 0..512 -> reads as LSN 26, 34 was saved (0 reads fail) @26
+    e.g. [journal, active / block: torn, start kept] SILENT loss: g1/2.jnl block 0 bytes 1024..4096 -> reads as LSN 27, 34 was saved (0 reads fail) @27
+    e.g. [journal, active / block: torn, end kept] SILENT loss: g1/2.jnl block 0 bytes 0..1024 -> reads as LSN 26, 34 was saved (0 reads fail) @26
+== fjall opts [dstm] crash: 101 cases
+        3  (undamaged)                            right
+        1  journal, active / block: random        refused by our check
+        7  journal, active / block: torn, end kept refused by our check
+        7  journal, active / block: torn, start kept refused by our check
+        1  journal, active / block: zeroed        refused by our check
+        2  journal, active / byte: 0x00           refused by our check
+        1  journal, active / byte: 0xFF           lost, not yet recorded as flushed
+        4  journal, active / byte: 0xFF           refused by our check
+        1  journal, active / byte: one bit        lost, not yet recorded as flushed
+        4  journal, active / byte: one bit        refused by our check
+        2  journal, sealed / block: random        refused by our check
+       14  journal, sealed / block: torn, end kept refused by our check
+       14  journal, sealed / block: torn, start kept refused by our check
+        2  journal, sealed / block: zeroed        refused by our check
+        8  journal, sealed / byte: 0x00           refused by our check
+       15  journal, sealed / byte: 0xFF           refused by our check
+       15  journal, sealed / byte: one bit        refused by our check
+    e.g. [journal, active / byte: 0xFF] lost, not yet recorded as flushed: g1/2.jnl byte 3988 0x0->0xff -> reads as LSN 33, 34 was saved (0 reads fail) @33
+    e.g. [journal, active / byte: one bit] lost, not yet recorded as flushed: g1/2.jnl byte 3988 0x0->0x10 -> reads as LSN 33, 34 was saved (0 reads fail) @33

@@ -1,0 +1,6 @@
+#!/bin/bash
+# count.sh : on Linux, compares what the recorder saw with what the kernel saw (strace), call by call
+cd "$(dirname "$0")"; for e in "fjall dstmc DDSDSDfDDDSDgDDfDcDDSSSDFDDSDDfDD" "redb i DDSDSDDDDSDDDDDDSSSDDDSDDDDDDDSSDDDDDIDD"; do set -- $e; rm -rf $WORK/st; mkdir -p $WORK/st/root
+ strace -f -y -o $WORK/st/trace -e trace=write,writev,pwrite64,pwritev,pwritev2,fsync,fdatasync,sync_file_range,ftruncate,truncate,fallocate,rename,renameat,renameat2,unlink,unlinkat,rmdir,mkdir,mkdirat,openat,open,creat,mmap,copy_file_range,sendfile,splice,io_uring_setup,link,linkat,symlink env REC_DIR=$WORK/st/root REC_LOG=$WORK/st/log LD_PRELOAD=$PWD/rec/librec.so ss run $1 $2 $WORK/st/root 1:3/big $3 close
+ echo "== $1: kernel"; grep "$WORK/st/root" $WORK/st/trace | grep -v "= -1\|resumed" | sed 's/^[0-9]* *//' | awk -F'(' '{n=$1; if(n=="openat"){ if($0 !~ /O_CREAT/) next; n="open with O_CREAT" } if(n=="mmap"){ if($0 !~ /PROT_WRITE/ || $0 !~ /MAP_SHARED/) next; n="shared writable mmap"} c[n]++} END{for(k in c)print "  " c[k] " " k}' | sort -k2
+ echo "== $1: recorder"; ss log $WORK/st/log | awk '{print $2=="FLUSH" ? "FLUSH kind " $0 : $2}' | sed 's/FLUSH kind.* aux \([0-9]\).*/FLUSH kind \1/' | sort | uniq -c; done > results/linux-count.txt 2>&1

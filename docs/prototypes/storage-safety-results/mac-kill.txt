@@ -1,0 +1,6 @@
+== kill fjall [dstm] D: 60 kills, 11143 saves reported, {"right": 60}; lost something 0 times, at most 0 saves
+== kill fjall [dstm] S: 60 kills, 10889 saves reported, {"right": 60}; lost something 0 times, at most 0 saves
+== kill fjall [dstm] SD: 60 kills, 10762 saves reported, {"right": 60}; lost something 0 times, at most 0 saves
+== kill redb [i] D: 60 kills, 27707 saves reported, {"right": 60}; lost something 0 times, at most 0 saves
+== kill redb [i] S: 60 kills, 86978 saves reported, {"SILENT loss": 60}; lost something 60 times, at most 3822 saves
+== kill redb [i] SD: 60 kills, 57137 saves reported, {"SILENT loss": 58, "right": 2}; lost something 58 times, at most 39 saves

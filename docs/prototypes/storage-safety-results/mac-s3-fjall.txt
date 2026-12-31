@@ -1,0 +1,87 @@
+== failed flush, fjall [dstm] script DDSDfDDgDSSDFDD, unwritten pages readable but never written, reaction naive: 238 runs, one per flush
+     92  Ok(#)
+    125  failed while creating the database
+      1  no error seen: g#.new/#.jnl
+      6  no error seen: g#.new/keyspaces/#
+      1  no error seen: g#.new/keyspaces/#/.tmpUBKZ#D
+      1  no error seen: g#.new/keyspaces/#/.tmpcaACmS
+      1  no error seen: g#.new/keyspaces/#/.tmpx#TyPz
+      3  no error seen: g#.new/keyspaces/#/current
+      2  no error seen: g#.new/keyspaces/#/tables
+      2  no error seen: g#.new/keyspaces/#/tables/#
+      3  no error seen: g#.new/keyspaces/#/v#
+      1  no error seen: g#/#.jnl
+  the files opened again, more saves, opened again: {"right": 238}
+  power cut at any moment after the failure: {"after a save: SILENT loss": 4, "after a save: refused by our check": 24, "after a save: right": 1602, "before the first save: right": 463}
+    e.g. flush 160 (g1/keyspaces/1/current ): [after a save / any subset, torn at 512] refused by our check: record 594 (op 7 g1/keyspaces/1/v0 0), saved 4, started 5 -> lane: version file is gone @0
+    e.g. flush 160 (g1/keyspaces/1/current ): [after a save / any subset, torn at 512] refused by our check: record 606 (op 3 g1/0.jnl 0), saved 7, started 7 -> lane: version file is gone @0
+    e.g. flush 166 (g1 ): [after a save / any subset, torn at 512] SILENT loss: record 616 (op 3 g1/1.jnl 0), saved 8, started 8 -> reads as LSN 6, 8 was saved (0 reads fail) @6
+    e.g. flush 165 (g1/1.jnl ): [after a save / any subset, torn at 512] SILENT loss: record 631 (op 4 g1/keyspaces/4/v1 0), saved 9, started 9 -> reads as LSN 6, 9 was saved (0 reads fail) @6
+    e.g. flush 165 (g1/1.jnl ): [after a save / any subset, torn at 512] SILENT loss: record 638 (op 1 g1/keyspaces/4/v1 55), saved 9, started 9 -> reads as LSN 6, 9 was saved (0 reads fail) @6
+    e.g. flush 178 (g1/keyspaces/2 ): [after a save / any subset, whole writes] refused by our check: record 750 (op 3 g1/1.jnl 0), saved 6, started 6 -> lane: version file is gone @0
+== failed flush, fjall [dstm] script DDSDfDDgDSSDFDD, unwritten pages readable but never written, reaction rebuild: 238 runs, one per flush
+     92  Ok(#)
+    125  failed while creating the database
+      1  no error seen: g#.new/#.jnl
+      6  no error seen: g#.new/keyspaces/#
+      1  no error seen: g#.new/keyspaces/#/.tmpBpknv#
+      1  no error seen: g#.new/keyspaces/#/.tmpOr#C#
+      1  no error seen: g#.new/keyspaces/#/.tmpV#wGQT
+      3  no error seen: g#.new/keyspaces/#/current
+      2  no error seen: g#.new/keyspaces/#/tables
+      2  no error seen: g#.new/keyspaces/#/tables/#
+      3  no error seen: g#.new/keyspaces/#/v#
+      1  no error seen: g#/#.jnl
+  the files opened again, more saves, opened again: {"right": 238}
+  power cut at any moment after the failure: {"after a save: SILENT wrong": 7, "after a save: refused by our check": 188, "after a save: right": 8114, "before the first save: right": 515}
+    e.g. flush 155 (g1/keyspaces/1/current ): [after a save / any subset, whole writes] refused by our check: record 583 (op 1 g1/keyspaces/1/v2 63), saved 4, started 4 -> lane: version file is gone @0
+    e.g. flush 156 (g1/keyspaces/1 ): [after a save / any subset, whole writes] refused by our check: record 576 (op 1 g1/keyspaces/1/v2 1), saved 4, started 4 -> lane: version file is gone @0
+    e.g. flush 156 (g1/keyspaces/1 ): [after a save / any subset, torn at 4 KB] refused by our check: record 584 (op 1 g1/keyspaces/1/v2 307), saved 4, started 4 -> lane: version file is gone @0
+    e.g. flush 187 (g1/keyspaces/1/current ): [after a save / any subset, torn at 4 KB] SILENT wrong: record 881 (op 1 g1/keyspaces/5/v2 307), saved 10, started 10 -> matches no moment; against 10 wrong: ["get row 1", "get row 4", "get row 9", "get row 11", "get row 12", "range rows"] (0 reads fail) @0
+    e.g. flush 187 (g1/keyspaces/1/current ): [after a save / any subset, whole writes] SILENT wrong: record 904 (op 4 g2.new/keyspaces/1/.tmpz1JNKP 0), saved 10, started 10 -> matches no moment; against 10 wrong: ["get row 1", "get row 4", "get row 9", "get row 11", "get row 12", "range rows"] (0 reads fail) @0
+    e.g. flush 187 (g1/keyspaces/1/current ): [after a save / any subset, whole writes] SILENT wrong: record 956 (op 3 g2.new/keyspaces/0 1), saved 10, started 10 -> matches no moment; against 10 wrong: ["get row 1", "get row 4", "get row 9", "get row 11", "get row 12", "range rows"] (0 reads fail) @0
+== failed flush, fjall [dstm] script DDSDfDDgDSSDFDD, unwritten pages readable but never written, reaction poisoned: 238 runs, one per flush
+     92  Ok(#)
+    125  failed while creating the database
+      1  no error seen: g#.new/#.jnl
+      6  no error seen: g#.new/keyspaces/#
+      1  no error seen: g#.new/keyspaces/#/.tmp#mn#O#
+      1  no error seen: g#.new/keyspaces/#/.tmpThwxsh
+      1  no error seen: g#.new/keyspaces/#/.tmpuZR#dn
+      3  no error seen: g#.new/keyspaces/#/current
+      2  no error seen: g#.new/keyspaces/#/tables
+      2  no error seen: g#.new/keyspaces/#/tables/#
+      3  no error seen: g#.new/keyspaces/#/v#
+      1  no error seen: g#/#.jnl
+  the files opened again, more saves, opened again: {"right": 238}
+  power cut at any moment after the failure: {"after a save: right": 6851, "before the first save: right": 512}
+== failed flush, fjall [dstm] script DDSDfDDgDSSDFDD, unwritten pages readable but never written, reaction newfiles: 238 runs, one per flush
+     92  Ok(#)
+    125  failed while creating the database
+      1  no error seen: g#.new/#.jnl
+      6  no error seen: g#.new/keyspaces/#
+      1  no error seen: g#.new/keyspaces/#/.tmp#hM#P
+      1  no error seen: g#.new/keyspaces/#/.tmp#rndk
+      1  no error seen: g#.new/keyspaces/#/.tmpvUIVOQ
+      3  no error seen: g#.new/keyspaces/#/current
+      2  no error seen: g#.new/keyspaces/#/tables
+      2  no error seen: g#.new/keyspaces/#/tables/#
+      3  no error seen: g#.new/keyspaces/#/v#
+      1  no error seen: g#/#.jnl
+  the files opened again, more saves, opened again: {"right": 238}
+  power cut at any moment after the failure: {"after a save: right": 2945, "before the first save: right": 476}
+== failed flush, fjall [dstm] script DDSDfDDgDSSDFDD, unwritten pages readable but never written, reaction copy: 238 runs, one per flush
+     92  Ok(#)
+    125  failed while creating the database
+      1  no error seen: g#.new/#.jnl
+      6  no error seen: g#.new/keyspaces/#
+      1  no error seen: g#.new/keyspaces/#/.tmpDYlLjM
+      1  no error seen: g#.new/keyspaces/#/.tmpdPGzcY
+      1  no error seen: g#.new/keyspaces/#/.tmpidVwR#
+      3  no error seen: g#.new/keyspaces/#/current
+      2  no error seen: g#.new/keyspaces/#/tables
+      2  no error seen: g#.new/keyspaces/#/tables/#
+      3  no error seen: g#.new/keyspaces/#/v#
+      1  no error seen: g#/#.jnl
+  the files opened again, more saves, opened again: {"right": 238}
+  power cut at any moment after the failure: {"after a save: right": 1177, "before the first save: right": 461}

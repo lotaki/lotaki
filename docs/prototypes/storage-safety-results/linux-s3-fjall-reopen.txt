@@ -1,0 +1,40 @@
+== failed flush, fjall [dstm] script DDSDfDDgDSSDFDD, unwritten pages readable but never written, reaction newfiles: 238 runs, one per flush
+     92  Ok(#)
+    125  failed while creating the database
+      1  no error seen: g#.new/#.jnl
+      6  no error seen: g#.new/keyspaces/#
+      1  no error seen: g#.new/keyspaces/#/.tmpN#KiRR
+      1  no error seen: g#.new/keyspaces/#/.tmpXIpWF#
+      1  no error seen: g#.new/keyspaces/#/.tmprxzCkF
+      3  no error seen: g#.new/keyspaces/#/current
+      2  no error seen: g#.new/keyspaces/#/tables
+      2  no error seen: g#.new/keyspaces/#/tables/#
+      3  no error seen: g#.new/keyspaces/#/v#
+      1  no error seen: g#/#.jnl
+  the files opened again, more saves, opened again: {"right": 238}
+  power cut at any moment after the failure: {"after a save: right": 125568, "before the first save: right": 21858}
+== failed flush, fjall [dstm] script DDSDfDDgDSSDFDD, unwritten pages readable but never written, reaction rebuild: 238 runs, one per flush
+     92  Ok(#)
+    125  failed while creating the database
+      1  no error seen: g#.new/#.jnl
+      6  no error seen: g#.new/keyspaces/#
+      1  no error seen: g#.new/keyspaces/#/.tmpAHEVlk
+      1  no error seen: g#.new/keyspaces/#/.tmpD#Fivn
+      1  no error seen: g#.new/keyspaces/#/.tmpi#GUHf
+      3  no error seen: g#.new/keyspaces/#/current
+      2  no error seen: g#.new/keyspaces/#/tables
+      2  no error seen: g#.new/keyspaces/#/tables/#
+      3  no error seen: g#.new/keyspaces/#/v#
+      1  no error seen: g#/#.jnl
+  the files opened again, more saves, opened again: {"right": 238}
+  power cut at any moment after the failure: {"after a save: SILENT loss": 582, "after a save: SILENT wrong": 529, "after a save: refused by our check": 7767, "after a save: right": 327758, "before the first save: right": 23567}
+    e.g. flush 155 (g1/keyspaces/1/current ): [after a save / any subset, torn at 4 KB] refused by our check: record 572 (op 7 g1/keyspaces/1/v0 0), saved 4, started 4 -> lane: version file is gone @0
+    e.g. flush 155 (g1/keyspaces/1/current ): [after a save / any subset, torn at 4 KB] refused by our check: record 573 (op 4 g1/keyspaces/1/v2 0), saved 4, started 4 -> lane: version file is gone @0
+    e.g. flush 155 (g1/keyspaces/1/current ): [after a save / one is missing] refused by our check: record 576 (op 1 g1/keyspaces/1/v2 7), saved 4, started 4 -> lane: version file is gone @0
+    e.g. flush 165 (g1/1.jnl ): [after a save / any subset, torn at 512] SILENT wrong: record 967 (op 7 g1/0.jnl 0), saved 6, started 6 -> matches no moment; against 6 wrong: ["get row 1", "get row 2", "get row 4", "get row 6", "get row 7", "get row 9"] (0 reads fail) @0
+    e.g. flush 165 (g1/1.jnl ): [after a save / any subset, whole writes] SILENT loss: record 969 (op 1 g2.new/keyspaces/0/tables/3 0), saved 6, started 6 -> reads as LSN 0, 6 was saved (0 reads fail) @0
+    e.g. flush 165 (g1/1.jnl ): [after a save / any subset, torn at 4 KB] SILENT loss: record 969 (op 1 g2.new/keyspaces/0/tables/3 0), saved 6, started 6 -> reads as LSN 0, 6 was saved (0 reads fail) @0
+    e.g. flush 165 (g1/1.jnl ): [after a save / one is missing] SILENT loss: record 970 (op 1 g2.new/keyspaces/0/tables/3 3217), saved 6, started 6 -> reads as LSN 0, 6 was saved (0 reads fail) @0
+    e.g. flush 165 (g1/1.jnl ): [after a save / any subset, whole writes] SILENT wrong: record 972 (op 1 g2.new/keyspaces/0/tables/3 3300), saved 6, started 6 -> matches no moment; against 6 wrong: ["get row 1", "get row 2", "get row 4", "get row 6", "get row 7", "get row 9"] (0 reads fail) @0
+    e.g. flush 165 (g1/1.jnl ): [after a save / any subset, whole writes] SILENT wrong: record 976 (op 3 g2.new/keyspaces/0/tables 1), saved 6, started 6 -> matches no moment; against 6 wrong: ["get row 1", "get row 2", "get row 4", "get row 6", "get row 7", "get row 9"] (0 reads fail) @0
+ALLDONE

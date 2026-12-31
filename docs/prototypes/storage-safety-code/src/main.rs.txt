@@ -1,0 +1,27 @@
+mod cuts; mod damage; mod engines; mod journal; mod lane; mod model; mod pool;
+use engines::*; use lane::*; use model::*; use std::path::Path;
+fn serve() { // one check per line; a panic or an abort counts as an error, never as silence
+    // fjall allocates whatever a damaged length says, up to 4 GB. A limit turns that into an abort of the worker instead of the end of the container.
+    #[cfg(target_os = "linux")] unsafe { let l = libc::rlimit { rlim_cur: 1_600_000_000, rlim_max: 1_600_000_000 }; libc::setrlimit(libc::RLIMIT_AS, &l); }
+    std::panic::set_hook(Box::new(|_| {})); let mut cache: Cache = Default::default(); let mut line = String::new();
+    while std::io::stdin().read_line(&mut line).unwrap() > 0 { let f: Vec<&str> = line.trim_end().split('\t').collect(); let (eng, o, root) = (f[0], f[1], Path::new(f[2])); let h = Hist::parse(f[3]); let kinds = f[4].as_bytes(); let n = |i: usize| f[i].parse::<u64>().unwrap(); let (acked, noted, max, cont) = (n(5), n(6), n(7), n(8) == 1);
+        let key = format!("{}{}", f[3], f[4]); if cache.len() > 40 { cache.clear(); } let t = cache.entry(key).or_insert_with(|| Truth::new(&h, kinds));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> (String, String, u64) {
+            let e = match open_engine(eng, root, o) { Ok(e) => e, Err(m) => return (if m.starts_with("lane:") { "refused by our check".into() } else { "refused by the engine".into() }, m, 0) };
+            let v = verify(&*e, t, acked, noted, max); if v.word != "right" || !cont { return (v.word.into(), v.detail, v.at); }
+            let h2 = h.then(v.at + 1, 999); let mut l = match Lane::with(e, eng, o, &h2, kinds) { Ok(l) => l, Err(m) => return ("BROKEN after recovery".into(), m, v.at) }; if let Err(m) = l.script("DSfDD") { return ("BROKEN after recovery".into(), m, v.at); } let k2 = l.kinds.clone(); let top = l.m.lsn; drop(l);
+            let e = match open_engine(eng, root, o) { Ok(e) => e, Err(m) => return ("BROKEN after recovery".into(), m, v.at) }; let w = verify(&*e, &Truth::new(&h2, &k2), top, top, top); if w.word != "right" { return ("BROKEN after recovery".into(), format!("{}: {}", w.word, w.detail), v.at); } (v.word.into(), v.detail, v.at) }));
+        let (a, b, c) = r.unwrap_or(("engine panics".into(), String::new(), 0)); println!("{a}\t{}\t{c}", b.replace(['\t', '\n'], " ")); line.clear(); }
+}
+fn main() {
+    let a: Vec<String> = std::env::args().collect(); let s = |i: usize| a.get(i).map(|x| x.as_str()).unwrap_or("");
+    match s(1) {
+        "serve" => serve(),
+        // run <engine> <opts> <root> <hist> <script> <end: close|crash> [kinds so far]
+        "run" => { let root = Path::new(s(4)); std::fs::create_dir_all(root).unwrap(); let h = Hist::parse(s(5)); let mut l = Lane::open(s(2), root, s(3), &h, s(8).as_bytes()).unwrap(); mark(5, l.m.lsn); if let Ok(n) = std::env::var("NEWSEED") { let n: u64 = n.parse().unwrap(); mark(4 | n << 8, l.m.lsn + 1); l.h = l.h.then(l.m.lsn + 1, n); } let r = l.script(s(6)); println!("{:?} lsn {} kinds {}", r, l.m.lsn, String::from_utf8_lossy(&l.kinds)); if s(7) == "crash" { std::thread::sleep(std::time::Duration::from_millis(100)); unsafe { libc::_exit(0) } } }
+        "damage" => damage::main(&a[2..]), "cuts" => cuts::main(&a[2..]), "replay" => cuts::replay(&a[2..]), "flushfail" => cuts::flushfail(&a[2..]), "kill" => damage::kill(&a[2..]), "killed" => damage::killed(&a[2..]), "live" => damage::live(&a[2..]),
+        "journal" => { for f in journal::scan(Path::new(s(2))).unwrap() { println!("{}.jnl: {} bytes used, {} good batches, stop at {}, LSN {:?}..{:?}", f.id, f.bytes.len(), f.good.len(), f.stop, f.good.first().and_then(|b| b.tag).map(|t| t.lsn), f.good.last().and_then(|b| b.tag).map(|t| t.lsn)); } }
+        "log" => cuts::dump(&a[2..]),
+        _ => eprintln!("unknown command"),
+    }
+}

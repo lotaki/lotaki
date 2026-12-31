@@ -1,0 +1,111 @@
+//! One small interface over both engines: write a batch atomically, take a snapshot, read, scan.
+use crate::model::{KS, META};
+use fjall::{Database, Keyspace, KeyspaceCreateOptions, PersistMode, Readable};
+use redb::{Durability, ReadableDatabase, ReadableTable, ReadOnlyTable, TableDefinition};
+use std::path::Path;
+/// Where the lane with its own log keeps them: the place in the log instead of the log, and no commit list.
+const KO: [usize; 5] = [0, 1, 3, 9, 2];
+type Bytes = &'static [u8];
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Eng { Fjall, Redb1, Redb2, L, R }
+impl Eng { pub fn parse(s: &str) -> Eng { match s { "fjall" => Eng::Fjall, "redb1" => Eng::Redb1, "redb2" => Eng::Redb2, "L" => Eng::L, "R" => Eng::R, _ => panic!("engine {s}") } } }
+pub enum Op { Put(usize, Vec<u8>, Vec<u8>), Del(usize, Vec<u8>) }
+/// Disk: full flush before returning. Os: handed to the operating system (fjall) or kept in memory (redb, which has no such level).
+#[derive(Clone, Copy, PartialEq)]
+pub enum Sync { Disk, Os }
+pub enum Store { F { db: Database, ks: Vec<Keyspace> }, R { db: redb::Database, two: bool }, O { lane: std::sync::Mutex<ownlog::Lane> } }
+pub enum Snap { F { s: fjall::Snapshot, ks: Vec<Keyspace> }, R { t: Vec<ReadOnlyTable<Bytes, Bytes>> }, O(std::sync::Arc<ownlog::View>) }
+fn def(i: usize) -> TableDefinition<'static, Bytes, Bytes> { TableDefinition::new(KS[i]) }
+pub struct OpenOpts { pub cache: usize, pub integrity: bool, pub journal_max: u64, pub memtable: u64, pub every: u64, pub full: bool, pub threads: usize, pub rules: String, pub inside: bool }
+impl Default for OpenOpts { fn default() -> Self { OpenOpts { cache: 256 << 20, integrity: false, journal_max: 512 << 20, memtable: 64 << 20, every: 64 << 20, full: false, threads: 4, rules: String::new(), inside: false } } }
+
+impl Store {
+    pub fn open(e: Eng, dir: &Path, o: &OpenOpts) -> Store {
+        std::fs::create_dir_all(dir).unwrap();
+        match e {
+            Eng::L | Eng::R => { let mut p = ownlog::Opts::new(if e == Eng::L { ownlog::Kind::L } else { ownlog::Kind::R }); p.cache = o.cache; p.memtable = o.memtable; p.every = o.every; p.full = o.full; p.threads = o.threads; p.rules = o.rules.clone(); p.inside = o.inside; Store::O { lane: std::sync::Mutex::new(ownlog::Lane::open(dir, p).expect("lane open")) } }
+            Eng::Fjall => {
+                let db = Database::builder(dir).cache_size(o.cache as u64).max_journaling_size(o.journal_max).open().expect("fjall open");
+                let m = o.memtable;
+                let ks = KS.iter().map(|k| db.keyspace(k, || KeyspaceCreateOptions::default().max_memtable_size(m)).unwrap()).collect();
+                Store::F { db, ks }
+            }
+            _ => {
+                let mut b = redb::Database::builder(); b.set_cache_size(o.cache); b.set_check_integrity_on_open(o.integrity);
+                let db = b.create(dir.join("d.redb")).expect("redb open");
+                let missing = { let r = db.begin_read().unwrap(); r.open_table(def(0)).is_err() };
+                if missing { let w = db.begin_write().unwrap(); for i in 0..5 { w.open_table(def(i)).unwrap(); } w.commit().unwrap(); }
+                Store::R { db, two: e == Eng::Redb2 }
+            }
+        }
+    }
+    pub fn commit(&self, ops: Vec<Op>, sync: Sync) {
+        match self {
+            Store::O { lane } => { let o_bare = ownlog::has(&lane.lock().unwrap().o.rules, 'Z'); let tx = ownlog::Tx { tenant: 0, info: vec![], ops: ops.into_iter().map(|o| match o { Op::Put(k, a, v) => ownlog::Op { ks: KO[k], key: a, old: None, new: Some(if k == META || o_bare { v } else { v[16..].to_vec() }) }, Op::Del(k, a) => ownlog::Op { ks: KO[k], key: a, old: None, new: None } }).collect() }; lane.lock().unwrap().commit(&[tx], sync == Sync::Disk).expect("lane commit"); }
+            Store::F { db, ks } => {
+                let mut b = db.batch().durability(if sync == Sync::Disk { Some(if std::env::var_os("FJALL_DATASYNC").is_some() { PersistMode::SyncData } else { PersistMode::SyncAll }) } else { Some(PersistMode::Buffer) });
+                for op in ops { match op { Op::Put(k, a, v) => b.insert(&ks[k], a, v), Op::Del(k, a) => b.remove(&ks[k], a) } }
+                b.commit().expect("fjall commit");
+            }
+            Store::R { db, two } => {
+                let mut w = db.begin_write().unwrap();
+                if sync == Sync::Os { w.set_durability(Durability::None).unwrap(); } else { w.set_two_phase_commit(*two); }
+                {
+                    let mut t: [Option<redb::Table<Bytes, Bytes>>; 5] = Default::default();
+                    for op in &ops {
+                        let k = match op { Op::Put(k, ..) | Op::Del(k, _) => *k };
+                        if t[k].is_none() { t[k] = Some(w.open_table(def(k)).unwrap()); }
+                        let t = t[k].as_mut().unwrap();
+                        match op { Op::Put(_, a, v) => { t.insert(a.as_slice(), v.as_slice()).unwrap(); } Op::Del(_, a) => { t.remove(a.as_slice()).unwrap(); } }
+                    }
+                }
+                w.commit().expect("redb commit");
+            }
+        }
+    }
+    pub fn snap(&self) -> Snap {
+        match self {
+            Store::O { lane } => Snap::O(lane.lock().unwrap().view()),
+            Store::F { db, ks } => Snap::F { s: db.snapshot(), ks: ks.clone() },
+            Store::R { db, .. } => { let r = db.begin_read().unwrap(); Snap::R { t: (0..5).map(|i| r.open_table(def(i)).unwrap()).collect() } }
+        }
+    }
+    /// Waits until fjall has no flush or compaction running for half a second.
+    pub fn settle(&self) {
+        if let Store::O { lane } = self { lane.lock().unwrap().settle(); }
+        if let Store::F { db, .. } = self {
+            let mut quiet = 0;
+            while quiet < 10 { std::thread::sleep(std::time::Duration::from_millis(50)); if db.outstanding_flushes() == 0 && db.active_compactions() == 0 { quiet += 1 } else { quiet = 0 } }
+        }
+    }
+    pub fn compact(&mut self) {
+        match self {
+            Store::O { lane } => { let mut l = lane.lock().unwrap(); l.checkpoint().unwrap(); l.settle(); for k in 0..4 { l.compact(k).unwrap(); } l.settle(); }
+            Store::F { ks, .. } => { for k in ks.iter() { k.rotate_memtable_and_wait().unwrap(); k.major_compact().unwrap(); } self.settle(); }
+            Store::R { db, .. } => { while db.compact(redb::CompactionMode::Balanced).unwrap() {} }
+        }
+    }
+    /// Everything that's only in the log or the journal goes to the tables, and the files are flushed.
+    pub fn land(&self) { match self { Store::O { lane } => { let mut l = lane.lock().unwrap(); l.checkpoint().unwrap(); l.settle(); } Store::F { ks, .. } => { for k in ks { k.rotate_memtable_and_wait().unwrap(); } self.settle(); } _ => {} } }
+    pub fn journal_bytes(&self) -> u64 { match self { Store::F { db, .. } => db.journal_disk_space().unwrap(), _ => 0 } }
+    pub fn info(&self) -> String { match self { Store::F { db, ks } => format!("journals={} compactions={} l0={:?}", db.journal_count(), db.compactions_completed(), ks.iter().map(|k| k.l0_table_count()).collect::<Vec<_>>()), Store::O { lane } => lane.lock().unwrap().tables_info(), _ => String::new() } }
+}
+impl Snap {
+    #[inline]
+    pub fn get<T>(&self, k: usize, key: &[u8], f: impl FnOnce(&[u8]) -> T) -> Option<T> {
+        match self {
+            Snap::O(v) => v.get_sealed(KO[k], key, f).expect("get"),
+            Snap::F { s, ks } => s.get(&ks[k], key).expect("get").map(|v| f(&v)),
+            Snap::R { t } => t[k].get(key).expect("get").map(|v| f(v.value())),
+        }
+    }
+    /// Calls `f` for each entry from `from` on; stops when it returns false.
+    #[inline]
+    pub fn scan(&self, k: usize, from: &[u8], mut f: impl FnMut(&[u8], &[u8]) -> bool) {
+        match self {
+            Snap::O(v) => v.scan_sealed(KO[k], from, f).expect("scan"),
+            Snap::F { s, ks } => for g in s.range(&ks[k], from..) { let (a, v) = g.into_inner().expect("scan"); if !f(&a, &v) { break; } },
+            Snap::R { t } => for e in t[k].range(from..).expect("scan") { let (a, v) = e.expect("scan"); if !f(a.value(), v.value()) { break; } },
+        }
+    }
+}

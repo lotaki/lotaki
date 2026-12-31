@@ -1,0 +1,69 @@
+# redb DDDDDDDDDDDDDDDDDDDDDDDDI clean acked 24 noted 24 last 25
+#   LANE: 16 bytes, 16 used
+#   g1/db.redb: 143360 bytes, 143360 used
+== redb opts [] clean: 42252 cases
+        3  (undamaged)                            right
+        1  LANE / block: random                   refused by our check
+        1  LANE / block: zeroed                   refused by our check
+        2  LANE / byte: 0x00                      refused by our check
+        3  LANE / byte: 0xFF                      refused by our check
+        3  LANE / byte: one bit                   refused by our check
+       11  redb file / block: random              engine panics
+        1  redb file / block: random              refused by the engine
+       23  redb file / block: random              right
+       77  redb file / block: torn, end kept      engine panics
+        7  redb file / block: torn, end kept      refused by the engine
+       77  redb file / block: torn, end kept      right
+        2  redb file / block: torn, start kept    SILENT wrong
+        1  redb file / block: torn, start kept    engine panics
+        9  redb file / block: torn, start kept    error on read
+        8  redb file / block: torn, start kept    refused by the engine
+        8  redb file / block: torn, start kept    right
+       11  redb file / block: zeroed              engine panics
+        1  redb file / block: zeroed              refused by the engine
+       11  redb file / block: zeroed              right
+       25  redb file / byte: 0x00                 SILENT wrong
+       51  redb file / byte: 0x00                 engine panics
+      439  redb file / byte: 0x00                 error on read
+       59  redb file / byte: 0x00                 refused by the engine
+      934  redb file / byte: 0x00                 right
+      176  redb file / byte: 0xFF                 SILENT wrong
+      166  redb file / byte: 0xFF                 engine panics
+      692  redb file / byte: 0xFF                 error on read
+        1  redb file / byte: 0xFF                 process aborts
+      229  redb file / byte: 0xFF                 refused by the engine
+    18740  redb file / byte: 0xFF                 right
+      176  redb file / byte: one bit              SILENT wrong
+      130  redb file / byte: one bit              engine panics
+      719  redb file / byte: one bit              error on read
+      224  redb file / byte: one bit              refused by the engine
+    19231  redb file / byte: one bit              right
+    e.g. [redb file / byte: one bit] SILENT wrong: g1/db.redb byte 12320 0x14->0x15 -> matches no moment; against 24 wrong: ["get row 10", "get row 11", "get row 12", "rows through index a", "rows through index c", "range commit"] (2 reads fail) @0
+    e.g. [redb file / byte: one bit] SILENT wrong: g1/db.redb byte 12460 0x0->0x10 -> matches no moment; against 24 wrong: ["get row 1", "range rows", "rows through index b", "range commit", "get commit 25", "get meta"] (0 reads fail) @0
+    e.g. [redb file / byte: 0x00] SILENT wrong: g1/db.redb byte 12467 0x7->0x0 -> matches no moment; against 24 wrong: ["get row 1", "range rows", "rows through index b", "range commit", "get commit 25", "get meta"] (0 reads fail) @0
+    e.g. [redb file / byte: 0xFF] SILENT wrong: g1/db.redb byte 12460 0x0->0xff -> matches no moment; against 24 wrong: ["get row 1", "range rows", "rows through index b", "range commit", "get commit 25", "get meta"] (0 reads fail) @0
+    e.g. [redb file / byte: 0xFF] SILENT wrong: g1/db.redb byte 12467 0x7->0xff -> matches no moment; against 24 wrong: ["get row 1", "range rows", "rows through index b", "range commit", "get commit 25", "get meta"] (0 reads fail) @0
+    e.g. [redb file / byte: 0x00] SILENT wrong: g1/db.redb byte 12481 0x1->0x0 -> matches no moment; against 24 wrong: ["get row 1", "get row 2", "range rows", "rows through index a", "rows through index b", "range commit"] (0 reads fail) @0
+    e.g. [redb file / block: torn, start kept] SILENT wrong: g1/db.redb block 5 bytes 20992..24576 -> matches no moment; against 24 wrong: ["range log", "range commit", "get commit 25", "get meta"] (0 reads fail) @0
+    e.g. [redb file / block: torn, start kept] SILENT wrong: g1/db.redb block 16 bytes 66048..69632 -> matches no moment; against 24 wrong: ["get commit 14", "get commit 15", "get commit 16", "get commit 17", "get commit 18", "get commit 19"] (14 reads fail) @0
+== redb opts [i] clean: 42252 cases
+        3  (undamaged)                            right
+        1  LANE / block: random                   refused by our check
+        1  LANE / block: zeroed                   refused by our check
+        2  LANE / byte: 0x00                      refused by our check
+        3  LANE / byte: 0xFF                      refused by our check
+        3  LANE / byte: one bit                   refused by our check
+       12  redb file / block: random              refused by the engine
+       23  redb file / block: random              right
+       84  redb file / block: torn, end kept      refused by the engine
+       77  redb file / block: torn, end kept      right
+       20  redb file / block: torn, start kept    refused by the engine
+        8  redb file / block: torn, start kept    right
+       12  redb file / block: zeroed              refused by the engine
+       11  redb file / block: zeroed              right
+     1111  redb file / byte: 0x00                 refused by the engine
+      397  redb file / byte: 0x00                 right
+     1570  redb file / byte: 0xFF                 refused by the engine
+    18434  redb file / byte: 0xFF                 right
+     2046  redb file / byte: one bit              refused by the engine
+    18434  redb file / byte: one bit              right

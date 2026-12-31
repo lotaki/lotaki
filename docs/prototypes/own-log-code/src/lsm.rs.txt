@@ -1,0 +1,121 @@
+//! Variant L: one lsm-tree for each keyspace, no journal. The engine's sequence number is our LSN, shifted, so its own version numbers fit in between.
+use crate::*; use lsm_tree::{AbstractTree, AnyTree, Cache, Config, DescriptorTable, SeqNo, SequenceNumberCounter, compaction::{Leveled, filter::{CompactionFilter, Context, Factory, ItemAccessor, Verdict}}, config::*, CompressionType};
+use std::{collections::{BTreeMap, VecDeque}, path::Path, sync::{Arc, Condvar, Mutex, OnceLock, atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*}}};
+pub const SHIFT: u32 = 20; pub fn seq(lsn: u64) -> SeqNo { lsn << SHIFT }
+/// With old versions kept inside the engine, entries are numbered from here on, far above anything the engine counts for itself.
+/// So a read at an old LSN always goes to the newest files, and an old moment pins no memtable and no file.
+///
+/// The engine's watermark doesn't mean "keep what a reader at this number sees": as soon as the second newest entry of a key is below it, that one and all older ones go.
+/// Its own users are safe because their readers also pin the old files. Here nothing is pinned, so entries may only be dropped while nobody reads at a moment older than the newest entry in the tables.
+/// Otherwise the watermark is TOP: it drops no entry, and still lets go of old file lists.
+pub const TOP: SeqNo = 1 << 48;
+enum Job { Flush(usize), Compact(usize) }
+pub static FLUSHES: AtomicU64 = AtomicU64::new(0);
+#[derive(Default)] struct Readers { open: BTreeMap<SeqNo, usize>, newest: SeqNo }
+pub struct Lsm { pub inside: bool, /* tables checked at open, and how long that took */ pub tails: (u64, f64), gates: [Arc<Gate>; 5], trees: Vec<AnyTree>, past: OnceLock<AnyTree>, base: std::path::PathBuf, seqno: SequenceNumberCounter, vis: SequenceNumberCounter, cache: Arc<Cache>, fds: Arc<DescriptorTable>, dur: Mutex<[Point; 4]>, rot: Mutex<[Point; 5]>, readers: Mutex<Readers>, pub floor: Arc<AtomicU64>, memtable: u64, rules: String, jobs: Mutex<VecDeque<Job>>, wake: Condvar, stop: AtomicBool, err: Mutex<Option<String>>, pub busy: AtomicUsize, pub threads: usize, size: [AtomicU64; 5], pub stall_us: AtomicU64, hands: Mutex<Vec<std::thread::JoinHandle<()>>> }
+pub struct LSnap { pub t: Arc<Lsm>, pub r: SeqNo }
+impl Drop for LSnap { fn drop(&mut self) { let mut g = self.t.readers.lk(); if let Some(n) = g.open.get_mut(&self.r) { *n -= 1; if *n == 0 { g.open.remove(&self.r); } } } }
+/// Between looking at the readers and picking the tables, no newer table may join the tree: a reader that came in between could need what the merge then drops.
+/// So a flush doesn't run while a compaction is picking, and a compaction doesn't start picking while a flush runs. The engine asks for a filter once it has picked.
+#[derive(Default)] struct Gate { m: Mutex<(u32, bool)>, c: Condvar }
+thread_local! { static PICKING: std::cell::RefCell<Option<Arc<Gate>>> = const { std::cell::RefCell::new(None) }; }
+fn picked() { if let Some(g) = PICKING.with(|p| p.borrow_mut().take()) { g.m.lk().0 -= 1; g.c.notify_all(); } }
+struct Picks; impl Drop for Picks { fn drop(&mut self) { picked(); } }
+struct Flushes(Arc<Gate>); impl Drop for Flushes { fn drop(&mut self) { self.0.m.lk().1 = false; self.0.c.notify_all(); } }
+impl Gate {
+    fn pick(g: &Arc<Gate>) -> Picks { let mut m = g.m.lk(); while m.1 { m = g.c.wait(m).unwrap_or_else(|p| p.into_inner()); } m.0 += 1; drop(m); PICKING.with(|p| *p.borrow_mut() = Some(g.clone())); Picks }
+    fn flush(g: &Arc<Gate>) -> Flushes { let mut m = g.m.lk(); while m.1 || m.0 > 0 { m = g.c.wait(m).unwrap_or_else(|p| p.into_inner()); } m.1 = true; Flushes(g.clone()) }
+}
+struct Pass; impl Factory for Pass { fn name(&self) -> &str { "pass" } fn make_filter(&self, _: &Context) -> Box<dyn CompactionFilter> { picked(); Box::new(Pass) } }
+impl CompactionFilter for Pass { fn filter_item(&mut self, _: ItemAccessor<'_>, _: &Context) -> lsm_tree::Result<Verdict> { Ok(Verdict::Keep) } }
+/// Forgets places in the log that have been deleted, while compacting.
+struct Floor(Arc<AtomicU64>); struct Keep(u64);
+impl Factory for Floor { fn name(&self) -> &str { "floor" } fn make_filter(&self, _: &Context) -> Box<dyn CompactionFilter> { picked(); Box::new(Keep(self.0.load(Acquire))) } }
+impl CompactionFilter for Keep { fn filter_item(&mut self, i: ItemAccessor<'_>, _: &Context) -> lsm_tree::Result<Verdict> { let k = i.key(); Ok(if k.len() == 16 && u64::from_be_bytes(k[8..].try_into().unwrap()) < self.0 { Verdict::Destroy } else { Verdict::Keep }) } }
+/// `current` holds the checksum of the version file it names, and the engine never compares them.
+fn check_current(d: &Path) -> R<()> { let n = d.file_name().unwrap().to_string_lossy().to_string(); let c = std::fs::read(d.join("current")).map_err(|_| format!("lane: {n} has no version pointer"))?; if c.len() != 25 || c[24] != 0 { return Err(format!("lane: version pointer of {n} is damaged")); } let v = std::fs::read(d.join(format!("v{}", u64::from_le_bytes(c[..8].try_into().unwrap())))).map_err(|_| format!("lane: version file of {n} is gone"))?; if xxhash_rust::xxh3::xxh3_128(&v).to_le_bytes() != c[8..24] { return Err(format!("lane: version file of {n} is damaged")); } Ok(()) }
+fn n8(b: &[u8], i: usize) -> Option<u64> { Some(u64::from_le_bytes(b.get(i..i + 8)?.try_into().ok()?)) }
+/// The list of sections at the end of a file of the engine, if its checksum fits: name, start, length. `b` is the end of a file of `len` bytes.
+/// Format of `sfa` 1.0.0: "TOC!", count 4, for each section start 8, length 8, length of the name 2, name; then "SFA!", version 1, checksum kind 1, checksum 16, place of the list 8, its length 8.
+fn sections(b: &[u8], len: u64) -> Option<Vec<(Vec<u8>, u64, u64)>> {
+    let t = b.len().checked_sub(38)?; let (at, n) = (n8(b, t + 22)?, n8(b, t + 30)?); if b[t..t + 6] != *b"SFA!\x01\x00" || at.checked_add(n)?.checked_add(38)? != len { return None; }
+    let l = &b[t.checked_sub(n as usize)?..t]; if xxhash_rust::xxh3::xxh3_128(l).to_le_bytes() != b[t + 6..t + 22] || l.get(..4)? != b"TOC!" { return None; }
+    let mut o = vec![]; let mut p = 8; for _ in 0..u32::from_le_bytes(l[4..8].try_into().ok()?) { let k = u16::from_le_bytes(l.get(p + 16..p + 18)?.try_into().ok()?) as usize; o.push((l.get(p + 18..p + 18 + k)?.to_vec(), n8(l, p)?, n8(l, p + 8)?)); p += 18 + k; } (p == l.len()).then_some(o)
+}
+/// The engine trusts a table's list of sections before it has compared its checksum, and asks for as much memory as a damaged count says, which ends the process.
+/// So the lane compares it first, for every table the version file names. Files it doesn't name are left over from a crash, and the engine deletes them.
+fn check_tails(d: &Path) -> R<u64> {
+    use std::os::unix::fs::FileExt; let n = d.file_name().unwrap().to_string_lossy().to_string(); let bad = || format!("lane: version file of {n} can't be read"); let c = std::fs::read(d.join("current")).map_err(es)?; let v = std::fs::read(d.join(format!("v{}", n8(&c, 0).ok_or_else(bad)?))).map_err(es)?;
+    let s = sections(&v, v.len() as u64).ok_or_else(bad)?; let t = s.iter().find(|x| x.0 == b"tables").ok_or_else(bad)?; let mut b = v.get(t.1 as usize..(t.1 + t.2) as usize).ok_or_else(bad)?; let mut take = |k: usize| -> R<&[u8]> { if b.len() < k { return Err(bad()); } let (x, y) = b.split_at(k); b = y; Ok(x) };
+    let mut ids = vec![]; for _ in 0..take(1)?[0] { for _ in 0..take(1)?[0] { for _ in 0..u32::from_le_bytes(take(4)?.try_into().unwrap()) { ids.push(u64::from_le_bytes(take(33)?[..8].try_into().unwrap())); } } } if !b.is_empty() { return Err(bad()); }
+    for i in &ids { let f = std::fs::File::open(d.join("tables").join(i.to_string())).map_err(|e| format!("lane: table {i} of {n}: {}", es(e)))?; let len = f.metadata().map_err(es)?.len(); let mut e = vec![0; len.min(4096) as usize]; let at = len - e.len() as u64; f.read_exact_at(&mut e, at).map_err(es)?; if sections(&e, len).is_none() { return Err(format!("lane: the end of table {i} of {n} is damaged")); } } Ok(ids.len() as u64)
+}
+impl Lsm {
+    fn tree(&self, ks: usize) -> R<AnyTree> {
+        let c = Config::new(self.base.join(NAMES[ks]), self.seqno.clone(), self.vis.clone()).use_cache(self.cache.clone()).use_descriptor_table(Some(self.fds.clone()))
+            // as fjall 3.1.13 sets them
+            .data_block_compression_policy(CompressionPolicy::new([CompressionType::None, CompressionType::None, CompressionType::Lz4])).data_block_restart_interval_policy(RestartIntervalPolicy::new([10, 16]))
+            .filter_policy(FilterPolicy::new([FilterPolicyEntry::Bloom(BloomConstructionPolicy::FalsePositiveRate(0.0001)), FilterPolicyEntry::Bloom(BloomConstructionPolicy::BitsPerKey(10.0))]));
+        let c = if ks == AT { c.with_compaction_filter_factory(Some(Arc::new(Floor(self.floor.clone())))) } else if self.inside { c.with_compaction_filter_factory(Some(Arc::new(Pass))) } else { c }; c.open().map_err(|e| format!("lsm-tree: {}", es(e)))
+    }
+    pub fn open(dir: &Path, create: bool, o: &Opts) -> R<Arc<Lsm>> { let (memtable, threads, rules) = (o.memtable, o.threads, &o.rules[..]);
+        let mut me = Lsm { inside: o.inside, tails: (0, 0.0), gates: Default::default(), trees: vec![], past: OnceLock::new(), base: dir.into(), seqno: SequenceNumberCounter::default(), vis: SequenceNumberCounter::default(), cache: o.shared.clone().unwrap_or_else(|| Arc::new(Cache::with_capacity_bytes(o.cache as u64))), fds: Arc::new(DescriptorTable::new(256)), dur: Default::default(), rot: Default::default(), readers: Default::default(), floor: Default::default(), memtable, rules: rules.into(), jobs: Default::default(), wake: Condvar::new(), stop: AtomicBool::new(false), err: Mutex::new(None), busy: AtomicUsize::new(0), threads, size: Default::default(), stall_us: AtomicU64::new(0), hands: Default::default() };
+        if create { std::fs::create_dir(dir).map_err(es)?; }
+        let old = dir.join(NAMES[PAST]); if old.exists() { std::fs::remove_dir_all(&old).map_err(es)?; } // old values were only for readers that are gone
+        for i in 0..4 { let d = dir.join(NAMES[i]); if !create && !has(rules, 'C') { check_current(&d)?; } if !create && !has(rules, 'I') { let t = std::time::Instant::now(); me.tails.0 += check_tails(&d)?; me.tails.1 += t.elapsed().as_secs_f64(); } if !create && !has(rules, 'O') { crate::log::sync_dir(&d)?; crate::log::sync_dir(&d.join("tables"))?; } let t = me.tree(i)?; me.trees.push(t); }
+        if create { crate::log::sync_dir(dir)?; }
+        let top = me.trees.iter().filter_map(|t| t.get_highest_seqno()).max().map_or(0, |x| x + 1); let top = if o.inside { 0 } else { top }; me.seqno.fetch_max(top); me.vis.fetch_max(top);
+        let me = Arc::new(me);
+        if create { for i in 0..4 { me.rotate(i, Point::default()); me.flush(i)?; } } else { for i in 0..4 { let v = me.trees[i].get(PT, SeqNo::MAX >> 1).map_err(es)?.ok_or_else(|| format!("lane: {} has no durable point", NAMES[i]))?; let p = read_pt(i, &v)?; me.dur.lk()[i] = p; me.rot.lk()[i] = p; } }
+        for w in 0..threads { let m = Arc::downgrade(&me); let h = std::thread::spawn(move || { loop { let Some(me) = m.upgrade() else { return }; if !me.work(w) { return; } } }); me.hands.lk().push(h); }
+        Ok(me)
+    }
+    fn t(&self, ks: usize) -> Option<&AnyTree> { if ks == PAST { self.past.get() } else { Some(&self.trees[ks]) } }
+    pub fn points(&self) -> [Point; 4] { if has(&self.rules, 'P') { let r = self.rot.lk(); return [r[0], r[1], r[2], r[3]]; } *self.dur.lk() }
+    fn s(&self, lsn: u64) -> SeqNo { if self.inside { TOP + lsn } else { seq(lsn) } }
+    pub fn error(&self) -> Option<String> { self.err.lk().clone() }
+    fn fail(&self, e: String) -> String { self.err.lk().get_or_insert(e.clone()); e }
+    pub fn apply(&self, last: u64, puts: &[Put]) -> R<()> {
+        for p in puts { let t = if p.ks == PAST { if self.past.get().is_none() { let t = self.tree(PAST)?; let _ = self.past.set(t); } self.past.get().unwrap() } else { &self.trees[p.ks] }; let s = self.s(p.lsn); let (_, size) = match &p.val { Some(v) => t.insert(&p.key[..], &v[..], s), None => t.remove(&p.key[..], s) }; self.size[p.ks].store(size, Relaxed); }
+        if !self.inside { self.seqno.fetch_max(seq(last) + 1); self.vis.fetch_max(seq(last) + 1); } Ok(())
+    }
+    pub fn snap(self: &Arc<Self>, lsn: u64) -> LSnap { let r = self.s(lsn + 1); let mut g = self.readers.lk(); *g.open.entry(r).or_default() += 1; g.newest = g.newest.max(r); LSnap { t: self.clone(), r } }
+    /// Versions older than this are only seen by nobody. With old versions kept inside it's all or nothing, see TOP.
+    fn gc(&self, ks: usize) -> SeqNo { let g = self.readers.lk(); if self.inside { let w = self.s(self.rot.lk()[ks].lsn + 1); return if !has(&self.rules, 'G') && g.open.keys().next().is_some_and(|o| *o < w) { TOP } else { w }; } if has(&self.rules, 'G') { return g.newest; } g.open.keys().next().copied().unwrap_or(g.newest).min(g.newest) }
+    /// Seals the memtable of one tree. Everything up to `p` is in it or below it, and it says so itself.
+    fn rotate(&self, ks: usize, p: Point) -> bool { let Some(t) = self.t(ks) else { return false }; if ks != PAST { t.insert(PT, pt_value(ks, p), self.s(p.lsn)); } if t.rotate_memtable().is_none() { return false; } self.size[ks].store(0, Relaxed); self.rot.lk()[ks] = p; true }
+    fn flush(&self, ks: usize) -> R<()> { let Some(t) = self.t(ks) else { return Ok(()) }; let p = self.rot.lk()[ks]; let l = t.get_flush_lock(); let _g = (self.inside && !has(&self.rules, '1')).then(|| Gate::flush(&self.gates[ks])); t.flush(&l, if self.inside { TOP } else { self.gc(ks) }).map_err(|e| self.fail(format!("lsm-tree: {}", es(e))))?; if ks != PAST { let mut d = self.dur.lk(); if d[ks].lsn <= p.lsn { d[ks] = p; } } Ok(()) }
+    fn compact(&self, ks: usize) -> R<()> { let Some(t) = self.t(ks) else { return Ok(()) }; let _g = (self.inside && !has(&self.rules, '1')).then(|| Gate::pick(&self.gates[ks])); let w = self.gc(ks); if has(&self.rules, '2') { std::thread::sleep(std::time::Duration::from_millis(20)); } t.compact(Arc::new(Leveled::default()), w).map_err(|e| self.fail(format!("lsm-tree: {}", es(e)))) }
+    pub fn major(&self, ks: usize) -> R<()> { let Some(t) = self.t(ks) else { return Ok(()) }; let _g = self.inside.then(|| Gate::pick(&self.gates[ks])); t.major_compact(64_000_000, self.gc(ks)).map_err(|e| self.fail(format!("lsm-tree: {}", es(e)))) }
+    /// Trees whose memtable is full, or all of them if `all`, or only `one`. The log must have been flushed up to `p` before this.
+    pub fn due(&self, all: bool, behind: u64) -> Vec<usize> { let r = self.rot.lk(); (0..5).filter(|i| self.size[*i].load(Relaxed) > self.memtable || (*i != PAST && all && r[*i].lsn < behind)).collect() }
+    pub fn checkpoint(&self, p: Point, ks: &[usize]) -> R<()> { for k in ks { if self.rotate(*k, p) { if self.threads == 0 { self.flush(*k)?; } else { self.jobs.lk().push_back(Job::Flush(*k)); self.wake.notify_one(); } } } Ok(()) }
+    pub fn checkpoint_if_full(&self, p: Point) -> R<()> { let d: Vec<usize> = self.due(false, 0); self.checkpoint(p, &d) }
+    fn work(&self, w: usize) -> bool {
+        let j = { let mut q = self.jobs.lk(); if self.stop.load(Relaxed) || self.error().is_some() { return false; }
+            let at = q.iter().position(|j| matches!(j, Job::Flush(_))).or(if w == 0 && self.threads > 1 { None } else if q.is_empty() { None } else { Some(0) }); // the first thread only flushes
+            match at { None => { let _ = self.wake.wait_timeout(q, std::time::Duration::from_millis(20)).unwrap(); return true; } Some(i) => { self.busy.fetch_add(1, AcqRel); q.remove(i).unwrap() } } };
+        let go = || match j { Job::Flush(k) => { if has(&self.rules, 'J') && FLUSHES.fetch_add(1, Relaxed) == 3 { panic!("for the test"); } self.flush(k).inspect(|_| { let mut q = self.jobs.lk(); for _ in 0..self.threads { q.push_back(Job::Compact(k)); } self.wake.notify_all(); }) } Job::Compact(k) => self.compact(k) }; let _ = if has(&self.rules, 'L') { go() } else { guarded("a flush or a compaction", go).map_err(|e| self.fail(e)) }; self.busy.fetch_sub(1, AcqRel); true
+    }
+    pub fn quiet(&self) -> bool { self.jobs.lk().is_empty() && self.busy.load(Acquire) == 0 }
+    /// Waits for the threads to be gone, because dropping the last use of an old table deletes its file, and that must not happen during the next open.
+    pub fn stop(&self) { { let _g = self.jobs.lk(); self.stop.store(true, Relaxed); } self.wake.notify_all(); for h in self.hands.lk().drain(..) { let _ = h.join(); } }
+    /// Slows writers down while flushing or compaction can't keep up, with fjall's limits.
+    pub fn pressure(&self) { if self.threads == 0 { return; } let t = std::time::Instant::now(); let mut any = false; for x in (0..5).filter_map(|i| self.t(i)) { while (x.sealed_memtable_count() >= 4 || x.l0_run_count() >= 30) && self.error().is_none() { any = true; std::thread::sleep(std::time::Duration::from_millis(1)); } } if any { self.stall_us.fetch_add(t.elapsed().as_micros() as u64, Relaxed); } }
+    pub fn clear_past(&self) -> R<()> { if let Some(t) = self.past.get() { t.clear().map_err(es)?; self.size[PAST].store(0, Relaxed); } Ok(()) }
+    pub fn info(&self) -> String { (0..5).filter_map(|i| self.t(i).map(|t| format!("{}: {} runs in L0, {} tables, {} old versions", NAMES[i], t.l0_run_count(), t.table_count(), t.version_free_list_len()))).collect::<Vec<_>>().join("; ") }
+}
+impl LSnap { /// Where a read at an older LSN starts, if old versions are kept inside.
+    pub fn at(&self, lsn: u64) -> Option<SeqNo> { self.t.inside.then(|| self.t.s(lsn + 1)) }
+    pub fn tree(&self, ks: usize) -> Option<&AnyTree> { self.t.t(ks) } }
+#[cfg(test)] mod tests { use super::*;
+    /// A reader comes and a newer table joins the tree between looking at the readers and picking the tables. Rule 1 left out is the control.
+    fn race(rules: &str) -> Option<u64> {
+        let d = std::path::PathBuf::from(std::env::var("WORK").unwrap()).join(format!("race{rules}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&d); let mut o = Opts::new(Kind::L); o.inside = true; o.threads = 0; o.rules = rules.into(); let t = Lsm::open(&d, true, &o).unwrap();
+        let put = |l: u64| { t.apply(l, &[Put { ks: ROW, lsn: l, key: b"k".to_vec(), val: Some(seal(ROW, b"k", l, b"")) }]).unwrap(); t.checkpoint(Point { lsn: l, hash: 0 }, &[ROW]).unwrap(); }; for l in 1..=4 { put(l); drop(t.snap(l)); }
+        let r = std::thread::scope(|s| { let h = s.spawn(|| t.compact(ROW)); std::thread::sleep(std::time::Duration::from_millis(8)); let r = t.snap(4); put(5); h.join().unwrap().unwrap(); r }); t.compact(ROW).unwrap();
+        let v = t.trees[ROW].get(b"k", r.r).unwrap().map(|v| unseal(ROW, b"k", &v).unwrap().0); drop(r); t.stop(); drop(t); let _ = std::fs::remove_dir_all(&d); v
+    }
+    #[test] fn no_newer_table_while_picking() { assert_eq!(race("2"), Some(4)); }
+    #[test] fn control_without_the_gate() { assert_ne!(race("12"), Some(4)); }
+}

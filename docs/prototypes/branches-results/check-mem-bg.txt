@@ -1,0 +1,10 @@
+mem   plan                   seeds 300 failed 0 in 11s
+      Count { steps: 120000, row_ops: 206388, txns: 75724, dup: 14603, branches: 11204, deleted: 4832, deepest: 16, reads: 985554, ranges: 1642590, entries: 11348422, uniques: 985554, lasts: 24575, shape: 5330, gc: 355, reopen: 0, past_reads: 239356 }
+mem   improved               seeds 300 failed 0 in 10s
+      Count { steps: 120000, row_ops: 206510, txns: 75712, dup: 14642, branches: 11216, deleted: 4811, deepest: 16, reads: 986601, ranges: 1644335, entries: 11338816, uniques: 986601, lasts: 24671, shape: 5272, gc: 1433, reopen: 0, past_reads: 239506 }
+mem   improved, eager jumps  seeds 300 failed 0 in 10s
+      Count { steps: 120000, row_ops: 206441, txns: 75712, dup: 14623, branches: 11206, deleted: 4842, deepest: 16, reads: 985608, ranges: 1642680, entries: 11340470, uniques: 985608, lasts: 24601, shape: 5190, gc: 2356, reopen: 0, past_reads: 239153 }
+mem   improved, no note      seeds 300 failed 0 in 10s
+      Count { steps: 120000, row_ops: 206422, txns: 75767, dup: 14568, branches: 11177, deleted: 4806, deepest: 16, reads: 984963, ranges: 1641605, entries: 11335358, uniques: 984963, lasts: 24622, shape: 5196, gc: 2067, reopen: 0, past_reads: 239054 }
+mem   slots, by replaced LSN seeds 300 failed 0 in 11s
+      Count { steps: 120000, row_ops: 206718, txns: 75757, dup: 14638, branches: 11203, deleted: 4791, deepest: 16, reads: 986430, ranges: 1644050, entries: 11343776, uniques: 986430, lasts: 24673, shape: 5221, gc: 2125, reopen: 0, past_reads: 239370 }

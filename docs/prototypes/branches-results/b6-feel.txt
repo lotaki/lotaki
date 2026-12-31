@@ -1,0 +1,30 @@
+
+### B6 parent's writes during clean-up
+µs, brackets are the middle half of 7 rounds; load average 54 (54 to 55)
+
+| Variant | Median | 99th | Median, ratio to the first line | full range | 99th, ratio to the first line | full range |
+|---|---|---|---|---|---|---|
+| no clean-up | 3.67 (3.50 to 3.71) | 12.71 (12.04 to 13.46) | 1.00 (1.00 to 1.00) | 1.00 to 1.00 | 1.00 (1.00 to 1.00) | 1.00 to 1.00 |
+| beside the commit thread, 256 at a time | 5.21 (4.92 to 5.42) | 25.88 (23.21 to 111.12) | 1.42 (1.39 to 1.55) | 1.25 to 1.58 | 1.92 (1.41 to 2.87) | 1.08 to 21.91 |
+| beside the commit thread, 2,000 at a time | 5.12 (4.83 to 5.42) | 17.88 (13.29 to 21.67) | 1.46 (1.30 to 1.50) | 1.28 to 1.65 | 1.36 (1.05 to 1.36) | 0.95 to 1.72 |
+| on the commit thread, 256 at a time | 6.46 (5.83 to 7.71) | 179.17 (130.88 to 192.79) | 1.85 (1.57 to 2.19) | 1.25 to 28.76 | 13.65 (9.57 to 16.01) | 3.04 to 16.98 |
+| on the commit thread, 2,000 at a time | 5.46 (4.42 to 5.88) | 450.83 (39.79 to 496.21) | 1.49 (1.23 to 1.71) | 1.14 to 30.50 | 33.50 (3.13 to 36.97) | 2.66 to 52.93 |
+
+### B6 parent's point reads during clean-up
+µs, brackets are the middle half of 7 rounds; load average 54 (54 to 55)
+
+| Variant | Median | 99th | Median, ratio to the first line | full range | 99th, ratio to the first line | full range |
+|---|---|---|---|---|---|---|
+| no clean-up | 2.71 (2.67 to 2.83) | 5.33 (5.00 to 6.08) | 1.00 (1.00 to 1.00) | 1.00 to 1.00 | 1.00 (1.00 to 1.00) | 1.00 to 1.00 |
+| beside the commit thread, 256 at a time | 3.54 (3.42 to 3.79) | 7.79 (7.00 to 11.46) | 1.37 (1.28 to 1.40) | 1.12 to 1.44 | 1.46 (1.20 to 1.57) | 0.81 to 2.44 |
+| beside the commit thread, 2,000 at a time | 3.54 (3.38 to 3.75) | 7.12 (7.04 to 11.12) | 1.34 (1.25 to 1.38) | 1.12 to 1.44 | 1.41 (1.17 to 1.49) | 0.79 to 1.83 |
+| on the commit thread, 256 at a time | 4.21 (3.67 to 4.50) | 16.33 (15.38 to 23.00) | 1.58 (1.29 to 1.83) | 1.07 to 1.98 | 3.11 (2.59 to 4.56) | 2.55 to 9.88 |
+| on the commit thread, 2,000 at a time | 3.62 (3.21 to 4.04) | 14.71 (11.92 to 15.92) | 1.41 (1.20 to 1.49) | 1.03 to 2.28 | 2.62 (2.23 to 3.07) | 2.17 to 6.06 |
+
+| Variant | Longest write, ms | Clean-up of one branch, ms (spread) | Entries freed each |
+|---|---|---|---|
+| no clean-up | 4.36 | 0 (0 to 0) | 0 |
+| beside the commit thread, 256 at a time | 4.00 | 236 (220 to 360) | 30000 |
+| beside the commit thread, 2,000 at a time | 7.66 | 206 (180 to 246) | 30000 |
+| on the commit thread, 256 at a time | 196.63 | 193 (166 to 211) | 30000 |
+| on the commit thread, 2,000 at a time | 194.30 | 180 (152 to 203) | 30000 |

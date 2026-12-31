@@ -1,0 +1,44 @@
+//! A file for redb that keeps a checksum for every 4 KB block and checks it on every read.
+//! The first block holds redb's header. It's written as one 512-byte sector with its checksum in it, and served from memory.
+//! The other checksums sit in a second file, loaded at open, 8 bytes for each 4 KB.
+use crate::log::sync_dir; use redb::{BackendError, StorageBackend};
+use std::{fs::File, io, os::unix::fs::FileExt, path::Path, sync::{Arc, Mutex, RwLock, atomic::{AtomicBool, AtomicU64, Ordering::*}}};
+use xxhash_rust::xxh3::{xxh3_64, xxh3_64_with_seed};
+const B: usize = 4096; const HL: usize = 320;
+type Res<T> = Result<T, BackendError>;
+fn bad(s: String) -> BackendError { BackendError::Io(io::Error::new(io::ErrorKind::InvalidData, s)) }
+fn io_(e: io::Error) -> BackendError { BackendError::Io(e) }
+fn sum(n: u64, b: &[u8]) -> u64 { (xxh3_64(b) ^ n.wrapping_mul(0x9E3779B97F4A7C15)).max(1) }
+struct Head { b: [u8; HL], fresh: bool }
+pub struct Checked { data: File, sums: File, mem: RwLock<Vec<AtomicU64>>, dirty: Mutex<Vec<bool>>, head: Mutex<Head>, check: bool, dead: Arc<AtomicBool> }
+impl std::fmt::Debug for Checked { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("Checked") } }
+fn head_block(h: &[u8; HL]) -> [u8; 512] { let mut b = [0u8; 512]; b[..HL].copy_from_slice(h); b[HL..HL + 8].copy_from_slice(&xxh3_64_with_seed(h, 77).to_le_bytes()); b }
+impl Checked {
+    pub fn open(dir: &Path, create: bool, check: bool, dead: Arc<AtomicBool>) -> io::Result<Checked> {
+        let o = |n: &str| File::options().read(true).write(true).create_new(create).open(dir.join(n)); let (data, sums) = (o("db")?, o("sums")?); if create { sync_dir(dir).map_err(io::Error::other)?; }
+        let n = data.metadata()?.len(); let mut head = Head { b: [0; HL], fresh: n == 0 };
+        if n > 0 { let mut b = [0u8; 512]; data.read_exact_at(&mut b, 0)?; head.b.copy_from_slice(&b[..HL]); if check && head_block(&head.b) != b { return Err(io::Error::new(io::ErrorKind::InvalidData, "lane: the header of the tables is damaged")); } }
+        let blocks = (n as usize).div_ceil(B); let mut raw = vec![0u8; blocks * 8]; let mut got = 0; while got < raw.len() { let k = sums.read_at(&mut raw[got..], got as u64)?; if k == 0 { break; } got += k; }
+        Ok(Checked { data, sums, mem: RwLock::new(raw.chunks_exact(8).map(|c| AtomicU64::new(u64::from_le_bytes(c.try_into().unwrap()))).collect()), dirty: Mutex::new(vec![false; blocks.div_ceil(512)]), head: Mutex::new(head), check, dead })
+    }
+}
+impl Checked { fn alive(&self) -> Res<()> { if self.dead.load(Acquire) { Err(bad("lane: stopped".into())) } else { Ok(()) } } }
+impl StorageBackend for Checked {
+    fn len(&self) -> Res<u64> { Ok(self.data.metadata().map_err(io_)?.len()) }
+    fn read(&self, off: u64, out: &mut [u8]) -> Res<()> {
+        if off < B as u64 { let end = off as usize + out.len(); if end > B { return Err(bad("lane: read across the header".into())); } let h = self.head.lock().unwrap(); for (i, x) in out.iter_mut().enumerate() { *x = *h.b.get(off as usize + i).unwrap_or(&0); } return Ok(()); }
+        self.data.read_exact_at(out, off).map_err(io_)?; if !self.check { return Ok(()); }
+        if off as usize % B != 0 || out.len() % B != 0 { return Err(bad("lane: read that isn't whole blocks".into())); }
+        let m = self.mem.read().unwrap(); for (i, c) in out.chunks_exact(B).enumerate() { let n = off / B as u64 + i as u64; let want = m.get(n as usize).map_or(0, |x| x.load(Acquire)); if want != sum(n, c) && !(want == 0 && c.iter().all(|x| *x == 0)) { return Err(bad(format!("lane: block {n} of the tables is damaged"))); } } Ok(())
+    }
+    fn set_len(&self, len: u64) -> Res<()> { self.alive()?; self.data.set_len(len).map_err(io_)?; let n = (len as usize).div_ceil(B); let mut m = self.mem.write().unwrap(); let mut d = self.dirty.lock().unwrap(); let old = m.len(); m.resize_with(n, || AtomicU64::new(0)); d.resize(n.div_ceil(512), false); if n < old { self.sums.set_len(n as u64 * 8).map_err(io_)?; if let Some(x) = d.last_mut() { *x = true; } } Ok(()) }
+    fn write(&self, off: u64, b: &[u8]) -> Res<()> {
+        self.alive()?; if off < B as u64 { let mut h = self.head.lock().unwrap(); let e = off as usize + b.len(); if e > HL && b[HL.saturating_sub(off as usize)..].iter().any(|x| *x != 0) { return Err(bad("lane: header longer than expected".into())); } let k = b.len().min(HL - off as usize); h.b[off as usize..off as usize + k].copy_from_slice(&b[..k]); h.fresh = false; let hb = head_block(&h.b); return self.data.write_all_at(&hb, 0).map_err(io_); }
+        if off as usize % B != 0 || b.len() % B != 0 { return Err(bad("lane: write that isn't whole blocks".into())); }
+        let m = self.mem.read().unwrap(); { let mut d = self.dirty.lock().unwrap(); for (i, c) in b.chunks_exact(B).enumerate() { let n = off as usize / B + i; m[n].store(sum(n as u64, c), Release); d[n / 512] = true; } } self.data.write_all_at(b, off).map_err(io_)
+    }
+    fn sync_data(&self) -> Res<()> {
+        self.alive()?; let mut any = false; { let m = self.mem.read().unwrap(); let mut d = self.dirty.lock().unwrap(); for (i, x) in d.iter_mut().enumerate() { if !*x { continue; } let r = i * 512..((i + 1) * 512).min(m.len()); let mut b = Vec::with_capacity(4096); for y in &m[r] { b.extend(y.load(Acquire).to_le_bytes()); } self.sums.write_all_at(&b, i as u64 * 4096).map_err(io_)?; *x = false; any = true; } }
+        if any { self.sums.sync_data().map_err(io_)?; } self.data.sync_data().map_err(io_)
+    }
+}

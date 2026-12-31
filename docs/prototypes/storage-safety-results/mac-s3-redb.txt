@@ -1,0 +1,64 @@
+== failed flush, redb [i] script DDSDDDSSDDID, unwritten pages readable but never written, reaction again: 41 runs, one per flush
+     20  0 of 3 further saves accepted
+     13  failed while creating the database
+      8  no error seen
+  the files opened again, more saves, opened again: {"right": 41}
+  power cut at any moment after the failure: {"after a save: right": 2766, "before the first save: right": 272}
+== failed flush, redb [i] script DDSDDDSSDDID, unwritten pages thrown away, reaction again: 41 runs, one per flush
+     20  0 of 3 further saves accepted
+     13  failed while creating the database
+      8  no error seen
+  the files opened again, more saves, opened again: {"right": 41}
+== failed flush, redb [i] script DDSDDDSSDDID, unwritten pages readable but never written, reaction crash: 41 runs, one per flush
+     13  failed while creating the database
+     28  process exits
+  the files opened again, more saves, opened again: {"right": 41}
+  power cut at any moment after the failure: {"after a save: right": 2766, "before the first save: right": 272}
+== failed flush, redb [i] script DDSDDDSSDDID, unwritten pages thrown away, reaction crash: 41 runs, one per flush
+     13  failed while creating the database
+     28  process exits
+  the files opened again, more saves, opened again: {"right": 41}
+== failed flush, redb [i] script DDSDDDSSDDID, unwritten pages readable but never written, reaction naive: 41 runs, one per flush
+     20  Ok(#)
+     13  failed while creating the database
+      8  no error seen: g#/db.redb
+  the files opened again, more saves, opened again: {"right": 41}
+  power cut at any moment after the failure: {"after a save: right": 6931, "before the first save: right": 391}
+== failed flush, redb [i] script DDSDDDSSDDID, unwritten pages thrown away, reaction naive: 41 runs, one per flush
+     20  Ok(#)
+     13  failed while creating the database
+      8  no error seen: g#/db.redb
+  the files opened again, more saves, opened again: {"right": 41}
+== failed flush, redb [i] script DDSDDDSSDDID, unwritten pages readable but never written, reaction rebuild: 41 runs, one per flush
+     20  Ok(#)
+     13  failed while creating the database
+      8  no error seen: g#/db.redb
+  the files opened again, more saves, opened again: {"right": 41}
+  power cut at any moment after the failure: {"after a save: right": 9706, "before the first save: right": 605}
+== failed flush, redb [i] script DDSDDDSSDDID, unwritten pages thrown away, reaction rebuild: 41 runs, one per flush
+     20  Ok(#)
+     13  failed while creating the database
+      8  no error seen: g#/db.redb
+  the files opened again, more saves, opened again: {"right": 41}
+== failed flush, redb [i] script DDSDDDSSDDID, unwritten pages readable but never written, reaction newfiles: 41 runs, one per flush
+     20  Ok(#)
+     13  failed while creating the database
+      8  no error seen: g#/db.redb
+  the files opened again, more saves, opened again: {"right": 41}
+  power cut at any moment after the failure: {"after a save: right": 7939, "before the first save: right": 428}
+== failed flush, redb [i] script DDSDDDSSDDID, unwritten pages thrown away, reaction newfiles: 41 runs, one per flush
+     20  Ok(#)
+     13  failed while creating the database
+      8  no error seen: g#/db.redb
+  the files opened again, more saves, opened again: {"right": 41}
+== failed flush, redb [i] script DDSDDDSSDDID, unwritten pages readable but never written, reaction poisoned: 41 runs, one per flush
+     20  Ok(#)
+     13  failed while creating the database
+      8  no error seen: g#/db.redb
+  the files opened again, more saves, opened again: {"right": 41}
+  power cut at any moment after the failure: {"after a save: right": 8800, "before the first save: right": 470}
+== failed flush, redb [i] script DDSDDDSSDDID, unwritten pages thrown away, reaction poisoned: 41 runs, one per flush
+     20  Ok(#)
+     13  failed while creating the database
+      8  no error seen: g#/db.redb
+  the files opened again, more saves, opened again: {"right": 41}

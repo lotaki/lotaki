@@ -1,0 +1,3 @@
+#!/bin/bash
+# lss.sh : builds only the Linux test program, with two cores, while my test container is paused
+cd "$(dirname "$0")"; C=lotaki-proto-own-log-tests; docker pause $C >/dev/null 2>&1; docker run --rm --name lotaki-proto-own-log-build --cpus 2 --memory 3g --tmpfs /t:exec,size=1500m -v $PWD:/p:ro -v $PWD/linux-bin:/out rust:1.95-slim-bookworm bash -c 'cd /p; cp linux-cargo/config.toml /usr/local/cargo/config.toml; CARGO_TARGET_DIR=/t cargo build --offline --release -j2 --bin ss 2>&1 | grep -E "^error" -A9; cp /t/release/ss /out/ss.new && mv /out/ss.new /out/ss && echo built'; docker unpause $C >/dev/null 2>&1

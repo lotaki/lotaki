@@ -1,0 +1,28 @@
+//! Variant R: redb. Ordinary groups are committed without durability, a checkpoint is one two-phase commit.
+use crate::{*, sums::Checked}; use redb::{Durability, ReadableDatabase, ReadOnlyTable, ReadableTable, TableDefinition}; use std::{path::Path, sync::{Arc, Mutex, atomic::AtomicBool}};
+type B = &'static [u8]; fn def(i: usize) -> TableDefinition<'static, B, B> { TableDefinition::new(NAMES[i]) }
+pub struct Rdb { pub db: redb::Database, dur: Mutex<Point>, rules: String, /* set when the log can't be trusted: redb would make everything durable while closing */ pub dead: Arc<AtomicBool> }
+pub struct RSnap { pub t: Vec<ReadOnlyTable<B, B>> }
+impl Rdb {
+    pub fn open(dir: &Path, create: bool, cache: usize, rules: &str) -> R<Rdb> {
+        if create { std::fs::create_dir(dir).map_err(es)?; } let dead = Arc::new(AtomicBool::new(false)); let f = Checked::open(dir, create, !has(rules, 'S'), dead.clone()).map_err(|e| { let m = es(e); if m.starts_with("lane:") { m } else { format!("redb: {m}") } })?;
+        let mut b = redb::Builder::new(); b.set_cache_size(cache); let db = b.create_with_backend(f).map_err(|e| { let m = es(e); if m.contains("lane:") { m[m.find("lane:").unwrap()..].to_string() } else { format!("redb: {m}") } })?;
+        let me = Rdb { db, dur: Mutex::new(Point::default()), rules: rules.into(), dead };
+        if create { let mut w = me.db.begin_write().map_err(es)?; w.set_quick_repair(true); for i in 0..4 { w.open_table(def(i)).map_err(es)?; } w.commit().map_err(es)?; me.checkpoint(Point::default())?; }
+        let s = me.snap()?; let p = { let g = s.t[META].get(PT).map_err(es)?.ok_or("lane: the tables have no durable point")?; read_pt(META, g.value())? }; drop(s); *me.dur.lock().unwrap() = p;
+        // old values were only for readers that are gone
+        let old = { let r = me.db.begin_read().map_err(es)?; r.open_table(def(PAST)).is_ok() }; if old { me.clear_past()?; } Ok(me)
+    }
+    pub fn point(&self) -> Point { *self.dur.lock().unwrap() }
+    pub fn snap(&self) -> R<RSnap> { let r = self.db.begin_read().map_err(es)?; let mut t = vec![]; for i in 0..4 { t.push(r.open_table(def(i)).map_err(es)?); } if let Ok(p) = r.open_table(def(PAST)) { t.push(p); } Ok(RSnap { t }) }
+    /// The point goes into every commit, because closing redb makes the newest state durable.
+    pub fn apply(&self, p: Point, puts: &[Put]) -> R<()> {
+        let mut w = self.db.begin_write().map_err(es)?; w.set_durability(Durability::None).map_err(es)?;
+        w.open_table(def(META)).map_err(es)?.insert(PT, &pt_value(META, p)[..]).map_err(es)?;
+        { let mut t: [Option<redb::Table<B, B>>; 5] = Default::default(); for p in puts { if t[p.ks].is_none() { t[p.ks] = Some(w.open_table(def(p.ks)).map_err(es)?); } let t = t[p.ks].as_mut().unwrap(); match &p.val { Some(v) => { t.insert(&p.key[..], &v[..]).map_err(es)?; } None => { t.remove(&p.key[..]).map_err(es)?; } } } }
+        w.commit().map_err(es)
+    }
+    pub fn clear_past(&self) -> R<()> { let mut w = self.db.begin_write().map_err(es)?; w.set_durability(Durability::None).map_err(es)?; w.delete_table(def(PAST)).map_err(es)?; w.commit().map_err(es) }
+    /// Everything applied so far becomes durable, together with the point it stands for.
+    pub fn checkpoint(&self, p: Point) -> R<()> { let mut w = self.db.begin_write().map_err(es)?; if has(&self.rules, 'Q') { w.set_two_phase_commit(true) } else { w.set_quick_repair(true); } w.open_table(def(META)).map_err(es)?.insert(PT, &pt_value(META, p)[..]).map_err(es)?; w.commit().map_err(es)?; *self.dur.lock().unwrap() = p; Ok(()) }
+}

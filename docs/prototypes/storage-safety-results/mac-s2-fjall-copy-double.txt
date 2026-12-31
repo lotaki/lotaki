@@ -1,0 +1,19 @@
+Ok(()) lsn 27 kinds DDSDSDDDDSDDDDDDSSSDDDSDDDD
+replay /private/tmp/claude-501/s/611062688535/scratchpad/proto/storage-safety/tmp/rec-g/log: 1085 records {"create": 109, "flush F_FULLFSYNC": 168, "flush F_FULLFSYNC (folder)": 127, "mark": 55, "mkdir": 28, "rename": 31, "rmdir": 14, "truncate": 6, "unlink": 58, "write": 489}: IDENTICAL
+  1085 cut points
+== power cuts, fjall [dstmc] any : 2399 cases
+      247  after a save / any subset, torn at 4 KB right
+      262  after a save / any subset, torn at 512 right
+      270  after a save / any subset, whole writes right
+       82  after a save / everything arrives      right
+       16  after a save / nothing unflushed arrives right
+      202  after a save / one arrives             right
+      549  after a save / one is missing          right
+       54  before the first save / any subset, torn at 4 KB right
+       53  before the first save / any subset, torn at 512 right
+       48  before the first save / any subset, whole writes right
+       79  before the first save / everything arrives right
+        4  before the first save / one arrives    right
+      533  before the first save / one is missing right
+== double power cuts: 7 crashed databases, 2370 cut points
+  3019  right

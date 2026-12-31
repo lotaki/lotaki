@@ -1,0 +1,18 @@
+| Branches | 100,000 rows, MB | Added by branches, MB | Bytes a branch | Old values | past + past_order on disk, MB | All tables, MB | Opening our part, ms |
+|---|---|---|---|---|---|---|---|
+| 0 same | 34 | 0.0 | 0 | 0 | 0.0 | 27.4 | 0.08 |
+| 0 spread | 68 | 0.0 | 0 | 0 | 0.0 | 27.4 | 0.07 |
+| 100 same | 34 | 0.0 | 492 | 0 | 0.0 | 27.4 | 0.13 |
+| 100 spread | 68 | 0.7 | 6554 | 198 | 0.0 | 27.4 | 0.11 |
+| 1000 same | 68 | 0.2 | 229 | 0 | 0.0 | 27.4 | 0.41 |
+| 1000 spread | 68 | 4.6 | 4588 | 1998 | 0.3 | 27.7 | 0.39 |
+| 10000 same | 68 | 3.4 | 339 | 0 | 0.0 | 27.5 | 5.23 |
+| 10000 spread | 68 | 33.0 | 3303 | 19998 | 3.1 | 30.7 | 5.36 |
+| 0 same, every row then rewritten | 69 | 0.0 | 0 | 0 | 0.0 | 27.2 | 0.04 |
+| 0 spread, every row then rewritten | 69 | 0.0 | 0 | 0 | 0.0 | 27.2 | 0.03 |
+| 1 same, every row then rewritten | 69 | 0.0 | 0 | 200000 | 27.4 | 54.7 | 0.05 |
+| 1 spread, every row then rewritten | 68 | 0.0 | 0 | 200000 | 27.4 | 54.7 | 0.04 |
+| 1000 same, every row then rewritten | 69 | 0.2 | 246 | 200000 | 27.4 | 54.7 | 0.50 |
+| 1000 spread, every row then rewritten | 68 | 4.3 | 4342 | 201998 | 27.7 | 55.0 | 0.50 |
+| 10000 same, every row then rewritten | 69 | 2.9 | 290 | 200000 | 27.4 | 54.9 | 5.47 |
+| 10000 spread, every row then rewritten | 34 | 32.0 | 3201 | 219998 | 30.7 | 58.2 | 5.31 |

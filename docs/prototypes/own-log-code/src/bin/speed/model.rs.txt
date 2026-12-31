@@ -1,0 +1,115 @@
+//! Keys, values, checksums and the task board data. Everything is deterministic from the card number.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Sum { No, Crc, Xxh, Xxh32, Mix, /* checked by the lane itself */ Own }
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Fmt { pub lsn: bool, pub sum: Sum }
+impl Fmt {
+    pub fn parse(s: &str) -> Fmt {
+        match s {
+            "none" | "none2" | "ctrl20" => Fmt { lsn: false, sum: Sum::No },
+            "lsn" => Fmt { lsn: true, sum: Sum::No },
+            "crc" => Fmt { lsn: false, sum: Sum::Crc },
+            "xxh" => Fmt { lsn: false, sum: Sum::Xxh },
+            "lsn+crc" => Fmt { lsn: true, sum: Sum::Crc },
+            "lsn+xxh" => Fmt { lsn: true, sum: Sum::Xxh },
+            "lsn+xxh32" => Fmt { lsn: true, sum: Sum::Xxh32 },
+            "mix" => Fmt { lsn: false, sum: Sum::Mix },
+            "own" => Fmt { lsn: true, sum: Sum::Own },
+            "lsn+mix" => Fmt { lsn: true, sum: Sum::Mix },
+            _ => panic!("format {s}"),
+        }
+    }
+}
+/// The checksum covers the key and everything in the value after the checksum (LSN included).
+#[inline]
+pub fn checksum(s: Sum, key: &[u8], lsn: u64, payload: &[u8]) -> u64 {
+    match s {
+        Sum::No | Sum::Own => 0,
+        Sum::Crc => crc32c::crc32c_append(crc32c::crc32c_append(crc32c::crc32c(key), &lsn.to_le_bytes()), payload) as u64,
+        Sum::Xxh => xxhash_rust::xxh3::xxh3_64_with_seed(payload, xxhash_rust::xxh3::xxh3_64_with_seed(key, lsn)),
+        // the same hash without a seed on the long part: a seed makes xxh3 build a new 192-byte secret for every value over 240 bytes
+        Sum::Mix => xxhash_rust::xxh3::xxh3_64(payload).wrapping_mul(0x9E3779B97F4A7C15).rotate_left(31) ^ xxhash_rust::xxh3::xxh3_64_with_seed(key, lsn),
+        Sum::Xxh32 => checksum(Sum::Xxh, key, lsn, payload) as u32 as u64,
+    }
+}
+pub fn encode(f: Fmt, key: &[u8], lsn: u64, payload: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(16 + payload.len());
+    let l = if f.lsn { lsn } else { 0 };
+    let c = checksum(f.sum, key, l, payload);
+    match f.sum { Sum::No => {} Sum::Xxh | Sum::Mix | Sum::Own => v.extend_from_slice(&c.to_le_bytes()), _ => v.extend_from_slice(&(c as u32).to_le_bytes()) }
+    if f.lsn { v.extend_from_slice(&lsn.to_le_bytes()); }
+    v.extend_from_slice(payload);
+    v
+}
+/// Returns the LSN and the payload, or None if the value fails its checksum.
+#[inline]
+pub fn decode<'a>(f: Fmt, key: &[u8], v: &'a [u8]) -> Option<(u64, &'a [u8])> {
+    let n = match f.sum { Sum::No => 0, Sum::Xxh | Sum::Mix | Sum::Own => 8, _ => 4 };
+    if v.len() < n { return None; }
+    let (c, rest) = v.split_at(n);
+    let (lsn, p) = if f.lsn { if rest.len() < 8 { return None; } (u64::from_le_bytes(rest[..8].try_into().unwrap()), &rest[8..]) } else { (0, rest) };
+    let want = match n { 0 => 0, 8 => u64::from_le_bytes(c.try_into().unwrap()), _ => u32::from_le_bytes(c.try_into().unwrap()) as u64 };
+    if f.sum != Sum::No && f.sum != Sum::Own && checksum(f.sum, key, lsn, p) != want { return None; }
+    Some((lsn, p))
+}
+
+pub struct Rng(pub u64);
+impl Rng {
+    pub fn next(&mut self) -> u64 { self.0 = self.0.wrapping_add(0x9E3779B97F4A7C15); mix(self.0) }
+    pub fn below(&mut self, n: u64) -> u64 { ((self.next() as u128 * n as u128) >> 64) as u64 }
+}
+pub fn mix(mut z: u64) -> u64 { z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9); z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB); z ^ (z >> 31) }
+pub fn id16(kind: u64, i: u64) -> [u8; 16] { let mut o = [0; 16]; o[..8].copy_from_slice(&mix(i ^ (kind << 56)).to_be_bytes()); o[8..].copy_from_slice(&mix(i.wrapping_add(77) ^ (kind << 57)).to_be_bytes()); o }
+
+pub const PER_WS: u64 = 1000;
+pub const PER_BOARD: u64 = 200;
+pub const LANES: [&str; 4] = ["todo", "doing", "review", "done"];
+pub const ROW: usize = 0; pub const INDEX: usize = 1; pub const LOG: usize = 2; pub const COMMIT: usize = 3; pub const META: usize = 4;
+pub const KS: [&str; 5] = ["row", "index", "log", "commit", "meta"];
+pub const FLUSHED: &[u8] = b"flushed";
+
+pub fn tenant(card: u64) -> u64 { card / PER_WS + 1 }
+pub fn board_no(card: u64) -> u64 { card / PER_BOARD }
+pub fn board_id(b: u64) -> [u8; 16] { id16(1, b) }
+pub fn card_id(card: u64) -> [u8; 16] { id16(2, card) }
+pub fn row_key(card: u64) -> Vec<u8> { row_key_of(tenant(card), &card_id(card)) }
+pub fn row_key_of(t: u64, id: &[u8]) -> Vec<u8> { let mut k = Vec::with_capacity(27); k.extend_from_slice(&t.to_be_bytes()); k.extend_from_slice(&[0, 3]); k.extend_from_slice(id); k.push(0); k }
+pub fn board_prefix(t: u64, board: &[u8]) -> Vec<u8> { let mut k = Vec::with_capacity(64); k.extend_from_slice(&t.to_be_bytes()); k.extend_from_slice(&[0, 1]); k.extend_from_slice(board); k }
+pub fn board_key(t: u64, board: &[u8], lane: &[u8], pos: &[u8], id: &[u8]) -> Vec<u8> { let mut k = board_prefix(t, board); k.extend_from_slice(lane); k.push(0); k.extend_from_slice(pos); k.push(0); k.extend_from_slice(id); k }
+pub fn assignee_key(t: u64, who: &[u8], id: &[u8]) -> Vec<u8> { let mut k = Vec::with_capacity(42); k.extend_from_slice(&t.to_be_bytes()); k.extend_from_slice(&[0, 2]); k.extend_from_slice(who); k.extend_from_slice(id); k }
+pub fn log_key(t: u64, lsn: u64) -> Vec<u8> { let mut k = Vec::with_capacity(20); k.extend_from_slice(&t.to_be_bytes()); k.extend_from_slice(&lsn.to_be_bytes()); k.extend_from_slice(&[0; 4]); k }
+pub fn commit_key(lsn: u64, t: u64) -> Vec<u8> { let mut k = Vec::with_capacity(16); k.extend_from_slice(&lsn.to_be_bytes()); k.extend_from_slice(&t.to_be_bytes()); k }
+pub fn meta_key(t: u64) -> Vec<u8> { let mut k = b"lsn".to_vec(); k.extend_from_slice(&t.to_be_bytes()); k }
+
+/// Row payload: format byte, version, then for each column its id, a flag byte, a length and the value.
+/// Columns in order: board, lane, position, title, body, assignee.
+pub fn row_payload(version: u64, cols: &[&[u8]; 6]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(9 + cols.iter().map(|c| c.len() + 5).sum::<usize>());
+    v.push(1); v.extend_from_slice(&version.to_le_bytes());
+    for (i, c) in cols.iter().enumerate() { v.extend_from_slice(&(i as u16).to_le_bytes()); v.push(0); v.extend_from_slice(&(c.len() as u16).to_le_bytes()); v.extend_from_slice(c); }
+    v
+}
+pub fn parse_row(p: &[u8]) -> Option<(u64, [&[u8]; 6])> {
+    if p.len() < 9 || p[0] != 1 { return None; }
+    let version = u64::from_le_bytes(p[1..9].try_into().unwrap());
+    let mut o: [&[u8]; 6] = [&[]; 6]; let mut at = 9;
+    for (i, c) in o.iter_mut().enumerate() {
+        if p.get(at..at + 2)? != (i as u16).to_le_bytes() { return None; }
+        let n = u16::from_le_bytes(p.get(at + 3..at + 5)?.try_into().unwrap()) as usize;
+        *c = p.get(at + 5..at + 5 + n)?; at += 5 + n;
+    }
+    Some((version, o))
+}
+fn words(r: &mut Rng, len: usize) -> Vec<u8> {
+    // 4,096 made-up words, so text compresses about as well as ordinary prose in small blocks
+    let mut v = Vec::with_capacity(len + 12);
+    while v.len() < len { let mut w = Rng(r.below(4096).wrapping_mul(0xA24BAED4963EE407)); let n = 2 + w.below(8); for _ in 0..n { v.push(b'a' + w.below(26) as u8); } v.push(b' '); }
+    v.truncate(len); v
+}
+pub fn position(r: &mut Rng) -> [u8; 8] { let mut p = [0; 8]; for b in p.iter_mut() { *b = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"[r.below(62) as usize]; } p }
+pub struct Card { pub lane: &'static str, pub pos: [u8; 8], pub title: Vec<u8>, pub body: Vec<u8>, pub who: [u8; 16] }
+pub fn card(i: u64) -> Card {
+    let mut r = Rng(mix(i ^ 0xCAFE));
+    let (tl, bl) = (20 + r.below(41) as usize, 200 + r.below(201) as usize);
+    Card { lane: LANES[r.below(4) as usize], pos: position(&mut r), title: words(&mut r, tl), body: words(&mut r, bl), who: id16(3, tenant(i) * 20 + r.below(20)) }
+}

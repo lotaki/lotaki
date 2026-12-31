@@ -1,0 +1,38 @@
+Ok(()) lsn 27 kinds DDSDSDDDDSDDDDDDSSSDDDSDDDD
+== fjall: kernel
+  296 fsync
+  6 ftruncate
+  28 mkdirat
+  109 open with O_CREAT
+  31 renameat
+  72 unlinkat
+  489 write
+== fjall: recorder
+    296 FLUSH kind 1
+    109 create
+     58 delete
+     55 mark
+     28 mkdir
+     14 other
+     31 rename
+      6 truncate
+    489 write
+Ok(()) lsn 40 kinds DDSDSDDDDSDDDDDDSSSDDDSDDDDDDDSSDDDDDIDD
+== redb: kernel
+  81 fdatasync
+  4 fsync
+  4 ftruncate
+  1 mkdirat
+  2 open with O_CREAT
+  501 pwrite64
+  1 renameat
+  1 write
+== redb: recorder
+      4 FLUSH kind 1
+     81 FLUSH kind 2
+      2 create
+     81 mark
+      1 mkdir
+      1 rename
+      4 truncate
+    502 write

@@ -1,0 +1,27 @@
+mod cuts; mod damage; mod full; mod model; mod pool;
+use model::*; use std::path::Path;
+fn serve() { // one check per line; a panic or an abort counts as an error, never as silence
+    #[cfg(target_os = "linux")] unsafe { let l = libc::rlimit { rlim_cur: 1_600_000_000, rlim_max: 1_600_000_000 }; libc::setrlimit(libc::RLIMIT_AS, &l); }
+    std::panic::set_hook(Box::new(|_| {})); let mut cache: Cache = Default::default(); let mut line = String::new();
+    while std::io::stdin().read_line(&mut line).unwrap() > 0 { let f: Vec<&str> = line.trim_end().split('\t').collect(); let (eng, o, root) = (f[0], f[1], Path::new(f[2])); let h = Hist::parse(f[3]); let kinds = f[4].as_bytes(); let n = |i: usize| f[i].parse::<u64>().unwrap(); let (acked, noted, max, cont) = (n(5), n(6), n(7), n(8) == 1);
+        let key = format!("{}{}", f[3], kinds.len()); if cache.len() > 40 { cache.clear(); } let t = cache.entry(key).or_insert_with(|| Truth::new(&h, kinds.len() as u64));
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> (String, String, u64) {
+            let refused = |m: String| (if m.starts_with("lane:") { "refused by our check".to_string() } else { "refused by the engine".into() }, m, 0);
+            let e = match open(eng, root, o) { Ok(e) => Own(e), Err(m) => return refused(m) };
+            let v = verify(&e, t, acked, noted, max); if v.word != "right" || !cont { return (v.word.into(), v.detail, v.at); }
+            let h2 = h.then(v.at + 1, 999); let mut l = match Run::with(e.0, &h2, kinds) { Ok(l) => l, Err(m) => return ("BROKEN after recovery".into(), m, v.at) }; if let Err(m) = l.script("DgShDDrftD") { return ("BROKEN after recovery".into(), m, v.at); } let top = l.m.lsn; drop(l);
+            let e = match open(eng, root, o) { Ok(e) => Own(e), Err(m) => return ("BROKEN after recovery".into(), m, v.at) }; let w = verify(&e, &Truth::new(&h2, top), top, top, top); if w.word != "right" { return ("BROKEN after recovery".into(), format!("{}: {}", w.word, w.detail), v.at); } (v.word.into(), v.detail, v.at) }));
+        let (a, b, c) = r.unwrap_or(("engine panics".into(), String::new(), 0)); println!("{a}\t{}\t{c}", b.replace(['\t', '\n'], " ")); line.clear(); }
+}
+fn main() {
+    let a: Vec<String> = std::env::args().collect(); let s = |i: usize| a.get(i).map(|x| x.as_str()).unwrap_or("");
+    match s(1) {
+        "serve" => serve(),
+        // run <engine> <rules> <root> <hist> <script> <end: close|crash> [kinds so far]
+        "run" => { let root = Path::new(s(4)); std::fs::create_dir_all(root).unwrap(); let h = Hist::parse(s(5)); let mut l = Run::open(s(2), root, s(3).trim_matches('-'), &h, s(8).as_bytes()).unwrap(); mark(5, l.m.lsn); if let Ok(n) = std::env::var("NEWSEED") { let n: u64 = n.parse().unwrap(); mark(4 | n << 8, l.m.lsn + 1); l.h = l.h.then(l.m.lsn + 1, n); } let r = l.script(s(6)); println!("{:?} lsn {} kinds {}", r, l.m.lsn, String::from_utf8_lossy(&l.kinds)); if s(7) == "crash" { std::thread::sleep(std::time::Duration::from_millis(100)); unsafe { libc::_exit(0) } } }
+        "damage" => damage::main(&a[2..]), "swap" => damage::swap(&a[2..]), "cuts" => cuts::main(&a[2..]), "replay" => cuts::replay(&a[2..]), "flushfail" => cuts::flushfail(&a[2..]), "kill" => damage::kill(&a[2..]), "killed" => damage::killed(&a[2..]), "live" => damage::live(&a[2..]),
+        "full" => full::full(&a[2..]), "real" => full::real(&a[2..]), "two" => full::two(&a[2..]),
+        "log" => cuts::dump(&a[2..]),
+        _ => eprintln!("unknown command"),
+    }
+}

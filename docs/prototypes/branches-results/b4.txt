@@ -1,0 +1,8 @@
+B4 plan      1,000 edits: 1 old rows, 0 old index entries, 0 old unique values, 1 lines
+B4 plan      1,000 moves between boards: 1 old rows, 1 old index entries, 0 old unique values, 2 lines
+B4 plan      1,000 times deleted and put back: 2 old rows, 1 old index entries, 1 old unique values, 3 lines
+B4 plan      1,000 edits, 10 branches spread through them: 10 old rows, 0 old index entries, 0 old unique values, 10 lines
+B4 improved  1,000 edits: 1 old rows, 0 old index entries, 0 old unique values, 1 lines
+B4 improved  1,000 moves between boards: 1 old rows, 1 old index entries, 0 old unique values, 2 lines
+B4 improved  1,000 times deleted and put back: 2 old rows, 1 old index entries, 1 old unique values, 3 lines
+B4 improved  1,000 edits, 10 branches spread through them: 10 old rows, 0 old index entries, 0 old unique values, 10 lines

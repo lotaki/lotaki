@@ -1,0 +1,59 @@
+//! What the operating system says: flush time, bytes read from the device, pages in the cache, memory, load.
+use std::{fs::File, os::fd::AsRawFd, path::{Path, PathBuf}, time::Instant};
+pub fn load() -> f64 { let mut l = [0f64; 3]; unsafe { libc::getloadavg(l.as_mut_ptr(), 3) }; (l[0] * 100.0).round() / 100.0 }
+pub fn files(p: &Path) -> Vec<PathBuf> { let mut v = vec![]; if let Ok(d) = std::fs::read_dir(p) { for e in d.flatten() { let q = e.path(); if q.is_dir() { v.extend(files(&q)); } else { v.push(q); } } } v }
+/// Bytes the files take on disk (blocks), so fjall's reserved but empty journal space doesn't count.
+pub fn disk(p: &Path) -> u64 { use std::os::unix::fs::MetadataExt; files(p).iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.blocks() * 512).sum() }
+/// (pages of these files in memory, all pages), from mincore.
+pub fn resident(p: &Path) -> (u64, u64) {
+    let pg = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize; let (mut a, mut n) = (0, 0);
+    for f in files(p) {
+        let Ok(f) = File::open(f) else { continue }; let len = f.metadata().unwrap().len() as usize; if len == 0 { continue; }
+        unsafe {
+            let m = libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_SHARED, f.as_raw_fd(), 0); if m == libc::MAP_FAILED { continue; }
+            let mut v = vec![0u8; len.div_ceil(pg)]; if libc::mincore(m, len, v.as_mut_ptr() as *mut _) == 0 { a += v.iter().filter(|x| **x & 1 == 1).count() as u64; n += v.len() as u64; }
+            libc::munmap(m, len);
+        }
+    }
+    (a, n)
+}
+#[cfg(target_os = "macos")]
+pub fn read_from_device() -> u64 { unsafe { let mut r: libc::rusage_info_v4 = std::mem::zeroed(); libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V4, &mut r as *mut _ as *mut _); r.ri_diskio_bytesread } }
+#[cfg(target_os = "linux")]
+pub fn read_from_device() -> u64 { std::fs::read_to_string("/proc/self/io").unwrap().lines().find_map(|l| l.strip_prefix("read_bytes: ").map(|x| x.parse().unwrap())).unwrap() }
+/// Linux only: asks the kernel to drop these files from its cache.
+#[cfg(target_os = "linux")]
+pub fn drop_cache(p: &Path) { for f in files(p) { let f = File::open(f).unwrap(); let _ = f.sync_all(); unsafe { libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) }; } }
+#[cfg(target_os = "macos")]
+pub fn drop_cache(_: &Path) {}
+pub fn max_rss_mb() -> u64 { unsafe { let mut r: libc::rusage = std::mem::zeroed(); libc::getrusage(libc::RUSAGE_SELF, &mut r); (r.ru_maxrss as u64) >> if cfg!(target_os = "macos") { 20 } else { 10 } } }
+/// The disk's own flush: writes to a file whose space already exists, then flushes. `pages` 0 = one 1 KB append, else that many scattered 4 KB pages.
+pub struct Probe { f: File, at: u64 }
+#[derive(Clone, Copy, PartialEq)]
+pub enum Call { Full, Plain }
+impl Probe {
+    pub fn new(dir: &Path) -> Probe { use std::io::Write; let mut f = File::options().read(true).write(true).create(true).truncate(true).open(dir.join("probe.bin")).unwrap(); let z = vec![1u8; 1 << 20]; for _ in 0..64 { f.write_all(&z).unwrap(); } f.sync_all().unwrap(); Probe { f, at: 0 } }
+    pub fn once(&mut self, pages: u64, call: Call) -> u32 {
+        use std::os::unix::fs::FileExt; let b = [self.at as u8; 4096]; let t = Instant::now();
+        if pages == 0 { self.f.write_all_at(&b[..1024], self.at % (64 << 20)).unwrap(); self.at += 1024; } else { for i in 0..pages { let o = crate::model::mix(self.at + i) % (16 << 10); self.f.write_all_at(&b, o * 4096).unwrap(); } self.at += pages; }
+        match call { Call::Full => self.f.sync_data().unwrap(), Call::Plain => { assert_eq!(unsafe { libc::fsync(self.f.as_raw_fd()) }, 0) } }
+        t.elapsed().as_micros() as u32
+    }
+}
+pub fn pct(v: &mut [u32], p: f64) -> f64 { if v.is_empty() { return f64::NAN; } v.sort_unstable(); v[((v.len() - 1) as f64 * p).round() as usize] as f64 / 1000.0 }
+
+/// CPU time of this thread in nanoseconds: leaves out the time the thread was waiting for a core.
+pub fn cpu_ns() -> u64 { unsafe { let mut t: libc::timespec = std::mem::zeroed(); libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t); t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64 } }
+/// Asks macOS to keep this thread on performance cores.
+pub fn fast_cores() { #[cfg(target_os = "macos")] unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0); } }
+
+/// Memory the process uses right now, in MB.
+#[cfg(target_os = "macos")]
+pub fn now_mb() -> u64 { unsafe { let mut r: libc::rusage_info_v4 = std::mem::zeroed(); libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V4, &mut r as *mut _ as *mut _); r.ri_phys_footprint >> 20 } }
+#[cfg(not(target_os = "macos"))]
+pub fn now_mb() -> u64 { std::fs::read_to_string("/proc/self/statm").ok().and_then(|x| x.split(' ').nth(1).and_then(|v| v.parse::<u64>().ok())).unwrap_or(0) * 4096 >> 20 }
+
+#[cfg(target_os = "macos")]
+pub fn written_to_device() -> u64 { unsafe { let mut r: libc::rusage_info_v4 = std::mem::zeroed(); libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V4, &mut r as *mut _ as *mut _); r.ri_diskio_byteswritten } }
+#[cfg(target_os = "linux")]
+pub fn written_to_device() -> u64 { std::fs::read_to_string("/proc/self/io").unwrap().lines().find_map(|l| l.strip_prefix("write_bytes: ").map(|x| x.parse().unwrap())).unwrap() }

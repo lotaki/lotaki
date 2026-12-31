@@ -1,0 +1,198 @@
+//! The lane: log first, then tables without a flush, and a checkpoint now and then.
+use crate::{log::*, lsm::*, rdb::*, *}; use lsm_tree::{AbstractTree, Guard}; use redb::ReadableTable;
+use std::{collections::{BTreeMap, HashMap, HashSet, VecDeque}, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::Instant};
+#[derive(Clone, Copy, PartialEq, Debug)] pub enum Kind { L, R }
+#[derive(Clone)] pub struct Opts { pub kind: Kind, pub rules: String, pub seg_max: u64, /* log bytes between checkpoints */ pub every: u64, /* log bytes kept for followers after a checkpoint */ pub keep: u64, pub memtable: u64, pub cache: usize, /* 0: flush and compact in the caller's thread */ pub threads: usize, /* the log also holds the whole new row, so replay never reads */ pub full: bool, /* L: old versions stay in the engine as long as a moment is held, instead of a copy in `past` */ pub inside: bool, /* the number in every record and segment */ pub lane: u32, /* one cache for several lanes */ pub shared: Option<Arc<lsm_tree::Cache>> }
+impl Opts { pub fn new(kind: Kind) -> Opts { Opts { kind, rules: String::new(), seg_max: 32 << 20, every: 64 << 20, keep: 0, memtable: 64 << 20, cache: 256 << 20, threads: 4, full: false, inside: false, lane: 1, shared: None } } }
+/// Where the time of commits goes, in us: reading old values, log and its flush, tables, new view and upkeep; then groups and keys read; then comparing what the callers say they replace.
+pub static TIMES: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
+fn took(i: usize, t: &mut Instant) { let n = Instant::now(); TIMES[i].fetch_add((n - *t).as_micros() as u64, std::sync::atomic::Ordering::Relaxed); *t = n; }
+/// One change to one key. `old` is what it replaces, contents with their LSN; the log keeps only what differs. The lane compares it with what's there, and refuses the change if it's wrong. LSN 0 with nothing says that there's nothing. None says that the caller doesn't know: the lane relies on nothing then, and the log has no old value.
+#[derive(Clone, Debug)] pub struct Op { pub ks: usize, pub key: Vec<u8>, pub old: Option<(u64, Vec<u8>)>, pub new: Option<Vec<u8>> }
+#[derive(Clone, Debug)] pub struct Tx { pub tenant: u64, pub info: Vec<u8>, pub ops: Vec<Op> }
+/// A change as the log holds it.
+#[derive(Clone, Debug, PartialEq)] pub enum What { Put(Vec<u8>), Del(Vec<u8>), Patch { old_lsn: u64, pre: u32, suf: u32, old: Vec<u8>, new: Vec<u8> }, Full { old: Vec<u8>, pre: u32, suf: u32, new: Vec<u8> } }
+#[derive(Clone, Debug, PartialEq)] pub struct Change { pub ks: usize, pub key: Vec<u8>, pub what: What }
+#[derive(Clone, Debug, PartialEq)] pub struct TxRec { pub tenant: u64, pub info: Vec<u8>, pub ops: Vec<Change> }
+fn p4(o: &mut Vec<u8>, b: &[u8]) { o.extend((b.len() as u32).to_le_bytes()); o.extend(b); }
+fn enc_tx(o: &mut Vec<u8>, t: &Tx, full: bool) {
+    o.extend(t.tenant.to_le_bytes()); o.extend((t.info.len() as u16).to_le_bytes()); o.extend(&t.info); o.extend((t.ops.len() as u16).to_le_bytes());
+    for x in &t.ops { let kind = match (&x.old, &x.new) { (_, None) => 1u8, (Some(o), Some(n)) if x.ks == ROW && !o.1.is_empty() && !n.is_empty() => if full { 3 } else { 2 }, _ => 0 }; o.push(x.ks as u8); o.push(kind); o.extend((x.key.len() as u16).to_le_bytes()); o.extend(&x.key);
+        match kind { 0 => p4(o, x.new.as_ref().unwrap()), 1 => p4(o, x.old.as_ref().map_or(&[][..], |v| &v.1)), _ => { let ((l, a), b) = (x.old.as_ref().unwrap(), x.new.as_ref().unwrap()); let pre = a.iter().zip(b).take_while(|(x, y)| x == y).count(); let suf = a[pre..].iter().rev().zip(b[pre..].iter().rev()).take_while(|(x, y)| x == y).count();
+            if kind == 2 { o.extend(l.to_le_bytes()); } o.extend((pre as u32).to_le_bytes()); o.extend((suf as u32).to_le_bytes()); p4(o, &a[pre..a.len() - suf]); p4(o, if kind == 2 { &b[pre..b.len() - suf] } else { b }); } } }
+}
+struct Rd<'a>(&'a [u8]); impl<'a> Rd<'a> { fn take(&mut self, n: usize) -> R<&'a [u8]> { if self.0.len() < n { return Err("lane: a log record is too short".into()); } let (a, b) = self.0.split_at(n); self.0 = b; Ok(a) } fn n(&mut self, k: usize) -> R<u64> { let mut x = [0; 8]; x[..k].copy_from_slice(self.take(k)?); Ok(u64::from_le_bytes(x)) } fn b4(&mut self) -> R<Vec<u8>> { let n = self.n(4)? as usize; Ok(self.take(n)?.to_vec()) } }
+pub fn dec_group(b: &[u8]) -> R<Vec<TxRec>> { let mut r = Rd(b); let mut v = vec![]; while !r.0.is_empty() { let tenant = r.n(8)?; let n = r.n(2)? as usize; let info = r.take(n)?.to_vec(); let n = r.n(2)?; let mut ops = vec![]; for _ in 0..n { let ks = r.n(1)? as usize; let k = r.n(1)?; let kl = r.n(2)? as usize; let key = r.take(kl)?.to_vec(); if ks > META { return Err("lane: unknown table in the log".into()); }
+    let what = match k { 0 => What::Put(r.b4()?), 1 => What::Del(r.b4()?), 2 => What::Patch { old_lsn: r.n(8)?, pre: r.n(4)? as u32, suf: r.n(4)? as u32, old: r.b4()?, new: r.b4()? }, 3 => What::Full { pre: r.n(4)? as u32, suf: r.n(4)? as u32, old: r.b4()?, new: r.b4()? }, _ => return Err("lane: unknown change in the log".into()) }; ops.push(Change { ks, key, what }); } v.push(TxRec { tenant, info, ops }); } Ok(v) }
+fn patch(base: &[u8], pre: u32, suf: u32, old: &[u8], new: &[u8]) -> R<Vec<u8>> { let (p, s) = (pre as usize, suf as usize); if base.len() != p + old.len() + s || &base[p..p + old.len()] != old { return Err("lane: the log doesn't fit the tables".into()); } let mut v = base[..p].to_vec(); v.extend(new); v.extend(&base[p + old.len()..]); Ok(v) }
+pub fn at_key(tenant: u64, lsn: u64) -> Vec<u8> { let mut k = tenant.to_be_bytes().to_vec(); k.extend(lsn.to_be_bytes()); k }
+fn at_put(tenant: u64, lsn: u64, seg: u64, off: u64, idx: usize, hash: u64) -> Put { let k = at_key(tenant, lsn); let mut c = (seg as u32).to_le_bytes().to_vec(); c.extend((off as u32).to_le_bytes()); c.extend((idx as u16).to_le_bytes()); c.extend(hash.to_le_bytes()); let v = seal(AT, &k, lsn, &c); Put { ks: AT, lsn, key: k, val: Some(v) } }
+// keys in `past`: keyspace, key with 0 bytes escaped, end mark, LSN it was replaced at
+fn past_prefix(ks: usize, key: &[u8]) -> Vec<u8> { let mut o = vec![ks as u8]; for b in key { o.push(*b); if *b == 0 { o.push(255); } } o }
+fn past_key(ks: usize, key: &[u8], lsn: u64) -> Vec<u8> { let mut o = past_prefix(ks, key); o.extend([0, 1]); o.extend(lsn.to_be_bytes()); o }
+fn past_split(k: &[u8]) -> (Vec<u8>, u64) { let n = k.len() - 10; let mut o = vec![]; let mut i = 1; while i < n { o.push(k[i]); i += if k[i] == 0 { 2 } else { 1 }; } (o, u64::from_be_bytes(k[n + 2..].try_into().unwrap())) }
+
+pub enum Snap { L(LSnap), R(RSnap) }
+/// The newest state at one LSN, for short reads. It holds an engine snapshot.
+pub struct View { s: Snap, pub lsn: u64, check: bool, /* values without checksum and LSN, only to measure what they cost */ bare: bool }
+impl View {
+    pub fn raw<T>(&self, ks: usize, key: &[u8], f: impl FnOnce(&[u8]) -> T) -> R<Option<T>> { self.raw_at(None, ks, key, f) }
+    fn raw_at<T>(&self, at: Option<u64>, ks: usize, key: &[u8], f: impl FnOnce(&[u8]) -> T) -> R<Option<T>> { Ok(match &self.s { Snap::L(s) => match s.tree(ks) { None => None, Some(t) => t.get(key, at.unwrap_or(s.r)).map_err(es)?.map(|v| f(&v)) }, Snap::R(s) => match s.t.get(ks) { None => None, Some(t) => t.get(key).map_err(es)?.map(|v| f(v.value())) } }) }
+    fn open<'a>(&self, ks: usize, k: &[u8], v: &'a [u8]) -> R<(u64, &'a [u8])> { if self.bare && ks < AT { return Ok((0, v)); } if self.check { unseal(ks, k, v) } else { if v.len() < 16 { return Err("short".into()); } Ok((u64::from_le_bytes(v[8..16].try_into().unwrap()), &v[16..])) } }
+    #[inline] pub fn get<T>(&self, ks: usize, key: &[u8], f: impl FnOnce(u64, &[u8]) -> T) -> R<Option<T>> { self.raw(ks, key, |v| self.open(ks, key, v).map(|(l, c)| f(l, c)))?.transpose() }
+    /// Every entry from `from` on until `f` says stop.
+    pub fn scan(&self, ks: usize, from: &[u8], f: impl FnMut(&[u8], u64, &[u8]) -> bool) -> R<()> { self.scan_at(None, ks, from, f) }
+    fn scan_at(&self, at: Option<u64>, ks: usize, from: &[u8], mut f: impl FnMut(&[u8], u64, &[u8]) -> bool) -> R<()> {
+        let mut one = |k: &[u8], v: &[u8]| -> R<bool> { if k == PT { return Ok(true); } let (l, c) = self.open(ks, k, v)?; Ok(f(k, l, c)) };
+        match &self.s { Snap::L(s) => { let Some(t) = s.tree(ks) else { return Ok(()) }; for g in t.range(from.to_vec().., at.unwrap_or(s.r), None) { let (k, v) = g.into_inner().map_err(es)?; if !one(&k, &v)? { break; } } } Snap::R(s) => { let Some(t) = s.t.get(ks) else { return Ok(()) }; for x in t.range(from..).map_err(es)? { let (k, v) = x.map_err(es)?; if !one(k.value(), v.value())? { break; } } } } Ok(())
+    }
+    /// The same with the value as stored, checksum and LSN in front.
+    pub fn get_sealed<T>(&self, ks: usize, key: &[u8], f: impl FnOnce(&[u8]) -> T) -> R<Option<T>> { self.raw(ks, key, |v| self.open(ks, key, v).map(|_| f(v)))?.transpose() }
+    pub fn scan_sealed(&self, ks: usize, from: &[u8], mut f: impl FnMut(&[u8], &[u8]) -> bool) -> R<()> {
+        let mut one = |k: &[u8], v: &[u8]| -> R<bool> { if k == PT { return Ok(true); } self.open(ks, k, v)?; Ok(f(k, v)) };
+        match &self.s { Snap::L(s) => { let Some(t) = s.tree(ks) else { return Ok(()) }; for g in t.range(from.to_vec().., s.r, None) { let (k, v) = g.into_inner().map_err(es)?; if !one(&k, &v)? { break; } } } Snap::R(s) => { let Some(t) = s.t.get(ks) else { return Ok(()) }; for x in t.range(from..).map_err(es)? { let (k, v) = x.map_err(es)?; if !one(k.value(), v.value())? { break; } } } } Ok(())
+    }
+    fn inside(&self, m: u64) -> Option<u64> { if let Snap::L(s) = &self.s { s.at(m) } else { None } }
+    /// The value a key had at the moment `m`, which has to be held. Uses LSNs only: the view is a new one, not one from back then.
+    pub fn get_at<T>(&self, m: u64, ks: usize, key: &[u8], f: impl Fn(u64, &[u8]) -> T) -> R<Option<T>> { if let Some(r) = self.inside(m) { return self.raw_at(Some(r), ks, key, |v| self.open(ks, key, v).map(|(l, c)| f(l, c)))?.transpose(); } if let Some(Some(x)) = self.get(ks, key, |l, c| (l <= m).then(|| f(l, c)))? { return Ok(Some(x)); } let (a, p) = (past_key(ks, key, m + 1), past_key(ks, key, 0)); let n = p.len() - 8; let mut o = None; self.scan(PAST, &a, |k, _, c| { if k.len() == a.len() && k[..n] == p[..n] { let l = u64::from_le_bytes(c[..8].try_into().unwrap()); if l <= m { o = Some(f(l, &c[8..])); } } false })?; Ok(o) }
+    /// All entries with `lo <= key < hi` as they were at the moment `m`.
+    pub fn range_at(&self, m: u64, ks: usize, lo: &[u8], hi: &[u8], mut f: impl FnMut(&[u8], u64, &[u8])) -> R<()> {
+        if let Some(r) = self.inside(m) { return self.scan_at(Some(r), ks, lo, |k, l, c| { if k >= hi { return false; } f(k, l, c); true }); }
+        let mut old: BTreeMap<Vec<u8>, (u64, Vec<u8>)> = BTreeMap::new(); let mut seen: Option<Vec<u8>> = None; let end = past_prefix(ks, hi); self.scan(PAST, &past_prefix(ks, lo), |k, _, c| { if k >= &end[..] { return false; } let (key, at) = past_split(k); if at > m && seen.as_ref() != Some(&key) { let l = u64::from_le_bytes(c[..8].try_into().unwrap()); if l <= m { old.insert(key.clone(), (l, c[8..].to_vec())); } seen = Some(key); } true })?;
+        let mut it = old.into_iter().peekable(); self.scan(ks, lo, |k, l, c| { if k >= hi { return false; } while let Some((a, v)) = it.next_if(|x| &x.0[..] < k) { f(&a, v.0, &v.1); } if l <= m { f(k, l, c); } else if let Some((a, v)) = it.next_if(|x| x.0 == k) { f(&a, v.0, &v.1); } true })?; for (a, v) in it { f(&a, v.0, &v.1); } Ok(())
+    }
+}
+#[derive(Default)] pub struct Moments { held: Mutex<BTreeMap<u64, usize>>, inside: bool }
+/// An old moment that somebody still reads. Costs nothing by itself; values replaced from now on are kept, in `past` or in the engine.
+pub struct Moment { pub lsn: u64, m: Arc<Moments>, _v: Option<Arc<View>> }
+impl Drop for Moment { fn drop(&mut self) { let mut g = self.m.held.lk(); if let Some(n) = g.get_mut(&self.lsn) { *n -= 1; if *n == 0 { g.remove(&self.lsn); } } } }
+enum Tab { L(Arc<Lsm>), R(Rdb) }
+/// Reads the log while the lane is writing.
+#[derive(Clone)] pub struct LogReader { dir: PathBuf, lane: u32, note: Note, to: Point, own: bool }
+#[derive(Default, Clone, Debug)] pub struct OpenInfo { pub note_s: f64, pub tables_s: f64, pub log_s: f64, pub replay_s: f64, pub resume_s: f64, pub log_mb: f64, pub replayed: u64, pub from: u64, /* the ends of the tables: how many, seconds */ pub tails: u64, pub tails_s: f64 }
+pub struct Lane { pub o: Opts, tab: Tab, log: Log, pub now: Arc<Mutex<Arc<View>>>, pub moments: Arc<Moments>, failed: Option<String>, since: u64, past_used: bool, pub info: OpenInfo, pub checkpoints: u64, pub ckpt_us: (u64, u64), last_ckpt: Point, order: Vec<(u64, u64)>, /* R: places in the log to forget once their segment is gone */ places: VecDeque<(u64, u64)>, /* the end of what `now` shows: readers of the log don't get more than that */ shown: Point }
+impl Drop for Lane { fn drop(&mut self) { let good = self.failed.is_none() && (has(&self.o.rules, 'W') || self.log.sync().is_ok()); match &self.tab { Tab::L(t) => t.stop(), Tab::R(r) => if !good && !has(&self.o.rules, 'E') { r.dead.store(true, std::sync::atomic::Ordering::Release) } } } }
+impl Lane {
+    pub fn open(dir: &Path, o: Opts) -> R<Lane> { if has(&o.rules, 'L') { Lane::open_(dir, o) } else { guarded("opening", || Lane::open_(dir, o)) } }
+    fn open_(dir: &Path, o: Opts) -> R<Lane> {
+        let t0 = Instant::now(); let mut info = OpenInfo::default(); let r = o.rules.clone(); let tdir = dir.join("tables"); let table = |create: bool| -> R<Tab> { Ok(match o.kind { Kind::L => Tab::L(Lsm::open(&tdir, create, &o)?), Kind::R => Tab::R(Rdb::open(&tdir, create, o.cache, &r)?) }) };
+        let mk = |tab: Tab, log: Log, info: OpenInfo| -> R<Lane> { let v = view(&tab, log.at.lsn, &o.rules)?; let last = log.at; Ok(Lane { tab, log, now: Arc::new(Mutex::new(Arc::new(v))), moments: Arc::new(Moments { held: Default::default(), inside: o.inside && o.kind == Kind::L }), failed: None, since: 0, past_used: false, info, checkpoints: 0, ckpt_us: (0, 0), last_ckpt: last, order: vec![], places: VecDeque::new(), shown: last, o: o.clone() }) };
+        let Some(note) = Note::read(dir)? else {
+            if any_group(dir, o.lane)? { return Err("lane: NOTE is gone".into()); } // otherwise it's a start that never finished
+            if tdir.exists() { std::fs::remove_dir_all(&tdir).map_err(es)?; } for e in std::fs::read_dir(dir).map_err(es)? { let p = e.map_err(es)?.path(); if p.extension().is_some_and(|x| x == "log" || x == "tmp") { std::fs::remove_file(p).map_err(es)?; } }
+            let tab = table(true)?; let log = Log::create(dir, o.lane, &r)?; sync_dir(dir)?; log.note.write(dir, &r)?; return mk(tab, log, info); };
+        if !has(&r, 'O') { sync_dir(dir)?; } if !tdir.exists() { return Err("lane: the tables are gone".into()); } clean(dir, &note)?; info.note_s = t0.elapsed().as_secs_f64();
+        let t = Instant::now(); let tab = table(false)?; let real = points(&tab); let from = real.iter().map(|p| p.lsn).min().unwrap(); info.tables_s = t.elapsed().as_secs_f64(); if let Tab::L(l) = &tab { (info.tails, info.tails_s) = l.tails; } info.from = from; let pts = if has(&r, 'D') { real.map(|_| Point { lsn: from, hash: 0 }) } else { real };
+        let t = Instant::now(); let mut groups: Vec<(u64, u64, u64, u64, u64, Vec<u8>)> = vec![]; let mut bytes = 0; let mut replay = 0.0; let floor = note.segs[0].first; if let Tab::L(l) = &tab { l.floor.store(floor, std::sync::atomic::Ordering::Release); }
+        let mut proven = real.iter().map(|p| p.lsn).max().unwrap();
+        let found = Log::scan(dir, o.lane, &note, from, &real, &r, |seg, x| { proven = proven.max(x.flushed); if x.kind == GROUP && x.last > from { groups.push((seg, x.off as u64, x.first, x.last, x.sum, x.body.to_vec())); bytes += x.body.len(); if bytes > 32 << 20 { let t = Instant::now(); let n = groups.partition_point(|g| g.3 <= proven); replay_groups(&tab, &pts, &groups[..n])?; info.replayed += groups[..n].iter().map(|g| g.3 - g.2 + 1).sum::<u64>(); groups.drain(..n); bytes = groups.iter().map(|g| g.5.len()).sum(); replay += t.elapsed().as_secs_f64(); } } Ok(()) })?;
+        info.log_mb = found.scanned as f64 / 1e6; info.log_s = t.elapsed().as_secs_f64() - replay;
+        // the unproven end gets flushed in its new place before anything can build on it, and `at` has to point there
+        let t = Instant::now(); let log = Log::resume(dir, o.lane, note, &found, &r)?; info.resume_s = t.elapsed().as_secs_f64(); let mut to = SEG_HEAD as u64; if !found.tail.is_empty() && !has(&r, 'R') { let i = groups.partition_point(|g| g.3 <= found.proven); if let Some(o0) = groups.get(i).map(|g| g.1) { for g in &mut groups[i..] { to = g.1 - o0 + SEG_HEAD as u64; g.0 = log.seg(); g.1 = to; } } } let _ = to;
+        let t = Instant::now(); replay_groups(&tab, &pts, &groups)?; info.replayed += groups.iter().map(|g| g.3 - g.2 + 1).sum::<u64>(); info.replay_s = replay + t.elapsed().as_secs_f64();
+        let since = found.scanned; let mut l = mk(tab, log, info)?; l.last_ckpt = real.into_iter().min_by_key(|p| p.lsn).unwrap(); l.since = since; Ok(l)
+    }
+    pub fn dir(&self) -> &Path { &self.log.dir }
+    pub fn lsn(&self) -> u64 { self.log.at.lsn } pub fn flushed(&self) -> u64 { self.log.flushed } pub fn floor(&self) -> u64 { self.log.note.segs[0].first } pub fn log_bytes(&self) -> (u64, u64) { (self.log.bytes, self.log.syncs) } pub fn segments(&self) -> usize { self.log.note.segs.len() }
+    /// Log bytes since the last checkpoint: what an open after a kill has to read again.
+    pub fn since(&self) -> u64 { self.since }
+    pub fn view(&self) -> Arc<View> { self.now.lk().clone() }
+    pub fn durable(&self) -> Point { points(&self.tab).into_iter().min_by_key(|p| p.lsn).unwrap() }
+    /// Holds the newest moment for a long reader.
+    pub fn hold(m: &Arc<Moments>, now: &Mutex<Arc<View>>) -> Moment { let mut g = m.held.lk(); let v = now.lk().clone(); let l = v.lsn; if m.inside { return Moment { lsn: l, m: m.clone(), _v: Some(v) }; } *g.entry(l).or_default() += 1; Moment { lsn: l, m: m.clone(), _v: None } }
+    fn stop<T>(&mut self, r: R<T>) -> R<T> { if let Err(e) = &r && !has(&self.o.rules, 'E') { self.failed.get_or_insert(e.clone()); } r }
+    fn ok(&self) -> R<()> { if let Some(e) = &self.failed { return Err(format!("lane: stopped after: {e}")); } if let Tab::L(l) = &self.tab && let Some(e) = l.error() && !has(&self.o.rules, 'E') { return Err(format!("lane: stopped after: {e}")); } Ok(()) }
+    /// Writes one group: log, flush (`disk`) or only the operating system (`soon`), then the tables.
+    /// If one of them is made on something that isn't there, nothing is written and the lane goes on.
+    pub fn commit(&mut self, txs: &[Tx], disk: bool) -> R<(u64, u64)> { self.ok()?; let w = self.wrong(txs)?; if let Some((i, e)) = w.into_iter().enumerate().find_map(|(i, e)| Some((i, e?))) { return Err(format!("lane: refused, change {i} of the group: {e}")); } let t: Vec<&Tx> = txs.iter().collect(); self.write(&t, disk) }
+    /// The same, but only the wrong ones are left out. Returns the LSN of each, or why it was refused.
+    pub fn commit_each(&mut self, txs: &[Tx], disk: bool) -> R<Vec<R<u64>>> { self.ok()?; let w = self.wrong(txs)?; let t: Vec<&Tx> = txs.iter().zip(&w).filter(|x| x.1.is_none()).map(|x| x.0).collect(); let mut l = self.lsn(); if !t.is_empty() { self.write(&t, disk)?; } Ok(w.into_iter().map(|e| match e { Some(e) => Err(e), None => { l += 1; Ok(l) } }).collect()) }
+    fn write(&mut self, t: &[&Tx], disk: bool) -> R<(u64, u64)> { if t.is_empty() { return Err("lane: refused, an empty group".into()); } let r = if has(&self.o.rules, 'L') { self.commit_(t, disk) } else { guarded("a commit", || self.commit_(t, disk)) }; self.stop(r) }
+    /// Compares what each transaction says it replaces with the tables and with the transactions before it in the group.
+    fn wrong(&self, txs: &[Tx]) -> R<Vec<Option<String>>> {
+        let mut tm = Instant::now(); let v = self.view(); let mut l = self.lsn(); let mut new: HashMap<(usize, &[u8]), (u64, Option<&[u8]>)> = HashMap::new(); let mut out = Vec::with_capacity(txs.len()); let bare = has(&self.o.rules, 'Z');
+        for t in txs { let mut mine: Vec<((usize, &[u8]), Option<&[u8]>)> = Vec::with_capacity(t.ops.len()); let mut e = (t.ops.len() > u16::MAX as usize || t.info.len() > u16::MAX as usize).then(|| "too large".to_string());
+            for x in &t.ops { let k = (x.ks, &x.key[..]); if x.ks > META || x.key.is_empty() || x.key.len() > 32_000 || x.key[0] == 0xff { e = Some("not a table or key the lane takes".into()); }
+                if let Some((ol, oc)) = &x.old && e.is_none() && !has(&self.o.rules, 'U') { let fits = |cl: u64, c: Option<&[u8]>| match c { None => *ol == 0 && oc.is_empty(), Some(c) => (cl == *ol || bare) && c == &oc[..] };
+                    let good = if let Some(m) = mine.iter().rev().find(|m| m.0 == k) { fits(l + 1, m.1) } else if let Some(n) = new.get(&k) { fits(n.0, n.1) } else { v.get(x.ks, &x.key, |cl, c| fits(cl, Some(c)))?.unwrap_or_else(|| fits(0, None)) }; if !good { e = Some(format!("{} has changed since LSN {ol}, or never was like that", NAMES[x.ks])); } }
+                mine.push((k, x.new.as_deref())); }
+            if e.is_none() { l += 1; for (k, c) in mine { new.insert(k, (l, c)); } } out.push(e); }
+        took(6, &mut tm); Ok(out)
+    }
+    fn commit_(&mut self, txs: &[&Tx], disk: bool) -> R<(u64, u64)> {
+        let first = self.log.at.lsn + 1; let last = first + txs.len() as u64 - 1; let mut body = Vec::with_capacity(txs.len() * 512); for t in txs { enc_tx(&mut body, t, self.o.full); }
+        let bare = has(&self.o.rules, 'Z'); let moments = self.moments.clone(); let mut tm = Instant::now(); let seg = self.log.seg(); let off = self.log.append(last, &body, disk)?; if disk { self.log.sync()?; } took(1, &mut tm);
+        let held = moments.held.lk(); let mut puts = Vec::with_capacity(txs.len() * 4);
+        if held.is_empty() && self.past_used { self.past_used = false; match &self.tab { Tab::L(l) => l.clear_past()?, Tab::R(r) => r.clear_past()? } }
+        let top = if has(&self.o.rules, 'K') { None } else { held.keys().next_back().copied() }; let mut seen: HashSet<(usize, &[u8])> = HashSet::new();
+        // what the old moments still need: the caller often knows it, the rest is read by a few threads, because the writers wait for this
+        let mut olds: HashMap<(usize, &[u8]), (u64, Vec<u8>)> = HashMap::new();
+        if top.is_some() { let v = self.view(); let mut need: Vec<(usize, &[u8])> = vec![]; { let mut s = HashSet::new(); for x in txs.iter().flat_map(|t| &t.ops) { if s.insert((x.ks, &x.key[..])) && (x.old.is_none() || has(&self.o.rules, 'Y')) { need.push((x.ks, &x.key)); } } }
+            let v = &v; let n = if has(&self.o.rules, 'Y') { need.len().max(1) } else { need.len().div_ceil(8).max(8) };
+            let got: Vec<R<Got>> = if need.len() <= n { vec![read_olds(v, &need)] } else { std::thread::scope(|s| { let hs: Vec<_> = need.chunks(n).map(|c| s.spawn(move || read_olds(v, c))).collect(); hs.into_iter().map(|h| h.join().unwrap_or(Err("lane: a read failed".into()))).collect() }) };
+            for g in got { for (k, o) in g? { if let Some(o) = o { olds.insert(k, o); } } } TIMES[5].fetch_add(need.len() as u64, std::sync::atomic::Ordering::Relaxed); } took(0, &mut tm);
+        for (i, t) in txs.iter().enumerate() { let l = first + i as u64;
+            for x in &t.ops { if let Some(top) = top && seen.insert((x.ks, &x.key)) { let old = olds.get(&(x.ks, &x.key[..])).or(x.old.as_ref()).filter(|o| o.0 > 0 && o.0 <= top).map(|(l, c)| { let mut o = l.to_le_bytes().to_vec(); o.extend(c); (*l, o) }); if let Some((ol, o)) = old && held.range(ol..l).next().is_some() { let k = past_key(x.ks, &x.key, l); let val = seal(PAST, &k, l, &o); puts.push(Put { ks: PAST, lsn: l, key: k, val: Some(val) }); self.past_used = true; } }
+                puts.push(Put { ks: x.ks, lsn: l, key: x.key.clone(), val: x.new.as_ref().map(|c| if bare { c.clone() } else { seal(x.ks, &x.key, l, c) }) }); }
+            puts.push(at_put(t.tenant, l, seg, off, i, self.log.at.hash)); }
+        if let Tab::R(_) = &self.tab { let f = self.floor(); let mut n = txs.len() * 2 + 16; while n > 0 && self.places.front().is_some_and(|p| p.0 < f) { let (l, t) = self.places.pop_front().unwrap(); puts.push(Put { ks: AT, lsn: l, key: at_key(t, l), val: None }); n -= 1; } for (i, t) in txs.iter().enumerate() { self.places.push_back((first + i as u64, t.tenant)); } }
+        match &self.tab { Tab::L(t) => { t.pressure(); t.apply(last, &puts)? } Tab::R(r) => r.apply(self.log.at, &puts)? } took(2, &mut tm);
+        *self.now.lk() = Arc::new(view(&self.tab, last, &self.o.rules)?); self.shown = self.log.at; drop(held);
+        self.since += body.len() as u64 + HEAD as u64; self.upkeep()?; took(3, &mut tm); TIMES[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed); Ok((first, last))
+    }
+    fn upkeep(&mut self) -> R<()> {
+        if self.log.off >= self.o.seg_max { self.rotate_()?; }
+        match &self.tab { Tab::L(t) => { let all = self.since >= self.o.every; let due = t.due(all, self.log.at.lsn); if !due.is_empty() { if !has(&self.o.rules, 'W') { self.log.sync()?; } t.checkpoint(self.log.at, &due)?; self.checkpoints += 1; } if all { self.since = 0; } } Tab::R(_) => if self.since >= self.o.every { self.checkpoint_()?; } } Ok(())
+    }
+    /// What the log may lose: nothing that a table still needs, nor the last `keep` bytes.
+    fn done(&mut self) -> u64 { let d = self.durable().lsn; let d = if has(&self.o.rules, 'T') { self.log.at.lsn } else { d }; if self.o.keep == 0 { return d; } let total = self.log.bytes; self.order.push((total, self.log.at.lsn)); while self.order.len() > 1 && self.order[1].0 + self.o.keep <= total { self.order.remove(0); } if self.order[0].0 + self.o.keep <= total { d.min(self.order[0].1) } else { 0 } }
+    fn rotate_(&mut self) -> R<()> { let d = self.done(); self.log.rotate(d)?; self.trimmed(); Ok(()) }
+    fn trimmed(&mut self) { let f = self.floor(); if let Tab::L(l) = &self.tab { l.floor.store(f, std::sync::atomic::Ordering::Release); } }
+    pub fn rotate(&mut self) -> R<()> { self.ok()?; let r = self.rotate_(); self.stop(r) }
+    pub fn trim(&mut self) -> R<()> { self.ok()?; let d = self.done(); let r = self.log.trim(d); self.stop(r)?; self.trimmed(); Ok(()) }
+    pub fn mark(&mut self) -> R<()> { self.ok()?; let r = self.log.mark(); self.stop(r) }
+    pub fn checkpoint(&mut self) -> R<()> { self.ok()?; let r = self.checkpoint_(); self.stop(r) }
+    fn checkpoint_(&mut self) -> R<()> {
+        let t0 = Instant::now(); if !has(&self.o.rules, 'W') { self.log.sync()?; } let p = self.log.at;
+        match &self.tab { Tab::L(t) => { let due = t.due(true, p.lsn); t.checkpoint(p, &due)?; } Tab::R(r) => r.checkpoint(p)? } self.last_ckpt = p; self.since = 0; self.checkpoints += 1; let us = t0.elapsed().as_micros() as u64; self.ckpt_us.0 += us; self.ckpt_us.1 = self.ckpt_us.1.max(us); Ok(())
+    }
+    /// One tree only, so the trees end up with different durable points.
+    pub fn flush_one(&mut self, ks: usize) -> R<()> { self.ok()?; let r = match &self.tab { Tab::L(t) => { let w = if has(&self.o.rules, 'W') { Ok(()) } else { self.log.sync() }; let p = self.log.at; w.and_then(|_| t.checkpoint(p, &[ks])) } Tab::R(_) => self.checkpoint_() }; self.stop(r) }
+    pub fn compact(&mut self, ks: usize) -> R<()> { self.ok()?; let r = match &self.tab { Tab::L(t) => t.major(ks), Tab::R(_) => Ok(()) }; self.stop(r) }
+    pub fn settle(&self) { if let Tab::L(t) = &self.tab { while !t.quiet() && t.error().is_none() { std::thread::sleep(std::time::Duration::from_millis(5)); } } }
+    pub fn tables_info(&self) -> String { match &self.tab { Tab::L(t) => format!("{}; writers waited {} ms", t.info(), t.stall_us.load(std::sync::atomic::Ordering::Relaxed) / 1000), Tab::R(_) => format!("{} checkpoints, {} ms, longest {} ms", self.checkpoints, self.ckpt_us.0 / 1000, self.ckpt_us.1 / 1000) } }
+    pub fn reader(&self) -> LogReader { LogReader { dir: self.log.dir.clone(), lane: self.o.lane, note: self.log.note.clone(), to: self.shown, own: !has(&self.o.rules, 'A') } }
+}
+fn view(t: &Tab, lsn: u64, rules: &str) -> R<View> { let (check, bare) = (!has(rules, 'V'), has(rules, 'Z')); Ok(View { s: match t { Tab::L(l) => Snap::L(l.snap(lsn)), Tab::R(r) => Snap::R(r.snap()?) }, lsn, check, bare }) }
+type Got<'a> = Vec<((usize, &'a [u8]), Option<(u64, Vec<u8>)>)>;
+fn read_olds<'a>(v: &View, c: &[(usize, &'a [u8])]) -> R<Got<'a>> { c.iter().map(|k| Ok((*k, v.get(k.0, k.1, |l, c| (l, c.to_vec()))?))).collect() }
+fn points(t: &Tab) -> [Point; 4] { match t { Tab::L(l) => l.points(), Tab::R(r) => [r.point(); 4] } }
+type G = (u64, u64, u64, u64, u64, Vec<u8>);
+/// Applies groups again. Each tree starts behind its own durable point, so every change meets exactly the state it was made on.
+fn replay_groups(tab: &Tab, pts: &[Point; 4], gs: &[G]) -> R<()> {
+    let Some(end) = gs.last() else { return Ok(()) }; let mut dec = vec![]; for g in gs { let t = dec_group(&g.5)?; if t.len() as u64 != g.3 - g.2 + 1 { return Err("lane: a log record holds the wrong number of changes".into()); } dec.push(t); }
+    // the rows that patches build on, each read once, in order, by a few threads
+    let mut need: Vec<&[u8]> = vec![]; { let mut seen = HashSet::new(); for (g, d) in gs.iter().zip(&dec) { for (i, t) in d.iter().enumerate() { if g.2 + i as u64 <= pts[ROW].lsn { continue; } for x in &t.ops { if x.ks == ROW && seen.insert(&x.key[..]) && matches!(x.what, What::Patch { .. }) { need.push(&x.key); } } } } } need.sort();
+    let v = view(tab, end.3, "")?; let mut base: HashMap<&[u8], (u64, Vec<u8>)> = HashMap::with_capacity(need.len()); if !need.is_empty() { let n = need.len().div_ceil(4); let got: Vec<R<Vec<_>>> = std::thread::scope(|s| { let hs: Vec<_> = need.chunks(n).map(|c| { let v = &v; s.spawn(move || c.iter().map(|k| Ok((*k, v.get(ROW, k, |l, c| (l, c.to_vec()))?))).collect::<R<Vec<_>>>()) }).collect(); hs.into_iter().map(|h| h.join().unwrap_or(Err("lane: a read failed while replaying".into()))).collect() }); for g in got { for (k, x) in g? { if let Some(x) = x { base.insert(k, x); } } } } drop(v);
+    let mut out: HashMap<(usize, &[u8]), (u64, Option<Vec<u8>>)> = HashMap::new(); let mut puts = vec![];
+    for (g, d) in gs.iter().zip(&dec) { for (i, t) in d.iter().enumerate() { let l = g.2 + i as u64; for x in &t.ops { if l <= pts[x.ks].lsn { continue; } let k = (x.ks, &x.key[..]);
+        let new = match &x.what { What::Put(c) => Some(c.clone()), What::Full { new, .. } => Some(new.clone()), What::Del(_) => None, What::Patch { old_lsn, pre, suf, old, new } => { let b = match out.get(&k) { Some((l, Some(c))) => Some((*l, &c[..])), Some(_) => None, None => base.get(&x.key[..]).map(|b| (b.0, &b.1[..])) }; let (bl, bc) = b.ok_or("lane: the log changes a row the tables don't have")?; if bl != *old_lsn { return Err(format!("lane: change {l} was made on version {old_lsn}, the tables have {bl}")); } Some(patch(bc, *pre, *suf, old, new)?) } }; out.insert(k, (l, new)); }
+        if l > pts[AT].lsn { puts.push(at_put(t.tenant, l, g.0, g.1, i, g.4)); } } }
+    for ((ks, k), (l, c)) in out { puts.push(Put { ks, lsn: l, key: k.to_vec(), val: c.map(|c| seal(ks, k, l, &c)) }); } puts.sort_by(|a, b| (a.ks, &a.key).cmp(&(b.ks, &b.key)));
+    match tab { Tab::L(t) => { t.pressure(); t.apply(end.3, &puts)?; t.checkpoint_if_full(Point { lsn: end.3, hash: end.4 }) } Tab::R(r) => r.apply(Point { lsn: end.3, hash: end.4 }, &puts) }
+}
+impl LogReader {
+    /// One change of one tenant, found through `at`.
+    pub fn change(&self, v: &View, tenant: u64, lsn: u64) -> R<Option<TxRec>> { if lsn < self.note.segs[0].first { return Err("trimmed".into()); }
+        let Some(p) = v.get(AT, &at_key(tenant, lsn), |_, c| (u4_(c, 0), u4_(c, 4), u16::from_le_bytes([c[8], c[9]]), c.get(10..18).map(|h| u64::from_le_bytes(h.try_into().unwrap()))))? else { return Ok(None) };
+        // the place names the group's hash too: a good record of another history with the same numbers doesn't pass
+        let (a, z, h, b) = read_place(&self.dir, self.lane, p.0 as u64, p.1 as u64)?; if a + p.2 as u64 != lsn || lsn > z || (self.own && p.3 != Some(h)) { return Err("lane: the log holds something else here".into()); }
+        let t = dec_group(&b)?.into_iter().nth(p.2 as usize).ok_or("lane: the log is damaged here")?; if t.tenant != tenant { return Err("lane: the log holds something else here".into()); } Ok(Some(t)) }
+    /// The LSNs of a tenant's changes after `lsn`.
+    pub fn changes_after(&self, v: &View, tenant: u64, lsn: u64, max: usize) -> R<Vec<u64>> { let mut o = vec![]; let from = lsn.max(self.note.segs[0].first - 1) + 1; v.scan(AT, &at_key(tenant, from), |k, _, _| { if k.len() != 16 || k[..8] != tenant.to_be_bytes() || o.len() == max { return false; } o.push(u64::from_be_bytes(k[8..].try_into().unwrap())); true })?; Ok(o) }
+    pub fn follow(&self, from: u64, mut f: impl FnMut(u64, TxRec)) -> R<()> { let s = from.max(self.note.segs[0].first); follow(&self.dir, self.lane, &self.note, s, self.to, self.own, |_, r| { for (i, t) in dec_group(r.body)?.into_iter().enumerate() { let l = r.first + i as u64; if l >= s && l <= self.to.lsn { f(l, t); } } Ok(()) }) }
+    pub fn floor(&self) -> u64 { self.note.segs[0].first }
+}
+fn u4_(b: &[u8], i: usize) -> u32 { u32::from_le_bytes(b[i..i + 4].try_into().unwrap()) }
+/// Unused by the lane, kept for the tests that look at files.
+pub fn read_note(dir: &Path) -> R<Option<Note>> { Note::read(dir) }

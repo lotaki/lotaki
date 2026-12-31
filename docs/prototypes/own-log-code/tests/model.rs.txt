@@ -1,0 +1,70 @@
+//! Random work against a perfect copy: newest state, held old moments, the log, after checkpoints, compaction, trimming and reopening.
+use ownlog::*; use std::collections::BTreeMap;
+struct Rng(u64); impl Rng { fn next(&mut self) -> u64 { self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15); let mut z = self.0; z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9); z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb); z ^ (z >> 31) } fn below(&mut self, n: u64) -> u64 { self.next() % n } }
+type Map = BTreeMap<Vec<u8>, (u64, Vec<u8>)>;
+fn key(r: &mut Rng, n: u64) -> Vec<u8> { let i = r.below(n); let mut k = (i % 7).to_be_bytes().to_vec(); k.extend((i as u32).to_be_bytes()); if i % 5 == 0 { k.extend([0, 1, 0]); } if i % 11 == 0 { k.push(0); } k }
+fn same(v: &View, m: u64, want: &[Map; 2], r: &mut Rng, keys: u64, now: bool, what: &str) {
+    for (ks, w) in want.iter().enumerate() { for _ in 0..20 { let k = key(r, keys); let f = |l: u64, c: &[u8]| (l, c.to_vec()); let g = if now { v.get(ks, &k, f) } else { v.get_at(m, ks, &k, f) }.unwrap(); assert_eq!(g.as_ref(), w.get(&k), "{what}: key {k:?} at {m}"); }
+        let (mut a, mut b) = (key(r, keys), key(r, keys)); if r.below(4) == 0 { a = vec![0]; b = vec![200]; } if a > b { std::mem::swap(&mut a, &mut b); } let mut got = vec![]; if now { v.scan(ks, &a, |k, l, c| { if k >= &b[..] { return false; } got.push((k.to_vec(), (l, c.to_vec()))); true }).unwrap() } else { v.range_at(m, ks, &a, &b, |k, l, c| got.push((k.to_vec(), (l, c.to_vec())))).unwrap() } let exp: Vec<_> = w.range(a..b).map(|(k, v)| (k.clone(), v.clone())).collect(); assert_eq!(got.len(), exp.len(), "{what}: range at {m}"); assert_eq!(got, exp, "{what}: range at {m}"); }
+}
+fn go(kind: Kind, seed: u64, steps: u64, threads: usize, full: bool, inside: bool) {
+    let d = std::env::temp_dir().join(format!("ownlog-{:?}-{inside}-{seed}-{}", kind, std::process::id())); let d = std::env::var("WORK").map(|w| std::path::Path::new(&w).join(d.file_name().unwrap())).unwrap_or(d); let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap();
+    let mut o = Opts::new(kind); o.threads = threads; o.full = full; o.inside = inside; o.rules = std::env::var("RULES").unwrap_or_default(); o.seg_max = 60_000; o.every = 200_000; o.memtable = 100_000; o.cache = 1 << 20; let mut r = Rng(seed); let keys = 300;
+    let mut l = Lane::open(&d, o.clone()).unwrap(); let mut m: [Map; 2] = Default::default(); let mut log: Vec<(u64, Vec<u8>)> = vec![]; let mut held: Vec<(Moment, [Map; 2])> = vec![]; let mut opens = 0; let mut trims = 0; let mut refused = 0;
+    for s in 0..steps {
+        let mut txs = vec![]; for _ in 0..1 + r.below(5) { let lsn = log.len() as u64 + 1; let mut t = Tx { tenant: r.below(3), info: lsn.to_le_bytes().to_vec(), ops: vec![] }; let mut used = vec![]; for _ in 0..1 + r.below(6) { let ks = r.below(2) as usize; let k = key(&mut r, keys); if used.contains(&(ks, k.clone())) { continue; } used.push((ks, k.clone())); let old = m[ks].get(&k).cloned(); let new = if r.below(3) == 0 { None } else { let mut c = match &old { Some(v) if r.below(2) == 0 => v.1.clone(), _ => { let n = r.below(120); (0..n).map(|_| r.next() as u8).collect() } }; if !c.is_empty() { let i = r.below(c.len() as u64) as usize; c[i] = r.next() as u8; } Some(c) }; match &new { Some(c) => { m[ks].insert(k.clone(), (lsn, c.clone())); } None => { m[ks].remove(&k); } } let old = if old.is_none() && r.below(2) == 0 { Some((0, vec![])) } else if old.is_some() && r.below(5) == 0 { None } else { old }; t.ops.push(Op { ks, key: k, old, new }); } log.push((t.tenant, t.info.clone())); txs.push(t); }
+        if r.below(3) == 0 { refused += wrong(&mut l, &txs, &mut r) as u64; }
+        let (a, z) = l.commit(&txs, r.below(50) == 0).unwrap(); assert_eq!((a, z), (log.len() as u64 - txs.len() as u64 + 1, log.len() as u64));
+        match r.below(300) { 0..=4 => l.checkpoint().unwrap(), 5 => l.compact(ROW).unwrap(), 6 => { l.compact(INDEX).unwrap(); if kind == Kind::L && !inside { l.compact(PAST).unwrap(); } } 7..=8 => l.rotate().unwrap(), 9..=10 => { l.trim().unwrap(); trims += 1; } 11 => l.mark().unwrap(), 12..=13 if kind == Kind::L => l.flush_one(ROW).unwrap(), _ => {} }
+        if held.len() < 4 && r.below(40) == 0 { let h = Lane::hold(&l.moments, &l.now); assert_eq!(h.lsn, log.len() as u64); held.push((h, m.clone())); } if !held.is_empty() && r.below(150) == 0 { let i = r.below(held.len() as u64) as usize; held.remove(i); }
+        if s % 7 == 0 { let v = l.view(); same(&v, 0, &m, &mut r, keys, true, "newest"); for (h, w) in &held { same(&v, h.lsn, w, &mut r, keys, false, "held"); } }
+        if s % 97 == 0 { let v = l.view(); let rd = l.reader(); for t in 0..3 { let got = rd.changes_after(&v, t, 0, usize::MAX).unwrap(); let want: Vec<u64> = (rd.floor()..=log.len() as u64).filter(|x| log[*x as usize - 1].0 == t).collect(); assert_eq!(got, want, "changes of {t}"); for x in got.iter().rev().take(5) { assert_eq!(rd.change(&v, t, *x).unwrap().unwrap().info, log[*x as usize - 1].1); } } let mut n = rd.floor(); if n <= log.len() as u64 { rd.follow(0, |x, t| { assert_eq!((x, &t.info), (n, &log[n as usize - 1].1)); n += 1; }).unwrap(); } assert_eq!(n, log.len() as u64 + 1); }
+        if r.below(400) == 0 { held.clear(); drop(l); l = Lane::open(&d, o.clone()).unwrap(); opens += 1; assert_eq!(l.lsn(), log.len() as u64); same(&l.view(), 0, &m, &mut r, keys, true, "reopened"); }
+    }
+    println!("{kind:?} seed {seed} threads {threads} full {full} inside {inside}: {} transactions, {opens} reopenings, {trims} trims, {refused} wrong groups refused, log from {} in {} segments, all reads right", log.len(), l.floor(), l.segments()); drop(l); std::fs::remove_dir_all(&d).unwrap();
+}
+/// The same group with one thing wrong about what it replaces. All of it has to be refused, and nothing written.
+fn wrong(l: &mut Lane, txs: &[Tx], r: &mut Rng) -> bool {
+    let mut t = txs.to_vec(); let at: Vec<(usize, usize)> = t.iter().enumerate().flat_map(|(i, x)| x.ops.iter().enumerate().filter(|o| o.1.old.is_some()).map(move |o| (i, o.0))).collect(); if at.is_empty() { return false; } let (i, j) = at[r.below(at.len() as u64) as usize]; let o = t[i].ops[j].old.as_mut().unwrap();
+    match r.below(4) { 0 if o.0 > 0 => o.0 -= 1, 1 if o.0 > 0 => { o.0 = 0; o.1.clear(); } 2 if !o.1.is_empty() => { let n = r.below(o.1.len() as u64) as usize; o.1[n] ^= 1; } 3 if !o.1.is_empty() => { o.1.pop(); } _ => { o.0 += 1; } }
+    let (n, b) = (l.lsn(), l.log_bytes()); let e = l.commit(&t, false).expect_err("a wrong old value was taken"); assert!(e.starts_with("lane: refused"), "{e}"); assert_eq!((l.lsn(), l.log_bytes(), l.view().lsn), (n, b, n), "something was written"); true
+}
+/// One by one: only the wrong ones are left out, and what builds on a refused one is refused too.
+#[test] fn refuse() { for (kind, inside) in [(Kind::L, false), (Kind::L, true), (Kind::R, false)] {
+    let d = std::path::PathBuf::from(std::env::var("WORK").unwrap()).join(format!("refuse-{}", std::process::id())); let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap(); let mut o = Opts::new(kind); o.full = true; o.inside = inside; o.rules = std::env::var("RULES").unwrap_or_default(); let mut l = Lane::open(&d, o.clone()).unwrap();
+    let tx = |k: &str, old: Option<(u64, &str)>, new: Option<&str>| Tx { tenant: 1, info: vec![], ops: vec![Op { ks: ROW, key: k.into(), old: old.map(|o| (o.0, o.1.into())), new: new.map(|n| n.into()) }] }; let get = |l: &Lane, k: &str| l.view().get(ROW, k.as_bytes(), |l, c| (l, String::from_utf8(c.to_vec()).unwrap())).unwrap();
+    assert_eq!(l.commit(&[tx("a", Some((0, "")), Some("a1")), tx("b", None, Some("b1"))], true).unwrap(), (1, 2)); let held = Lane::hold(&l.moments, &l.now);
+    let r = l.commit_each(&[tx("a", Some((2, "a1")), Some("x")), tx("a", Some((1, "a1")), Some("a2")), tx("a", Some((1, "a1")), Some("x")), tx("a", Some((3, "a2")), Some("a3")), tx("b", Some((2, "b0")), None), tx("b", Some((2, "b1")), None), tx("b", Some((2, "b1")), Some("x")), tx("b", Some((0, "")), Some("b2")), tx("c", Some((1, "c")), Some("x")), tx("c", Some((0, "")), Some("c1"))], true).unwrap();
+    assert_eq!(r.iter().map(|x| x.as_ref().ok().copied()).collect::<Vec<_>>(), [None, Some(3), None, Some(4), None, Some(5), None, Some(6), None, Some(7)]);
+    // twice the same key in one transaction: the second change is made on the first
+    let mut t = tx("a", Some((4, "a3")), Some("a4")); t.ops.extend(tx("a", Some((8, "a4")), Some("a5")).ops); let mut u = t.clone(); u.ops[1].old = Some((4, b"a3".to_vec())); assert!(l.commit(&[u], true).unwrap_err().starts_with("lane: refused")); assert_eq!(l.commit(&[t], true).unwrap(), (8, 8));
+    for bad in [Tx { tenant: 1, info: vec![], ops: vec![Op { ks: AT, key: b"k".to_vec(), old: None, new: None }] }, Tx { tenant: 1, info: vec![], ops: vec![Op { ks: ROW, key: vec![], old: None, new: None }] }, Tx { tenant: 1, info: vec![], ops: vec![Op { ks: ROW, key: PT.to_vec(), old: None, new: None }] }, Tx { tenant: 1, info: vec![0; 70_000], ops: vec![] }] { assert!(l.commit(&[bad], true).unwrap_err().starts_with("lane: refused")); } assert!(l.commit(&[], true).is_err());
+    let want = |l: &Lane| { assert_eq!(l.lsn(), 8); assert_eq!((get(l, "a"), get(l, "b"), get(l, "c")), (Some((8, "a5".into())), Some((6, "b2".into())), Some((7, "c1".into())))); }; want(&l);
+    let v = l.view(); for (k, w) in [("a", Some((1, b"a1".to_vec()))), ("b", Some((2, b"b1".to_vec()))), ("c", None)] { assert_eq!(v.get_at(held.lsn, ROW, k.as_bytes(), |l, c| (l, c.to_vec())).unwrap(), w); } drop((v, held)); drop(l); let l = Lane::open(&d, o).unwrap(); want(&l); drop(l); std::fs::remove_dir_all(&d).unwrap(); } }
+fn seed(d: u64) -> u64 { std::env::var("SEED").map_or(d, |x| x.parse().unwrap()) }
+#[test] fn f() { for s in seed(31)..seed(31) + 3 { go(Kind::L, s, steps(), 3, true, false); } }
+#[test] fn f2() { for s in seed(41)..seed(41) + 3 { go(Kind::L, s, steps(), 3, true, true); } }
+#[test] fn f2_inline() { for s in seed(51)..seed(51) + 2 { go(Kind::L, s, steps(), 0, true, true); } }
+fn steps() -> u64 { std::env::var("STEPS").map_or(4000, |x| x.parse().unwrap()) }
+#[test] fn l_inline() { for s in 1..4 { go(Kind::L, s, steps(), 0, false, false); } }
+#[test] fn l_threads() { let a = std::env::var("SEED").map_or(4, |x| x.parse().unwrap()); for s in a..a + 3 { go(Kind::L, s, steps(), 3, false, false); } }
+#[test] fn l_full() { go(Kind::L, seed(7), steps(), 3, true, false); }
+#[test] fn r() { for s in 1..4 { go(Kind::R, s, steps(), 0, false, false); } }
+#[test] fn r_full() { go(Kind::R, seed(8), steps(), 0, true, false); }
+/// Three readers keep views and one keeps an old moment while the writer moves amounts between accounts, flushes and compacts. Every view has to add up. RULES=G is the control.
+fn readers(kind: Kind, inside: bool, short: bool) {
+    use std::sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering::*}}; let d = std::path::PathBuf::from(std::env::var("WORK").unwrap()).join(format!("readers-{kind:?}-{inside}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap();
+    let mut o = Opts::new(kind); o.inside = inside; o.full = inside; o.threads = 3; o.seg_max = 60_000; o.every = 60_000; o.memtable = if short { 6_000 } else { 30_000 }; o.cache = 1 << 20; o.rules = std::env::var("RULES").unwrap_or_default(); let mut l = Lane::open(&d, o).unwrap(); let k = |i: u64| i.to_be_bytes().to_vec();
+    let n = 200u64; let mut a = vec![(1u64, 1000i64); n as usize]; l.commit(&[Tx { tenant: 0, info: vec![], ops: (0..n).map(|i| Op { ks: 0, key: k(i), old: None, new: Some(1000i64.to_le_bytes().to_vec()) }).collect() }], false).unwrap();
+    let (stop, checks) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU64::new(0))); let m = (!short).then(|| Lane::hold(&l.moments, &l.now));
+    std::thread::scope(|sc| { let mut hs = vec![]; for w in 0..4 { let (now, stop, checks, m) = (l.now.clone(), stop.clone(), checks.clone(), &m); hs.push(sc.spawn(move || { while !stop.load(Relaxed) { let v = now.lock().unwrap().clone(); if w == 3 && let Some(m) = m { let mut c = 0; v.range_at(m.lsn, 0, &k(0), &k(n), |_, l, x| { c += 1; assert_eq!((l, i64::from_le_bytes(x.try_into().unwrap())), (1, 1000), "old moment"); }).unwrap(); assert_eq!(c, n, "old moment"); checks.fetch_add(1, Relaxed); continue; }
+            for _ in 0..30 { let mut sum = 0; let mut c = 0; v.scan(0, &[], |_, l, x| { assert!(l <= v.lsn); sum += i64::from_le_bytes(x.try_into().unwrap()); c += 1; true }).unwrap(); assert_eq!((c, sum), (n, n as i64 * 1000), "view at {}", v.lsn); checks.fetch_add(1, Relaxed); if short { std::thread::sleep(std::time::Duration::from_millis(1 + w)); } else { std::thread::yield_now(); } } } })); }
+        let mut r = Rng(9); let t = std::time::Instant::now(); let mut lsn = 1; while t.elapsed().as_secs() < 8 && hs.iter().all(|h| !h.is_finished()) { let (x, y) = (r.below(n) as usize, r.below(n) as usize); if x == y { continue; } lsn += 1; let z = r.below(50) as i64; let mut ops = vec![]; for (i, d) in [(x, -z), (y, z)] { let old = a[i]; a[i] = (lsn, old.1 + d); ops.push(Op { ks: 0, key: k(i as u64), old: Some((old.0, old.1.to_le_bytes().to_vec())), new: Some(a[i].1.to_le_bytes().to_vec()) }); } l.commit(&[Tx { tenant: 0, info: vec![], ops }], false).unwrap(); }
+        stop.store(true, Relaxed); println!("{kind:?} inside {inside}: {lsn} transfers, {} checkpoints", l.checkpoints); for h in hs { h.join().unwrap(); } });
+    println!("{kind:?}: {} full reads added up", checks.load(Relaxed)); drop(m); drop(l); std::fs::remove_dir_all(&d).unwrap();
+}
+#[test] fn l_readers() { readers(Kind::L, false, false); }
+#[test] fn f2_readers() { readers(Kind::L, true, false); }
+/// Nobody stays for long here, so old versions get dropped all the time, right behind the readers.
+#[test] fn f2_short() { readers(Kind::L, true, true); }
+#[test] fn r_readers() { readers(Kind::R, false, false); }

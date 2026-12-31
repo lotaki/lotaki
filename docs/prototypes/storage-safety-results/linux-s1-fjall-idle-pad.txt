@@ -1,0 +1,208 @@
+# fjall DDDDDDDDDDDDDDDDfDDDDDDDDcDDfDDDDDDDDP crash acked 34 noted 34 last 35
+#   LANE: 16 bytes, 16 used
+#   g1/0.jnl: 8264 bytes, 8264 used
+#   g1/1.jnl: 67108864 bytes, 8192 used
+#   g1/2.jnl: 67108864 bytes, 16384 used
+#   g1/keyspaces/0/current: 25 bytes, 25 used
+#   g1/keyspaces/0/tables/6: 6398 bytes, 6398 used
+#   g1/keyspaces/0/v8: 345 bytes, 345 used
+#   g1/keyspaces/1/current: 25 bytes, 25 used
+#   g1/keyspaces/1/tables/2: 2313 bytes, 2313 used
+#   g1/keyspaces/1/tables/3: 1790 bytes, 1790 used
+#   g1/keyspaces/1/v3: 345 bytes, 345 used
+#   g1/keyspaces/1/v4: 382 bytes, 382 used
+#   g1/keyspaces/2/current: 25 bytes, 25 used
+#   g1/keyspaces/2/v0: 308 bytes, 308 used
+#   g1/keyspaces/3/current: 25 bytes, 25 used
+#   g1/keyspaces/3/v0: 308 bytes, 308 used
+#   g1/keyspaces/4/current: 25 bytes, 25 used
+#   g1/keyspaces/4/v0: 308 bytes, 308 used
+#   g1/keyspaces/5/current: 25 bytes, 25 used
+#   g1/keyspaces/5/v0: 308 bytes, 308 used
+#   g1/lock: 0 bytes, 0 used
+#   g1/version: 4 bytes, 4 used
+== fjall opts [j] crash: 104270 cases
+        3  (undamaged)                            right
+        1  LANE / block: random                   refused by our check
+        1  LANE / block: zeroed                   refused by our check
+        9  LANE / byte: 0x00                      refused by our check
+       16  LANE / byte: 0xFF                      refused by our check
+       16  LANE / byte: one bit                   refused by our check
+        1  journal, active / block: random        SILENT loss
+        1  journal, active / block: random        refused by our check
+        1  journal, active / block: random        refused by the engine
+        1  journal, active / block: random        right
+        7  journal, active / block: torn, end kept SILENT loss
+        7  journal, active / block: torn, end kept refused by our check
+        7  journal, active / block: torn, end kept refused by the engine
+        7  journal, active / block: torn, end kept right
+        7  journal, active / block: torn, start kept refused by our check
+       14  journal, active / block: torn, start kept refused by the engine
+        1  journal, active / block: zeroed        SILENT loss
+        1  journal, active / block: zeroed        refused by our check
+        1  journal, active / block: zeroed        refused by the engine
+        1  journal, active / block: zeroed        right
+        8  journal, active / byte: 0x00           SILENT wrong
+     1736  journal, active / byte: 0x00           refused by our check
+     8349  journal, active / byte: 0x00           refused by the engine
+       21  journal, active / byte: 0x00           right
+       62  journal, active / byte: 0xFF           SILENT wrong
+        2  journal, active / byte: 0xFF           engine panics
+        3  journal, active / byte: 0xFF           process aborts
+     4094  journal, active / byte: 0xFF           refused by our check
+     8436  journal, active / byte: 0xFF           refused by the engine
+      114  journal, active / byte: 0xFF           right
+       64  journal, active / byte: one bit        SILENT wrong
+     4096  journal, active / byte: one bit        refused by our check
+     8466  journal, active / byte: one bit        refused by the engine
+      116  journal, active / byte: one bit        right
+        5  journal, sealed / block: random        refused by our check
+       28  journal, sealed / block: torn, end kept refused by our check
+       23  journal, sealed / block: torn, start kept refused by our check
+        5  journal, sealed / block: zeroed        refused by our check
+       10  journal, sealed / byte: 0x00           SILENT wrong
+     5977  journal, sealed / byte: 0x00           refused by our check
+       15  journal, sealed / byte: 0x00           right
+      165  journal, sealed / byte: 0xFF           SILENT wrong
+        3  journal, sealed / byte: 0xFF           engine panics
+    13386  journal, sealed / byte: 0xFF           refused by our check
+      104  journal, sealed / byte: 0xFF           right
+      161  journal, sealed / byte: one bit        SILENT wrong
+    13400  journal, sealed / byte: one bit        refused by our check
+      111  journal, sealed / byte: one bit        right
+        4  table / block: random                  refused by the engine
+        2  table / block: torn, end kept          error on read
+       16  table / block: torn, end kept          refused by the engine
+       18  table / block: torn, start kept        refused by the engine
+        4  table / block: zeroed                  refused by the engine
+     1424  table / byte: 0x00                     error on read
+     6566  table / byte: 0x00                     refused by the engine
+        6  table / byte: 0x00                     right
+     1689  table / byte: 0xFF                     error on read
+        3  table / byte: 0xFF                     process aborts
+     8762  table / byte: 0xFF                     refused by the engine
+       27  table / byte: 0xFF                     right
+     1696  table / byte: one bit                  error on read
+        3  table / byte: one bit                  process aborts
+     8775  table / byte: one bit                  refused by the engine
+       27  table / byte: one bit                  right
+        1  version / block: random                refused by the engine
+        1  version / block: zeroed                refused by the engine
+        4  version / byte: 0x00                   refused by the engine
+        4  version / byte: 0xFF                   refused by the engine
+        4  version / byte: one bit                refused by the engine
+        6  version file / block: random           refused by the engine
+        1  version file / block: random           right
+        6  version file / block: zeroed           refused by the engine
+        1  version file / block: zeroed           right
+        1  version file / byte: 0x00              SILENT wrong
+        2  version file / byte: 0x00              engine panics
+        6  version file / byte: 0x00              process aborts
+        2  version file / byte: 0x00              refused by our check
+      863  version file / byte: 0x00              refused by the engine
+      265  version file / byte: 0x00              right
+       16  version file / byte: 0xFF              SILENT wrong
+        2  version file / byte: 0xFF              engine panics
+       28  version file / byte: 0xFF              process aborts
+     1773  version file / byte: 0xFF              refused by the engine
+      485  version file / byte: 0xFF              right
+       17  version file / byte: one bit           SILENT wrong
+        2  version file / byte: one bit           engine panics
+       24  version file / byte: one bit           process aborts
+        1  version file / byte: one bit           refused by our check
+     1770  version file / byte: one bit           refused by the engine
+      490  version file / byte: one bit           right
+        6  version pointer / block: random        refused by the engine
+        2  version pointer / block: zeroed        refused by the engine
+        4  version pointer / block: zeroed        right
+        2  version pointer / byte: 0x00           refused by the engine
+       96  version pointer / byte: 0x00           right
+       48  version pointer / byte: 0xFF           refused by the engine
+      102  version pointer / byte: 0xFF           right
+       48  version pointer / byte: one bit        refused by the engine
+      102  version pointer / byte: one bit        right
+    e.g. [journal, sealed / byte: one bit] SILENT wrong: g1/0.jnl byte 6 0x0->0x40 -> matches no moment; against 34 wrong: ["get row 1", "range rows", "rows through index a", "rows through index b", "range commit", "get commit 35"] (0 reads fail) @0
+    e.g. [journal, sealed / byte: 0xFF] SILENT wrong: g1/0.jnl byte 5 0x0->0xff -> matches no moment; against 34 wrong: ["get row 1", "range rows", "rows through index a", "rows through index b", "range commit", "get commit 35"] (0 reads fail) @0
+    e.g. [journal, sealed / byte: 0xFF] SILENT wrong: g1/0.jnl byte 6 0x0->0xff -> matches no moment; against 34 wrong: ["get row 1", "range rows", "rows through index a", "rows through index b", "range commit", "get commit 35"] (0 reads fail) @0
+    e.g. [journal, sealed / byte: one bit] SILENT wrong: g1/0.jnl byte 7 0x0->0x80 -> matches no moment; against 34 wrong: ["get row 1", "range rows", "rows through index a", "rows through index b", "range commit", "get commit 35"] (0 reads fail) @0
+    e.g. [journal, sealed / byte: 0x00] SILENT wrong: g1/0.jnl byte 2145 0x4->0x0 -> matches no moment; against 34 wrong: ["rows through index d", "range commit", "get commit 35", "get meta"] (0 reads fail) @0
+    e.g. [journal, sealed / byte: 0x00] SILENT wrong: g1/0.jnl byte 7078 0xe->0x0 -> matches no moment; against 34 wrong: ["rows through index b", "range commit", "get commit 35", "get meta"] (0 reads fail) @0
+    e.g. [journal, active / byte: 0x00] SILENT wrong: g1/2.jnl byte 5 0x1e->0x0 -> matches no moment; against 34 wrong: ["get row 20", "get row 21", "range rows", "rows through index a", "rows through index c", "rows through index d"] (0 reads fail) @0
+    e.g. [journal, active / byte: one bit] SILENT wrong: g1/2.jnl byte 5 0x1e->0x3e -> matches no moment; against 34 wrong: ["range commit", "get commit 35", "get meta"] (0 reads fail) @0
+    e.g. [journal, active / byte: 0xFF] SILENT wrong: g1/2.jnl byte 5 0x1e->0xff -> matches no moment; against 34 wrong: ["range commit", "get commit 35", "get meta"] (0 reads fail) @0
+    e.g. [journal, active / byte: 0xFF] SILENT wrong: g1/2.jnl byte 6 0x0->0xff -> matches no moment; against 34 wrong: ["range commit", "get commit 35", "get meta"] (0 reads fail) @0
+    e.g. [journal, active / byte: one bit] SILENT wrong: g1/2.jnl byte 7 0x0->0x80 -> matches no moment; against 34 wrong: ["range commit", "get commit 35", "get meta"] (0 reads fail) @0
+    e.g. [journal, active / byte: 0x00] SILENT wrong: g1/2.jnl byte 1104 0x20->0x0 -> matches no moment; against 34 wrong: ["get row 5", "get row 18", "range rows", "range rows 5..15", "rows through index a", "range commit"] (0 reads fail) @0
+    e.g. [journal, active / block: zeroed] SILENT loss: g1/2.jnl block 1 bytes 4096..8192 -> reads as LSN 33, 34 was saved (0 reads fail) @33
+    e.g. [journal, active / block: random] SILENT loss: g1/2.jnl block 1 bytes 4096..8192 -> reads as LSN 33, 34 was saved (0 reads fail) @33
+    e.g. [journal, active / block: torn, end kept] SILENT loss: g1/2.jnl block 1 bytes 4096..4608 -> reads as LSN 33, 34 was saved (0 reads fail) @33
+    e.g. [journal, active / block: torn, end kept] SILENT loss: g1/2.jnl block 1 bytes 4096..5632 -> reads as LSN 33, 34 was saved (0 reads fail) @33
+    e.g. [version file / byte: one bit] SILENT wrong: g1/keyspaces/1/v4 byte 10 0x7->0x3 -> matches no moment; against 34 wrong: ["get row 9", "get row 11", "get row 22", "get row 23", "range rows", "range rows 5..15"] (0 reads fail) @0
+    e.g. [version file / byte: one bit] SILENT wrong: g1/keyspaces/1/v4 byte 41 0x0->0x2 -> matches no moment; against 34 wrong: ["get row 20", "get row 21", "range rows", "rows through index a", "range commit", "get commit 35"] (0 reads fail) @0
+    e.g. [version file / byte: 0xFF] SILENT wrong: g1/keyspaces/1/v4 byte 42 0x0->0xff -> matches no moment; against 34 wrong: ["get row 0", "get row 5", "get row 6", "get row 7", "get row 10", "get row 12"] (0 reads fail) @0
+    e.g. [version file / byte: 0xFF] SILENT wrong: g1/keyspaces/1/v4 byte 41 0x0->0xff -> matches no moment; against 34 wrong: ["get row 0", "get row 5", "get row 6", "get row 7", "get row 10", "get row 12"] (0 reads fail) @0
+    e.g. [version file / byte: 0x00] SILENT wrong: g1/keyspaces/1/v4 byte 54 0x1->0x0 -> matches no moment; against 34 wrong: ["get row 9", "get row 11", "get row 22", "get row 23", "range rows", "range rows 5..15"] (0 reads fail) @0
+== fjall opts [dstm] crash: 104270 cases
+        3  (undamaged)                            right
+        1  LANE / block: random                   refused by our check
+        1  LANE / block: zeroed                   refused by our check
+        9  LANE / byte: 0x00                      refused by our check
+       16  LANE / byte: 0xFF                      refused by our check
+       16  LANE / byte: one bit                   refused by our check
+        2  journal, active / block: random        refused by our check
+        2  journal, active / block: random        right
+       14  journal, active / block: torn, end kept refused by our check
+       14  journal, active / block: torn, end kept right
+        7  journal, active / block: torn, start kept refused by our check
+       14  journal, active / block: torn, start kept right
+        2  journal, active / block: zeroed        refused by our check
+        2  journal, active / block: zeroed        right
+     1745  journal, active / byte: 0x00           refused by our check
+     8369  journal, active / byte: 0x00           right
+     4162  journal, active / byte: 0xFF           refused by our check
+     8549  journal, active / byte: 0xFF           right
+     4165  journal, active / byte: one bit        refused by our check
+     8577  journal, active / byte: one bit        right
+        5  journal, sealed / block: random        refused by our check
+       28  journal, sealed / block: torn, end kept refused by our check
+       23  journal, sealed / block: torn, start kept refused by our check
+        5  journal, sealed / block: zeroed        refused by our check
+     6002  journal, sealed / byte: 0x00           refused by our check
+    13658  journal, sealed / byte: 0xFF           refused by our check
+    13672  journal, sealed / byte: one bit        refused by our check
+        4  table / block: random                  refused by the engine
+        2  table / block: torn, end kept          error on read
+       16  table / block: torn, end kept          refused by the engine
+       18  table / block: torn, start kept        refused by the engine
+        4  table / block: zeroed                  refused by the engine
+     1424  table / byte: 0x00                     error on read
+     6566  table / byte: 0x00                     refused by the engine
+        6  table / byte: 0x00                     right
+     1689  table / byte: 0xFF                     error on read
+        3  table / byte: 0xFF                     process aborts
+     8762  table / byte: 0xFF                     refused by the engine
+       27  table / byte: 0xFF                     right
+     1696  table / byte: one bit                  error on read
+        3  table / byte: one bit                  process aborts
+     8775  table / byte: one bit                  refused by the engine
+       27  table / byte: one bit                  right
+        1  version / block: random                refused by the engine
+        1  version / block: zeroed                refused by the engine
+        4  version / byte: 0x00                   refused by the engine
+        4  version / byte: 0xFF                   refused by the engine
+        4  version / byte: one bit                refused by the engine
+        6  version file / block: random           refused by our check
+        1  version file / block: random           right
+        6  version file / block: zeroed           refused by our check
+        1  version file / block: zeroed           right
+      968  version file / byte: 0x00              refused by our check
+      171  version file / byte: 0x00              right
+     1959  version file / byte: 0xFF              refused by our check
+      345  version file / byte: 0xFF              right
+     1959  version file / byte: one bit           refused by our check
+      345  version file / byte: one bit           right
+        6  version pointer / block: random        refused by our check
+        6  version pointer / block: zeroed        refused by our check
+       98  version pointer / byte: 0x00           refused by our check
+      150  version pointer / byte: 0xFF           refused by our check
+      150  version pointer / byte: one bit        refused by our check

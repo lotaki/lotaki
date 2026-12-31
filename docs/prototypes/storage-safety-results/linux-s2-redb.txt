@@ -1,0 +1,36 @@
+Ok(()) lsn 40 kinds DDSDSDDDDSDDDDDDSSSDDDSDDDDDDDSSDDDDDIDD
+replay /w/rec-r/log: 676 records {"create": 2, "flush fdatasync": 81, "flush fsync": 1, "flush fsync (folder)": 3, "mark": 81, "mkdir": 1, "rename": 1, "truncate": 4, "write": 502}: IDENTICAL
+  676 cut points
+== power cuts, redb [-] any : 11220 cases
+     1691  after a save / any subset, torn at 4 KB right
+     3221  after a save / any subset, torn at 512 right
+     1670  after a save / any subset, whole writes right
+      475  after a save / everything arrives      right
+       70  after a save / nothing unflushed arrives right
+      378  after a save / one arrives             right
+     3534  after a save / one is missing          right
+       19  before the first save / any subset, torn at 4 KB right
+       47  before the first save / any subset, torn at 512 right
+       17  before the first save / any subset, whole writes right
+       34  before the first save / everything arrives right
+        2  before the first save / nothing unflushed arrives right
+        7  before the first save / one arrives    right
+       55  before the first save / one is missing right
+  676 cut points
+== power cuts, redb [i] any : 11220 cases
+     1691  after a save / any subset, torn at 4 KB right
+     3221  after a save / any subset, torn at 512 right
+     1670  after a save / any subset, whole writes right
+      475  after a save / everything arrives      right
+       70  after a save / nothing unflushed arrives right
+      378  after a save / one arrives             right
+     3534  after a save / one is missing          right
+       19  before the first save / any subset, torn at 4 KB right
+       47  before the first save / any subset, torn at 512 right
+       17  before the first save / any subset, whole writes right
+       34  before the first save / everything arrives right
+        2  before the first save / nothing unflushed arrives right
+        7  before the first save / one arrives    right
+       55  before the first save / one is missing right
+== double power cuts: 20 crashed databases, 1148 cut points
+  4941  right

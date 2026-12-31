@@ -1,0 +1,85 @@
+# redb DDDDDDDDDDDDDDDDDDDDDDDD crash acked 24 noted 23 last 24
+#   LANE: 16 bytes, 16 used
+#   g1/db.redb: 143360 bytes, 143360 used
+== redb opts [] crash: 42527 cases
+        3  (undamaged)                            right
+        1  LANE / block: random                   refused by our check
+        1  LANE / block: zeroed                   refused by our check
+        2  LANE / byte: 0x00                      refused by our check
+        3  LANE / byte: 0xFF                      refused by our check
+        3  LANE / byte: one bit                   refused by our check
+        9  redb file / block: random              lost, not yet recorded as flushed
+        1  redb file / block: random              refused by the engine
+       25  redb file / block: random              right
+       63  redb file / block: torn, end kept      lost, not yet recorded as flushed
+        7  redb file / block: torn, end kept      refused by the engine
+       91  redb file / block: torn, end kept      right
+       11  redb file / block: torn, start kept    lost, not yet recorded as flushed
+       14  redb file / block: torn, start kept    right
+        9  redb file / block: zeroed              lost, not yet recorded as flushed
+        1  redb file / block: zeroed              refused by the engine
+       13  redb file / block: zeroed              right
+      556  redb file / byte: 0x00                 lost, not yet recorded as flushed
+        2  redb file / byte: 0x00                 refused by the engine
+      753  redb file / byte: 0x00                 right
+     1782  redb file / byte: 0xFF                 lost, not yet recorded as flushed
+        4  redb file / byte: 0xFF                 refused by the engine
+    18693  redb file / byte: 0xFF                 right
+     1782  redb file / byte: one bit              lost, not yet recorded as flushed
+        4  redb file / byte: one bit              refused by the engine
+    18694  redb file / byte: one bit              right
+    e.g. [redb file / byte: 0xFF] lost, not yet recorded as flushed: g1/db.redb byte 70 0x0->0xff -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / byte: one bit] lost, not yet recorded as flushed: g1/db.redb byte 70 0x0->0x4 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / byte: 0xFF] lost, not yet recorded as flushed: g1/db.redb byte 77 0x0->0xff -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / byte: one bit] lost, not yet recorded as flushed: g1/db.redb byte 84 0x30->0x20 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / byte: 0x00] lost, not yet recorded as flushed: g1/db.redb byte 91 0x1f->0x0 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / byte: 0x00] lost, not yet recorded as flushed: g1/db.redb byte 84 0x30->0x0 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / block: random] lost, not yet recorded as flushed: g1/db.redb block 2 bytes 8192..12288 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / block: torn, end kept] lost, not yet recorded as flushed: g1/db.redb block 2 bytes 8192..8704 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / block: torn, end kept] lost, not yet recorded as flushed: g1/db.redb block 2 bytes 8192..9216 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / block: zeroed] lost, not yet recorded as flushed: g1/db.redb block 2 bytes 8192..12288 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / block: random] lost, not yet recorded as flushed: g1/db.redb block 3 bytes 12288..16384 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / block: torn, start kept] lost, not yet recorded as flushed: g1/db.redb block 3 bytes 13312..16384 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / block: zeroed] lost, not yet recorded as flushed: g1/db.redb block 3 bytes 12288..16384 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / block: torn, start kept] lost, not yet recorded as flushed: g1/db.redb block 3 bytes 12800..16384 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+== redb opts [i] crash: 42527 cases
+        3  (undamaged)                            right
+        1  LANE / block: random                   refused by our check
+        1  LANE / block: zeroed                   refused by our check
+        2  LANE / byte: 0x00                      refused by our check
+        3  LANE / byte: 0xFF                      refused by our check
+        3  LANE / byte: one bit                   refused by our check
+        9  redb file / block: random              lost, not yet recorded as flushed
+        1  redb file / block: random              refused by the engine
+       25  redb file / block: random              right
+       63  redb file / block: torn, end kept      lost, not yet recorded as flushed
+        7  redb file / block: torn, end kept      refused by the engine
+       91  redb file / block: torn, end kept      right
+       11  redb file / block: torn, start kept    lost, not yet recorded as flushed
+       14  redb file / block: torn, start kept    right
+        9  redb file / block: zeroed              lost, not yet recorded as flushed
+        1  redb file / block: zeroed              refused by the engine
+       13  redb file / block: zeroed              right
+      556  redb file / byte: 0x00                 lost, not yet recorded as flushed
+        2  redb file / byte: 0x00                 refused by the engine
+      753  redb file / byte: 0x00                 right
+     1782  redb file / byte: 0xFF                 lost, not yet recorded as flushed
+        4  redb file / byte: 0xFF                 refused by the engine
+    18693  redb file / byte: 0xFF                 right
+     1782  redb file / byte: one bit              lost, not yet recorded as flushed
+        4  redb file / byte: one bit              refused by the engine
+    18694  redb file / byte: one bit              right
+    e.g. [redb file / byte: one bit] lost, not yet recorded as flushed: g1/db.redb byte 70 0x0->0x4 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / byte: 0xFF] lost, not yet recorded as flushed: g1/db.redb byte 70 0x0->0xff -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / byte: one bit] lost, not yet recorded as flushed: g1/db.redb byte 77 0x0->0x8 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / byte: 0x00] lost, not yet recorded as flushed: g1/db.redb byte 84 0x30->0x0 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / byte: 0xFF] lost, not yet recorded as flushed: g1/db.redb byte 77 0x0->0xff -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / byte: 0x00] lost, not yet recorded as flushed: g1/db.redb byte 91 0x1f->0x0 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / block: zeroed] lost, not yet recorded as flushed: g1/db.redb block 2 bytes 8192..12288 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / block: random] lost, not yet recorded as flushed: g1/db.redb block 2 bytes 8192..12288 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / block: torn, end kept] lost, not yet recorded as flushed: g1/db.redb block 2 bytes 8192..8704 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / block: torn, end kept] lost, not yet recorded as flushed: g1/db.redb block 2 bytes 8192..9216 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / block: zeroed] lost, not yet recorded as flushed: g1/db.redb block 3 bytes 12288..16384 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / block: torn, start kept] lost, not yet recorded as flushed: g1/db.redb block 3 bytes 12800..16384 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / block: random] lost, not yet recorded as flushed: g1/db.redb block 3 bytes 12288..16384 -> reads as LSN 23, 24 was saved (0 reads fail) @23
+    e.g. [redb file / block: torn, start kept] lost, not yet recorded as flushed: g1/db.redb block 3 bytes 13312..16384 -> reads as LSN 23, 24 was saved (0 reads fail) @23

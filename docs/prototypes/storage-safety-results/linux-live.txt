@@ -1,0 +1,17 @@
+== damage while open, fjall [dstm]
+     6739  table        error on read
+    13365  table        right
+thread caused non-unwinding panic. aborting.
+thread caused non-unwinding panic. aborting.
+thread caused non-unwinding panic. aborting.
+thread caused non-unwinding panic. aborting.
+== damage while open, redb [i]
+     1528  redb file    SILENT wrong
+      850  redb file    engine panics
+     6278  redb file    error on read
+        4  redb file    process aborts
+   134700  redb file    right
+    e.g. g1/db.redb byte 12292: matches no moment; against 34 wrong: ["range log"] (0 reads fail)
+    e.g. g1/db.redb byte 12300: matches no moment; against 34 wrong: ["range log"] (0 reads fail)
+    e.g. g1/db.redb byte 12756: matches no moment; against 34 wrong: ["range log"] (0 reads fail)
+    e.g. g1/db.redb byte 12757: matches no moment; against 34 wrong: ["range log"] (0 reads fail)

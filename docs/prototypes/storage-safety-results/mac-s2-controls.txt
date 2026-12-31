@@ -1,0 +1,211 @@
+## CONTROL: disk saves don't flush
+Ok(()) lsn 27 kinds DDSDSDDDDSDDDDDDSSSDDDSDDDD
+replay /private/tmp/claude-501/s/611062688535/scratchpad/proto/storage-safety/tmp/rec-u/log: 1048 records {"create": 108, "flush F_FULLFSYNC": 148, "flush F_FULLFSYNC (folder)": 112, "mark": 55, "mkdir": 28, "rename": 30, "rmdir": 14, "truncate": 6, "unlink": 58, "write": 489}: IDENTICAL
+  1048 cut points
+== power cuts, fjall [dstm] any : 1838 cases
+       13  after a save / any subset, torn at 4 KB SILENT loss
+        8  after a save / any subset, torn at 4 KB refused by our check
+       82  after a save / any subset, torn at 4 KB right
+       10  after a save / any subset, torn at 512 SILENT loss
+       17  after a save / any subset, torn at 512 refused by our check
+       84  after a save / any subset, torn at 512 right
+        8  after a save / any subset, whole writes SILENT loss
+        8  after a save / any subset, whole writes refused by our check
+       91  after a save / any subset, whole writes right
+       74  after a save / everything arrives      right
+        6  after a save / nothing unflushed arrives SILENT loss
+        5  after a save / nothing unflushed arrives right
+       67  after a save / one arrives             SILENT loss
+        7  after a save / one arrives             refused by our check
+      121  after a save / one arrives             right
+        8  after a save / one is missing          SILENT loss
+       10  after a save / one is missing          refused by our check
+      535  after a save / one is missing          right
+       27  before the first save / any subset, torn at 4 KB right
+       27  before the first save / any subset, torn at 512 right
+       25  before the first save / any subset, whole writes right
+       78  before the first save / everything arrives right
+        1  before the first save / nothing unflushed arrives right
+        1  before the first save / one arrives    right
+      525  before the first save / one is missing right
+    e.g. [after a save / any subset, whole writes] SILENT loss: record 529 (op 1 g1/0.jnl 0), saved 1, started 2 -> reads as LSN 0, 1 was saved (0 reads fail) @0
+    e.g. [after a save / one is missing] refused by our check: record 530 (op 1 g1/0.jnl 2510), saved 1, started 2 -> lane: opened at 0, but 1 was saved @0
+    e.g. [after a save / one arrives] SILENT loss: record 531 (op 1 g1/0.jnl 2510), saved 2, started 2 -> reads as LSN 0, 2 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, torn at 4 KB] refused by our check: record 531 (op 1 g1/0.jnl 2510), saved 2, started 2 -> lane: opened at 0, but 1 was saved @0
+    e.g. [after a save / any subset, torn at 4 KB] SILENT loss: record 532 (op 1 g1/0.jnl 2510), saved 2, started 3 -> reads as LSN 1, 2 was saved (0 reads fail) @1
+    e.g. [after a save / one arrives] SILENT loss: record 532 (op 1 g1/0.jnl 2510), saved 2, started 3 -> reads as LSN 0, 2 was saved (0 reads fail) @0
+    e.g. [after a save / nothing unflushed arrives] SILENT loss: record 535 (op 1 g1/0.jnl 9265), saved 2, started 4 -> reads as LSN 0, 2 was saved (0 reads fail) @0
+    e.g. [after a save / one is missing] refused by our check: record 535 (op 1 g1/0.jnl 9265), saved 2, started 4 -> lane: opened at 0, but 2 was saved @0
+    e.g. [after a save / any subset, whole writes] refused by our check: record 535 (op 1 g1/0.jnl 9265), saved 2, started 4 -> lane: opened at 0, but 2 was saved @0
+    e.g. [after a save / any subset, whole writes] SILENT loss: record 536 (op 1 g1/0.jnl 9850), saved 2, started 4 -> reads as LSN 0, 2 was saved (0 reads fail) @0
+    e.g. [after a save / one arrives] refused by our check: record 537 (op 1 g1/0.jnl 9850), saved 4, started 4 -> lane: opened at 0, but 2 was saved @0
+    e.g. [after a save / any subset, whole writes] refused by our check: record 537 (op 1 g1/0.jnl 9850), saved 4, started 4 -> lane: opened at 0, but 2 was saved @0
+    e.g. [after a save / any subset, torn at 4 KB] refused by our check: record 539 (op 1 g1/0.jnl 12032), saved 4, started 5 -> lane: journal damaged after 1, 2 was saved @0
+    e.g. [after a save / any subset, torn at 512] SILENT loss: record 542 (op 1 g1/0.jnl 17010), saved 4, started 6 -> reads as LSN 0, 4 was saved (0 reads fail) @0
+    e.g. [after a save / one is missing] SILENT loss: record 544 (op 1 g1/0.jnl 22143), saved 6, started 6 -> reads as LSN 4, 6 was saved (0 reads fail) @4
+    e.g. [after a save / any subset, torn at 512] SILENT loss: record 601 (op 1 g1/1.jnl 0), saved 7, started 8 -> reads as LSN 6, 7 was saved (0 reads fail) @6
+    e.g. [after a save / one is missing] SILENT loss: record 603 (op 1 g1/1.jnl 304), saved 8, started 8 -> reads as LSN 7, 8 was saved (0 reads fail) @7
+    e.g. [after a save / any subset, torn at 4 KB] SILENT loss: record 605 (op 1 g1/1.jnl 696), saved 8, started 9 -> reads as LSN 6, 8 was saved (0 reads fail) @6
+    e.g. [after a save / any subset, torn at 512] refused by our check: record 610 (op 1 g1/1.jnl 1068), saved 9, started 11 -> lane: journal damaged after 6, 9 was saved @0
+    e.g. [after a save / any subset, torn at 512] refused by our check: record 611 (op 1 g1/1.jnl 5579), saved 9, started 11 -> lane: journal damaged after 7, 9 was saved @0
+    e.g. [after a save / one arrives] refused by our check: record 611 (op 1 g1/1.jnl 5579), saved 9, started 11 -> lane: journal damaged after 6, 8 was saved @0
+    e.g. [after a save / nothing unflushed arrives] SILENT loss: record 674 (op 1 g1/2.jnl 5899), saved 13, started 13 -> reads as LSN 11, 13 was saved (0 reads fail) @11
+Ok(()) lsn 40 kinds DDSDSDDDDSDDDDDDSSSDDDSDDDDDDDSSDDDDDIDD
+replay /private/tmp/claude-501/s/611062688535/scratchpad/proto/storage-safety/tmp/rec-v/log: 169 records {"create": 2, "flush F_FULLFSYNC": 20, "flush F_FULLFSYNC (folder)": 3, "mark": 81, "mkdir": 1, "rename": 1, "truncate": 4, "write": 57}: IDENTICAL
+  169 cut points
+== power cuts, redb [i] any : 175 cases
+        1  after a save / any subset, torn at 4 KB SILENT loss
+        7  after a save / any subset, torn at 512 SILENT loss
+        1  after a save / any subset, whole writes SILENT loss
+       13  after a save / everything arrives      SILENT loss
+        1  after a save / everything arrives      right
+       13  after a save / nothing unflushed arrives SILENT loss
+       11  after a save / one arrives             SILENT loss
+      119  after a save / one is missing          SILENT loss
+        5  before the first save / everything arrives right
+        4  before the first save / one is missing right
+    e.g. [after a save / nothing unflushed arrives] SILENT loss: record 60 (op 3 g1/db.redb 0), saved 7, started 7 -> reads as LSN 0, 7 was saved (0 reads fail) @0
+    e.g. [after a save / everything arrives] SILENT loss: record 46 (op 2 g1/db.redb 143360), saved 1, started 2 -> reads as LSN 0, 1 was saved (0 reads fail) @0
+    e.g. [after a save / nothing unflushed arrives] SILENT loss: record 54 (op 3 g1/db.redb 0), saved 4, started 4 -> reads as LSN 0, 4 was saved (0 reads fail) @0
+    e.g. [after a save / everything arrives] SILENT loss: record 127 (op 1 g1/db.redb 0), saved 40, started 40 -> reads as LSN 0, 40 was saved (0 reads fail) @0
+    e.g. [after a save / one is missing] SILENT loss: record 129 (op 1 g1/db.redb 122880), saved 40, started 40 -> reads as LSN 0, 40 was saved (0 reads fail) @0
+    e.g. [after a save / one is missing] SILENT loss: record 131 (op 1 g1/db.redb 139264), saved 40, started 40 -> reads as LSN 0, 40 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, torn at 4 KB] SILENT loss: record 132 (op 1 g1/db.redb 94208), saved 40, started 40 -> reads as LSN 0, 40 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, torn at 512] SILENT loss: record 131 (op 1 g1/db.redb 139264), saved 40, started 40 -> reads as LSN 0, 40 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, torn at 512] SILENT loss: record 133 (op 1 g1/db.redb 155648), saved 40, started 40 -> reads as LSN 0, 40 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, whole writes] SILENT loss: record 134 (op 1 g1/db.redb 49152), saved 40, started 40 -> reads as LSN 0, 40 was saved (0 reads fail) @0
+    e.g. [after a save / one arrives] SILENT loss: record 136 (op 1 g1/db.redb 172032), saved 40, started 40 -> reads as LSN 0, 40 was saved (0 reads fail) @0
+    e.g. [after a save / one arrives] SILENT loss: record 137 (op 1 g1/db.redb 4096), saved 40, started 40 -> reads as LSN 0, 40 was saved (0 reads fail) @0
+## CONTROL: every flush of a sound recording ignored
+  1068 cut points
+== power cuts, fjall [dstm] any 3: 3414 cases
+       28  after a save / any subset, torn at 4 KB SILENT loss
+       26  after a save / any subset, torn at 4 KB refused by our check
+       11  after a save / any subset, torn at 4 KB refused by the engine
+       42  after a save / any subset, torn at 512 SILENT loss
+       38  after a save / any subset, torn at 512 refused by our check
+        5  after a save / any subset, torn at 512 refused by the engine
+       36  after a save / any subset, whole writes SILENT loss
+       26  after a save / any subset, whole writes refused by our check
+        6  after a save / any subset, whole writes refused by the engine
+       79  after a save / everything arrives      right
+       12  after a save / nothing unflushed arrives SILENT loss
+        8  after a save / one arrives             SILENT loss
+        1  after a save / one arrives             refused by our check
+       15  after a save / one is missing          SILENT loss
+       16  after a save / one is missing          SILENT wrong
+       58  after a save / one is missing          error on read
+      356  after a save / one is missing          refused by our check
+      183  after a save / one is missing          refused by the engine
+      323  after a save / one is missing          right
+       35  before the first save / any subset, torn at 4 KB right
+        1  before the first save / any subset, torn at 512 refused by the engine
+       26  before the first save / any subset, torn at 512 right
+        3  before the first save / any subset, whole writes refused by our check
+       36  before the first save / any subset, whole writes right
+       61  before the first save / everything arrives right
+        1  before the first save / one arrives    right
+        7  before the first save / one is missing refused by our check
+        3  before the first save / one is missing refused by the engine
+     1972  before the first save / one is missing right
+    e.g. [before the first save / one is missing] refused by the engine: record 514 (op 6 LANE.tmp 0), saved 0, started 0 -> fjall: FjallError: InvalidVersion(None) @0
+    e.g. [before the first save / any subset, whole writes] refused by our check: record 515 (op 3  1), saved 0, started 0 -> lane: LANE file damaged @0
+    e.g. [before the first save / one is missing] refused by our check: record 516 (op 3 g1/0.jnl 0), saved 0, started 0 -> lane: version file damaged @0
+    e.g. [before the first save / one is missing] refused by our check: record 517 (op 7 g1/keyspaces/0/v6 0), saved 0, started 0 -> lane: version file is gone @0
+    e.g. [before the first save / any subset, whole writes] refused by our check: record 518 (op 7 g1/keyspaces/0/v1 0), saved 0, started 0 -> lane: files are gone @0
+    e.g. [before the first save / one is missing] refused by the engine: record 521 (op 7 g1/keyspaces/0/v2 0), saved 0, started 0 -> fjall: FjallError: Storage(Unrecoverable) @0
+    e.g. [before the first save / any subset, torn at 512] refused by the engine: record 520 (op 7 g1/keyspaces/0/v7 0), saved 0, started 0 -> No such file or directory (os error 2) @0
+    e.g. [after a save / any subset, torn at 512] refused by our check: record 530 (op 3 g1/0.jnl 0), saved 1, started 2 -> lane: LANE file damaged @0
+    e.g. [after a save / one is missing] refused by our check: record 531 (op 1 g1/0.jnl 2510), saved 1, started 2 -> lane: 0 has no version file @0
+    e.g. [after a save / any subset, whole writes] refused by the engine: record 531 (op 1 g1/0.jnl 2510), saved 1, started 2 -> No such file or directory (os error 2) @0
+    e.g. [after a save / any subset, whole writes] SILENT loss: record 529 (op 3 g1/0.jnl 0), saved 1, started 1 -> reads as LSN 0, 1 was saved (0 reads fail) @0
+    e.g. [after a save / one arrives] SILENT loss: record 532 (op 3 g1/0.jnl 0), saved 1, started 2 -> reads as LSN 0, 1 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, whole writes] refused by the engine: record 534 (op 3 g1/0.jnl 0), saved 2, started 3 -> No such file or directory (os error 2) @0
+    e.g. [after a save / one is missing] refused by the engine: record 535 (op 1 g1/0.jnl 9265), saved 2, started 3 -> fjall: FjallError: Storage(Io(Os { code: 22, kind: InvalidInput, message: "Invalid argument" })) @0
+    e.g. [after a save / nothing unflushed arrives] SILENT loss: record 533 (op 3 g1/0.jnl 0), saved 2, started 2 -> reads as LSN 0, 2 was saved (0 reads fail) @0
+    e.g. [after a save / one is missing] refused by our check: record 535 (op 1 g1/0.jnl 9265), saved 2, started 3 -> lane: version file damaged @0
+    e.g. [after a save / one arrives] refused by our check: record 537 (op 1 g1/0.jnl 9265), saved 2, started 4 -> lane: LANE file damaged @0
+    e.g. [after a save / any subset, torn at 512] refused by our check: record 535 (op 1 g1/0.jnl 9265), saved 2, started 3 -> lane: LANE file damaged @0
+    e.g. [after a save / any subset, torn at 512] SILENT loss: record 533 (op 3 g1/0.jnl 0), saved 2, started 2 -> reads as LSN 0, 2 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, whole writes] SILENT loss: record 536 (op 1 g1/0.jnl 9265), saved 2, started 3 -> reads as LSN 0, 2 was saved (0 reads fail) @0
+    e.g. [after a save / one is missing] refused by the engine: record 542 (op 1 g1/0.jnl 12032), saved 4, started 5 -> fjall: FjallError: Storage(Unrecoverable) @0
+    e.g. [after a save / nothing unflushed arrives] SILENT loss: record 540 (op 3 g1/0.jnl 0), saved 4, started 4 -> reads as LSN 0, 4 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, torn at 512] SILENT loss: record 541 (op 3 g1/0.jnl 0), saved 4, started 5 -> reads as LSN 0, 4 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, whole writes] refused by our check: record 551 (op 2 g1/1.jnl 67108864), saved 6, started 6 -> lane: LANE file damaged @0
+    e.g. [after a save / any subset, torn at 4 KB] refused by our check: record 552 (op 3 g1/1.jnl 0), saved 6, started 6 -> lane: LANE file damaged @0
+    e.g. [after a save / any subset, torn at 4 KB] SILENT loss: record 558 (op 1 g1/keyspaces/1/tables/1 24828), saved 6, started 6 -> reads as LSN 0, 6 was saved (0 reads fail) @0
+    e.g. [after a save / one is missing] SILENT loss: record 569 (op 1 g1/keyspaces/1/v1 9), saved 6, started 6 -> reads as LSN 5, 6 was saved (0 reads fail) @5
+    e.g. [after a save / one is missing] SILENT loss: record 570 (op 1 g1/keyspaces/1/v1 10), saved 6, started 6 -> reads as LSN 5, 6 was saved (0 reads fail) @5
+    e.g. [after a save / any subset, torn at 4 KB] SILENT loss: record 571 (op 1 g1/keyspaces/1/v1 55), saved 6, started 6 -> reads as LSN 0, 6 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, torn at 4 KB] refused by our check: record 580 (op 6 g1/keyspaces/1/.tmpgy82YD 0), saved 6, started 6 -> lane: LANE file damaged @0
+    e.g. [after a save / one is missing] error on read: record 593 (op 1 g1/keyspaces/1/v2 307), saved 6, started 6 -> get row 1: FjallError: Storage(InvalidHeader("Block")) @6
+    e.g. [after a save / any subset, whole writes] refused by our check: record 602 (op 3 g1/keyspaces/1 1), saved 6, started 7 -> lane: files are gone @0
+    e.g. [after a save / one is missing] error on read: record 604 (op 3 g1/1.jnl 0), saved 6, started 7 -> get row 1: FjallError: Storage(InvalidHeader("Block")) @7
+    e.g. [after a save / one arrives] SILENT loss: record 603 (op 1 g1/1.jnl 0), saved 6, started 7 -> reads as LSN 0, 6 was saved (0 reads fail) @0
+    e.g. [after a save / one is missing] SILENT wrong: record 608 (op 3 g1/1.jnl 0), saved 7, started 8 -> matches no moment; against 7 wrong: ["get row 10", "range rows", "range rows 5..15", "rows through index a", "rows through index b", "rows through index c"] (0 reads fail) @0
+    e.g. [after a save / any subset, torn at 512] refused by the engine: record 618 (op 1 g1/1.jnl 5579), saved 9, started 11 -> No such file or directory (os error 2) @0
+    e.g. [after a save / one is missing] SILENT wrong: record 619 (op 1 g1/1.jnl 12176), saved 9, started 11 -> matches no moment; against 9 wrong: ["get row 13", "get row 17", "get row 18", "get row 23", "range rows", "range rows 5..15"] (0 reads fail) @0
+    e.g. [after a save / any subset, torn at 4 KB] refused by the engine: record 657 (op 3 g1/keyspaces/2 1), saved 11, started 11 -> No such file or directory (os error 2) @0
+    e.g. [after a save / any subset, torn at 4 KB] refused by the engine: record 663 (op 1 g1/keyspaces/2/v2 9), saved 11, started 11 -> No such file or directory (os error 2) @0
+    e.g. [after a save / any subset, torn at 512] refused by the engine: record 724 (op 3 g1/3.jnl 0), saved 14, started 14 -> fjall: FjallError: Io(Os { code: 17, kind: AlreadyExists, message: "File exists" }) @0
+  676 cut points
+== power cuts, redb [i] any 3: 1406 cases
+       24  after a save / any subset, torn at 4 KB SILENT loss
+       13  after a save / any subset, torn at 4 KB refused by our check
+        6  after a save / any subset, torn at 4 KB refused by the engine
+       20  after a save / any subset, torn at 512 SILENT loss
+       22  after a save / any subset, torn at 512 refused by our check
+        9  after a save / any subset, torn at 512 refused by the engine
+       25  after a save / any subset, whole writes SILENT loss
+       24  after a save / any subset, whole writes refused by our check
+        5  after a save / any subset, whole writes refused by the engine
+      113  after a save / everything arrives      right
+       12  after a save / nothing unflushed arrives SILENT loss
+       12  after a save / one arrives             SILENT loss
+        2  after a save / one arrives             refused by our check
+       35  after a save / one is missing          SILENT loss
+       32  after a save / one is missing          refused by our check
+      398  after a save / one is missing          refused by the engine
+      592  after a save / one is missing          right
+        1  before the first save / any subset, torn at 4 KB refused by our check
+        1  before the first save / any subset, torn at 4 KB right
+        1  before the first save / any subset, whole writes right
+        8  before the first save / everything arrives right
+        2  before the first save / one is missing refused by our check
+       21  before the first save / one is missing refused by the engine
+       28  before the first save / one is missing right
+    e.g. [before the first save / one is missing] refused by the engine: record 32 (op 6 LANE.tmp 0), saved 0, started 0 -> redb: DB corrupted: Primary is corrupted despite 2-phase commit @0
+    e.g. [before the first save / one is missing] refused by the engine: record 32 (op 6 LANE.tmp 0), saved 0, started 0 -> redb: DB corrupted: Primary is corrupted despite 2-phase commit @0
+    e.g. [before the first save / any subset, torn at 4 KB] refused by our check: record 36 (op 1 g1/db.redb 0), saved 0, started 0 -> lane: LANE file damaged @0
+    e.g. [before the first save / one is missing] refused by our check: record 38 (op 1 g1/db.redb 0), saved 0, started 0 -> lane: LANE file damaged @0
+    e.g. [before the first save / one is missing] refused by our check: record 43 (op 3 g1/db.redb 0), saved 0, started 1 -> lane: LANE file damaged @0
+    e.g. [after a save / one is missing] refused by the engine: record 56 (op 3 g1/db.redb 0), saved 1, started 1 -> redb: DB corrupted: Primary is corrupted despite 2-phase commit @0
+    e.g. [after a save / one is missing] refused by the engine: record 56 (op 3 g1/db.redb 0), saved 1, started 1 -> redb: DB corrupted: Primary is corrupted despite 2-phase commit @0
+    e.g. [after a save / one is missing] refused by our check: record 57 (op 3 g1/db.redb 0), saved 1, started 2 -> lane: files are gone @0
+    e.g. [after a save / one arrives] SILENT loss: record 57 (op 3 g1/db.redb 0), saved 1, started 2 -> reads as LSN 0, 1 was saved (0 reads fail) @0
+    e.g. [after a save / one is missing] SILENT loss: record 56 (op 3 g1/db.redb 0), saved 1, started 1 -> reads as LSN 0, 1 was saved (0 reads fail) @0
+    e.g. [after a save / one is missing] SILENT loss: record 58 (op 2 g1/db.redb 143360), saved 1, started 2 -> reads as LSN 0, 1 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, torn at 4 KB] SILENT loss: record 59 (op 3 g1/db.redb 0), saved 1, started 2 -> reads as LSN 0, 1 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, torn at 4 KB] SILENT loss: record 62 (op 1 g1/db.redb 16384), saved 1, started 2 -> reads as LSN 0, 1 was saved (0 reads fail) @0
+    e.g. [after a save / one is missing] refused by our check: record 63 (op 1 g1/db.redb 65536), saved 1, started 2 -> lane: LANE file damaged @0
+    e.g. [after a save / any subset, whole writes] refused by our check: record 69 (op 1 g1/db.redb 57344), saved 1, started 2 -> lane: LANE file damaged @0
+    e.g. [after a save / nothing unflushed arrives] SILENT loss: record 76 (op 3 g1/db.redb 0), saved 2, started 3 -> reads as LSN 0, 2 was saved (0 reads fail) @0
+    e.g. [after a save / one arrives] SILENT loss: record 78 (op 3 g1/db.redb 0), saved 2, started 4 -> reads as LSN 0, 2 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, whole writes] SILENT loss: record 79 (op 2 g1/db.redb 282624), saved 2, started 4 -> reads as LSN 0, 2 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, whole writes] refused by our check: record 83 (op 1 g1/db.redb 77824), saved 2, started 4 -> lane: LANE file damaged @0
+    e.g. [after a save / any subset, torn at 512] refused by our check: record 86 (op 1 g1/db.redb 49152), saved 2, started 4 -> lane: LANE file damaged @0
+    e.g. [after a save / any subset, whole writes] refused by the engine: record 118 (op 1 g1/db.redb 81920), saved 4, started 6 -> redb: DB corrupted: Primary is corrupted despite 2-phase commit @0
+    e.g. [after a save / any subset, whole writes] SILENT loss: record 125 (op 1 g1/db.redb 8192), saved 4, started 6 -> reads as LSN 0, 4 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, torn at 512] refused by our check: record 140 (op 3 g1/db.redb 0), saved 6, started 6 -> lane: LANE file damaged @0
+    e.g. [after a save / any subset, torn at 512] refused by the engine: record 148 (op 1 g1/db.redb 24576), saved 6, started 7 -> redb: DB corrupted: File length does not correspond to a valid region layout: file_len=282112 @0
+    e.g. [after a save / nothing unflushed arrives] SILENT loss: record 157 (op 3 g1/db.redb 0), saved 7, started 8 -> reads as LSN 0, 7 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, torn at 4 KB] refused by our check: record 176 (op 1 g1/db.redb 32768), saved 8, started 9 -> lane: LANE file damaged @0
+    e.g. [after a save / any subset, torn at 512] SILENT loss: record 188 (op 3 g1/db.redb 0), saved 9, started 9 -> reads as LSN 0, 9 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, torn at 512] refused by the engine: record 193 (op 1 g1/db.redb 61440), saved 9, started 11 -> redb: DB corrupted: Primary is corrupted despite 2-phase commit @0
+    e.g. [after a save / any subset, torn at 512] SILENT loss: record 210 (op 1 g1/db.redb 118784), saved 9, started 11 -> reads as LSN 0, 9 was saved (0 reads fail) @0
+    e.g. [after a save / any subset, torn at 4 KB] refused by the engine: record 219 (op 1 g1/db.redb 0), saved 11, started 12 -> redb: DB corrupted: Primary is corrupted despite 2-phase commit @0
+    e.g. [after a save / any subset, torn at 4 KB] refused by our check: record 250 (op 3 g1/db.redb 0), saved 13, started 13 -> lane: LANE file damaged @0
+    e.g. [after a save / any subset, whole writes] refused by the engine: record 274 (op 1 g1/db.redb 8192), saved 14, started 15 -> redb: DB corrupted: Primary is corrupted despite 2-phase commit @0
+    e.g. [after a save / one arrives] refused by our check: record 408 (op 3 g1/db.redb 0), saved 24, started 25 -> lane: LANE file damaged @0
+    e.g. [after a save / any subset, torn at 4 KB] refused by the engine: record 443 (op 3 g1/db.redb 0), saved 26, started 27 -> redb: DB corrupted: Primary is corrupted despite 2-phase commit @0
+    e.g. [after a save / one arrives] refused by our check: record 515 (op 3 g1/db.redb 0), saved 30, started 33 -> lane: LANE file damaged @0

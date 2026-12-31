@@ -1,0 +1,106 @@
+//! What the lane writes, and a perfect in-memory copy to compare every read with.
+use ownlog::*; use std::{collections::{BTreeMap, HashMap}, path::Path}; use xxhash_rust::xxh3::xxh3_64;
+pub const IDS: u32 = 24;
+pub struct Rng(pub u64);
+impl Rng { pub fn next(&mut self) -> u64 { self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15); let mut z = self.0; z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9); z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb); z ^ (z >> 31) } pub fn below(&mut self, n: u64) -> u64 { self.next() % n } }
+pub fn row_key(id: u32) -> Vec<u8> { let mut k = 7u64.to_be_bytes().to_vec(); k.push(1); k.extend(id.to_be_bytes()); k }
+pub fn idx_key(lane: u8, id: u32) -> Vec<u8> { let mut k = 7u64.to_be_bytes().to_vec(); k.push(2); k.push(lane); k.push(0); k.extend(id.to_be_bytes()); k }
+pub fn tenant(lsn: u64) -> u64 { if lsn % 3 == 0 { 8 } else { 7 } }
+/// Which seed wrote which LSNs. A later segment starts where a recovered database carried on.
+#[derive(Clone, Debug)] pub struct Hist(pub Vec<(u64, u64)>, pub bool);
+impl Hist {
+    pub fn parse(s: &str) -> Hist { let (a, b) = s.split_once('/').unwrap(); Hist(a.split(',').map(|x| { let (f, s) = x.split_once(':').unwrap(); (f.parse().unwrap(), s.parse().unwrap()) }).collect(), b == "big") }
+    pub fn show(&self) -> String { format!("{}/{}", self.0.iter().map(|(a, b)| format!("{a}:{b}")).collect::<Vec<_>>().join(","), if self.1 { "big" } else { "small" }) }
+    pub fn seed(&self, lsn: u64) -> u64 { self.0.iter().rev().find(|(f, _)| *f <= lsn).unwrap().1 }
+    pub fn then(&self, from: u64, seed: u64) -> Hist { let mut h = self.0.clone(); h.retain(|x| x.0 < from); h.push((from, seed)); Hist(h, self.1) }
+}
+/// Rows with the LSN that wrote them, and the lane marker.
+#[derive(Clone, Default)] pub struct Model { pub rows: BTreeMap<u32, (u64, u8, Vec<u8>)>, pub lsn: u64 }
+impl Model {
+    /// The transaction with this LSN. Same seed and LSN, same transaction.
+    pub fn step(&mut self, h: &Hist, lsn: u64) -> Tx {
+        assert_eq!(lsn, self.lsn + 1); self.lsn = lsn; let mut out = vec![]; let mut r = Rng(h.seed(lsn).wrapping_mul(1_000_003).wrapping_add(lsn)); let ops = 1 + r.below(3); let mut used = vec![];
+        for _ in 0..ops {
+            let id = r.below(IDS as u64) as u32; if used.contains(&id) { continue; } used.push(id); let lane = b'a' + r.below(4) as u8;
+            let len = if h.1 && r.below(3) == 0 { 700 + r.below(6000) } else { 8 + r.below(40) } as usize; let mut body = vec![]; while body.len() < len { body.extend(r.next().to_be_bytes()); } body.truncate(len);
+            let old = self.rows.get(&id).cloned(); let del = old.is_some() && r.below(5) == 0; if let Some((_, _, b)) = &old && r.below(2) == 0 { body = b.clone(); let n = body.len(); body[n / 2] ^= 1; } // often only a small edit
+            let was = old.as_ref().map(|(l, a, b)| { let mut c = vec![*a]; c.extend(b); (*l, c) });
+            if let Some((_, l, _)) = &old && (del || *l != lane) { out.push(Op { ks: INDEX, key: idx_key(*l, id), old: None, new: None }); }
+            if del { out.push(Op { ks: ROW, key: row_key(id), old: was, new: None }); self.rows.remove(&id); }
+            else { let mut c = vec![lane]; c.extend(&body); out.push(Op { ks: ROW, key: row_key(id), old: was, new: Some(c) }); out.push(Op { ks: INDEX, key: idx_key(lane, id), old: None, new: Some(vec![]) }); self.rows.insert(id, (lsn, lane, body)); }
+        }
+        out.push(Op { ks: META, key: b"lane".to_vec(), old: None, new: Some(r.next().to_le_bytes().to_vec()) }); Tx { tenant: tenant(lsn), info: r.next().to_le_bytes().to_vec(), ops: out }
+    }
+}
+type Ent = (Vec<u8>, u64, Vec<u8>);
+/// What can be read, from the lane or from the copy.
+pub trait Src { fn get(&self, ks: usize, k: &[u8]) -> R<Option<(u64, Vec<u8>)>>; fn range(&self, ks: usize, lo: &[u8], hi: &[u8]) -> R<Vec<Ent>>; fn change(&self, t: u64, l: u64) -> R<Option<u64>>; fn list(&self, t: u64) -> R<Vec<u64>>; fn follow(&self) -> R<Vec<(u64, u64)>>; fn floor(&self) -> u64; }
+#[derive(Default)] pub struct Mem { t: [BTreeMap<Vec<u8>, (u64, Vec<u8>)>; 3], log: Vec<(u64, u64)> }
+/// A transaction as a hash: tenant, info, and for each change its key and what the log says about it.
+pub fn tx_hash(t: &TxRec) -> u64 { let mut b = t.tenant.to_be_bytes().to_vec(); b.extend(&t.info); for o in &t.ops { b.push(o.ks as u8); b.extend((o.key.len() as u32).to_be_bytes()); b.extend(&o.key); match &o.what { What::Put(c) => { b.push(1); b.extend(c) } What::Del(c) => { b.push(2); b.extend(c) } What::Patch { pre, suf, old, new, .. } => { b.push(3); b.extend(pre.to_be_bytes()); b.extend(suf.to_be_bytes()); b.extend((old.len() as u32).to_be_bytes()); b.extend(old); b.extend(new) } What::Full { pre, suf, old, new } => { b.push(3); b.extend(pre.to_be_bytes()); b.extend(suf.to_be_bytes()); b.extend((old.len() as u32).to_be_bytes()); b.extend(old); b.extend(&new[*pre as usize..new.len() - *suf as usize]) } } } xxh3_64(&b) }
+pub fn as_rec(t: &Tx) -> TxRec { TxRec { tenant: t.tenant, info: t.info.clone(), ops: t.ops.iter().map(|x| Change { ks: x.ks, key: x.key.clone(), what: match (&x.old, &x.new) { (o, None) => What::Del(o.as_ref().map_or(vec![], |v| v.1.clone())), (Some((l, a)), Some(b)) => { let pre = a.iter().zip(b).take_while(|(x, y)| x == y).count(); let suf = a[pre..].iter().rev().zip(b[pre..].iter().rev()).take_while(|(x, y)| x == y).count(); What::Patch { old_lsn: *l, pre: pre as u32, suf: suf as u32, old: a[pre..a.len() - suf].to_vec(), new: b[pre..b.len() - suf].to_vec() } } (None, Some(b)) => What::Put(b.clone()) } }).collect() } }
+impl Mem { pub fn put(&mut self, l: u64, t: &Tx) { for o in &t.ops { match &o.new { Some(c) => { self.t[o.ks].insert(o.key.clone(), (l, c.clone())); } None => { self.t[o.ks].remove(&o.key); } } } self.log.push((t.tenant, tx_hash(&as_rec(t)))); } }
+impl Src for Mem {
+    fn get(&self, ks: usize, k: &[u8]) -> R<Option<(u64, Vec<u8>)>> { Ok(self.t[ks].get(k).cloned()) }
+    fn range(&self, ks: usize, lo: &[u8], hi: &[u8]) -> R<Vec<Ent>> { Ok(self.t[ks].range(lo.to_vec()..hi.to_vec()).map(|(k, (l, c))| (k.clone(), *l, c.clone())).collect()) }
+    fn change(&self, t: u64, l: u64) -> R<Option<u64>> { Ok(self.log.get(l as usize - 1).filter(|x| x.0 == t).map(|x| x.1)) }
+    fn list(&self, t: u64) -> R<Vec<u64>> { Ok((1..=self.log.len() as u64).filter(|l| self.log[*l as usize - 1].0 == t).collect()) }
+    fn follow(&self) -> R<Vec<(u64, u64)>> { Ok(self.log.iter().enumerate().map(|(i, x)| (i as u64 + 1, x.1)).collect()) }
+    fn floor(&self) -> u64 { 1 }
+}
+fn mx(a: u64, b: u64) -> u64 { let mut v = a.to_be_bytes().to_vec(); v.extend(b.to_be_bytes()); xxh3_64(&v) }
+/// Every read the lane offers, each as its own answer: a hash of what came back, or an error. Reads of the log are sums over LSNs, so a shortened log can be compared too.
+pub fn reads(e: &dyn Src, max: u64) -> Vec<(String, R<u64>)> {
+    let mut out: Vec<(String, R<u64>)> = vec![]; let hh = |x: &Option<(u64, Vec<u8>)>| match x { None => 1, Some((l, c)) => mx(*l, xxh3_64(c)) | 2 };
+    let many = |v: &[Ent]| { let mut b = vec![]; for (k, l, c) in v { b.extend((k.len() as u32).to_be_bytes()); b.extend(k); b.extend(l.to_be_bytes()); b.extend((c.len() as u32).to_be_bytes()); b.extend(c); } xxh3_64(&b) };
+    for id in 0..IDS { out.push((format!("get row {id}"), e.get(ROW, &row_key(id)).map(|x| hh(&x)))); }
+    out.push(("range rows".into(), e.range(ROW, &row_key(0), &row_key(u32::MAX)).map(|x| many(&x)))); out.push(("range rows 5..15".into(), e.range(ROW, &row_key(5), &row_key(15)).map(|x| many(&x))));
+    for l in b'a'..=b'd' { out.push((format!("rows through index {}", l as char), (|| { let v = e.range(INDEX, &idx_key(l, 0), &idx_key(l, u32::MAX))?; let mut acc = many(&v); for (k, _, _) in &v { let id = u32::from_be_bytes(k[k.len() - 4..].try_into().unwrap()); acc = acc.wrapping_mul(31).wrapping_add(hh(&e.get(ROW, &row_key(id))?)); } Ok(acc) })())); }
+    out.push(("get meta".into(), e.get(META, b"lane").map(|x| hh(&x))));
+    out.push(("follow the log".into(), e.follow().map(|v| v.iter().fold(0u64, |a, (l, h)| a.wrapping_add(mx(*l, *h))))));
+    for t in [7, 8] { out.push((format!("changes of tenant {t}"), e.list(t).map(|v| v.iter().fold(0u64, |a, l| a.wrapping_add(mx(*l, 5)))))); }
+    for l in e.floor()..=max { out.push((format!("change {l}"), e.change(tenant(l), l).map(|x| x.map_or(1, |h| h | 2)))); } out
+}
+pub struct Truth { pub n: u64, ans: Vec<Vec<R<u64>>>, sums: Vec<[u64; 3]> }
+impl Truth {
+    pub fn new(h: &Hist, n: u64) -> Truth { let mut m = Model::default(); let mut e = Mem::default(); let all = |e: &Mem| reads(e, n).into_iter().map(|x| x.1).collect::<Vec<_>>(); let mut ans = vec![all(&e)]; let mut sums = vec![[0u64; 3]]; for l in 1..=n { let t = m.step(h, l); e.put(l, &t); ans.push(all(&e)); let mut s = sums[l as usize - 1]; s[0] = s[0].wrapping_add(mx(l, e.log[l as usize - 1].1)); let i = if tenant(l) == 7 { 1 } else { 2 }; s[i] = s[i].wrapping_add(mx(l, 5)); sums.push(s); } Truth { n, ans, sums } }
+}
+pub type Cache = HashMap<String, Truth>;
+pub struct Own(pub Lane);
+impl Src for Own {
+    fn get(&self, ks: usize, k: &[u8]) -> R<Option<(u64, Vec<u8>)>> { self.0.view().get(ks, k, |l, c| (l, c.to_vec())) }
+    fn range(&self, ks: usize, lo: &[u8], hi: &[u8]) -> R<Vec<Ent>> { let mut o = vec![]; self.0.view().scan(ks, lo, |k, l, c| { if k >= hi { return false; } o.push((k.to_vec(), l, c.to_vec())); true })?; Ok(o) }
+    fn change(&self, t: u64, l: u64) -> R<Option<u64>> { Ok(self.0.reader().change(&self.0.view(), t, l)?.map(|x| tx_hash(&x))) }
+    fn list(&self, t: u64) -> R<Vec<u64>> { self.0.reader().changes_after(&self.0.view(), t, 0, usize::MAX) }
+    fn follow(&self) -> R<Vec<(u64, u64)>> { let mut v = vec![]; let r = self.0.reader(); if r.floor() <= self.0.lsn() { r.follow(0, |l, t| v.push((l, tx_hash(&t))))?; } Ok(v) }
+    fn floor(&self) -> u64 { self.0.floor() }
+}
+/// PLUS=<letters> goes with every set of rules: X whole rows in the log, M old versions inside the engine. PLUS=X is F, PLUS=XM is F2.
+/// L and R: everything happens when the script says so. l and r: background threads and tiny limits, so checkpoints, rotation and trimming happen all the time.
+pub fn open(eng: &str, root: &Path, rules: &str) -> R<Lane> { let mut o = Opts::new(if eng.eq_ignore_ascii_case("l") { Kind::L } else { Kind::R }); let rules = &format!("{rules}{}", std::env::var("PLUS").unwrap_or_default())[..]; o.rules = rules.into(); o.inside = has(rules, 'M'); o.cache = std::env::var("CACHE").ok().and_then(|x| x.parse().ok()).unwrap_or(1 << 20); let auto = eng == "l" || eng == "r"; o.threads = if auto { 2 } else { 0 }; o.full = has(rules, 'X'); if auto { o.seg_max = 6000; o.every = 9000; o.memtable = 6000; } else { o.seg_max = u64::MAX; o.every = u64::MAX; o.memtable = u64::MAX; } Lane::open(root, o) }
+type MarkFn = unsafe extern "C" fn(u64, u64);
+/// 1 transaction started, 2 acknowledged as disk, 3 acknowledged as soon, 4 a new segment of history starts, 5 opened
+pub fn mark(k: u64, l: u64) { static F: std::sync::OnceLock<Option<MarkFn>> = std::sync::OnceLock::new(); if let Some(f) = F.get_or_init(|| unsafe { let p = libc::dlsym(libc::RTLD_DEFAULT, c"rec_mark".as_ptr()); if p.is_null() { None } else { Some(std::mem::transmute::<*mut libc::c_void, MarkFn>(p)) } }) { unsafe { f(k, l) } } }
+/// Runs scripts. D disk, S soon, g together with the next one; f checkpoint, h row tree only, i index tree only, c compact rows, r new segment, t delete segments, m note that everything was flushed.
+pub struct Run { pub l: Lane, pub m: Model, pub h: Hist, pub kinds: Vec<u8>, pub flushed: u64, pub noted: u64, wait: Vec<Tx> }
+pub const BATCH: &[u8] = b"DSg";
+impl Run {
+    pub fn open(eng: &str, root: &Path, rules: &str, h: &Hist, kinds: &[u8]) -> R<Run> { Run::with(open(eng, root, rules)?, h, kinds) }
+    pub fn with(l: Lane, h: &Hist, kinds: &[u8]) -> R<Run> { let n = l.lsn(); let mut m = Model::default(); if n as usize > kinds.len() { return Err("lane: LSN from the future".into()); } for i in 1..=n { m.step(h, i); } Ok(Run { l, m, h: h.clone(), kinds: kinds[..n as usize].to_vec(), flushed: n, noted: 0, wait: vec![] }) }
+    pub fn one(&mut self, c: u8) -> R<()> {
+        if BATCH.contains(&c) { let n = self.m.lsn + 1; mark(1 | (c as u64) << 8, n); let t = self.m.step(&self.h, n); self.kinds.push(c); self.wait.push(t); if c == b'g' { return Ok(()); } let before = self.l.flushed(); let w = std::mem::take(&mut self.wait); let (_, last) = self.l.commit(&w, c == b'D')?; assert_eq!(last, n); self.noted = self.noted.max(before); if c == b'D' { self.flushed = n; } mark(if c == b'D' { 2 } else { 3 }, n); return Ok(()); }
+        match c { b'f' => self.l.checkpoint()?, b'h' => self.l.flush_one(ROW)?, b'i' => self.l.flush_one(INDEX)?, b'c' => self.l.compact(ROW)?, b'r' => self.l.rotate()?, b't' => self.l.trim()?, b'm' => self.l.mark()?, _ => return Err("script".into()) } if b"fhim".contains(&c) { self.noted = self.l.lsn(); } Ok(())
+    }
+    pub fn script(&mut self, s: &str) -> R<()> { for c in s.bytes() { self.one(c)?; } Ok(()) }
+}
+pub fn kinds_of(s: &str) -> Vec<u8> { s.bytes().filter(|c| BATCH.contains(c)).collect() }
+pub struct Verdict { pub word: &'static str, pub detail: String, pub at: u64 }
+/// Compares every read with the truth. `acked`: highest LSN that has to be there. `noted`: highest LSN the last recorded flush covers. `max`: highest LSN ever started.
+pub fn verify(e: &dyn Src, t: &Truth, acked: u64, noted: u64, max: u64) -> Verdict {
+    let floor = e.floor(); let got = reads(e, t.n); let errs = got.iter().filter(|x| x.1.is_err()).count(); let fixed = IDS as usize + 7; if floor > t.n + 1 { return Verdict { word: "SILENT wrong", detail: "the log starts in the future".into(), at: 0 }; }
+    let fits = |l: u64| { let s0 = t.sums[floor as usize - 1]; floor <= l + 1 && got.iter().enumerate().all(|(i, (_, g))| match g { Err(_) => true, Ok(v) => if i < fixed { Ok(*v) == t.ans[l as usize][i] } else if i < fixed + 3 { v.wrapping_add(s0[i - fixed]) == t.sums[l as usize][i - fixed] } else { Ok(*v) == t.ans[l as usize][i + floor as usize - 1] } }) };
+    let ferr = || got.iter().find(|x| x.1.is_err()).map_or(String::new(), |x| format!("{}: {}", x.0, x.1.as_ref().unwrap_err()));
+    for l in (acked..=max.min(t.n)).rev() { if fits(l) { return Verdict { word: if errs > 0 { "error on read" } else { "right" }, detail: ferr(), at: l }; } }
+    for l in (0..acked).rev() { if fits(l) { return Verdict { word: if l >= noted { "lost, not yet recorded as flushed" } else { "SILENT loss" }, detail: format!("reads as LSN {l}, {acked} was saved ({errs} reads fail)"), at: l }; } }
+    let w = got.iter().enumerate().filter(|(i, (_, g))| *i < fixed && g.is_ok() && *g != t.ans[acked as usize][*i]).map(|(_, (n, _))| n.clone()).take(6).collect::<Vec<_>>(); Verdict { word: "SILENT wrong", detail: format!("matches no moment; against {acked} wrong: {w:?} ({errs} reads fail)"), at: 0 }
+}

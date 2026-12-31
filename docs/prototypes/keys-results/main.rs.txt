@@ -1,0 +1,173 @@
+//! Throwaway test for piece 0.5: files that hold 3 million keys, each file twice.
+use ring::{aead::*, rand::{SecureRandom, SystemRandom}};
+use std::{collections::HashMap, fs, io::Write, path::{Path, PathBuf}, sync::{Arc, Mutex, RwLock, atomic::{AtomicU64, AtomicI64, Ordering::*}}, time::*};
+
+const HEAD: usize = 8 + 4 + 8 + 4 + 48 + 4 + 12; // magic, file, generation, root number, sealed file key, count, root nonce
+const ENTRY: usize = 16 + 32 + 8;
+type Id = [u8; 16];
+type Key = [u8; 32];
+static STEPS: AtomicI64 = AtomicI64::new(i64::MAX);  // stops the "program" after so many steps on disk
+fn step() -> std::io::Result<()> { if STEPS.fetch_sub(1, SeqCst) <= 0 { Err(std::io::Error::other("stopped")) } else { Ok(()) } }
+
+#[derive(Debug, PartialEq)] pub enum Get { Key(Key), Erased, Damaged }
+fn aead(k: &Key) -> LessSafeKey { LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, k).unwrap()) }
+fn rnd<const N: usize>() -> [u8; N] { let mut b = [0; N]; SystemRandom::new().fill(&mut b).unwrap(); b }
+fn file_of(id: &Id) -> u32 { u32::from_be_bytes(id[..4].try_into().unwrap()) }
+
+pub struct Body { generation: u64, keys: HashMap<Id, (Key, u64)> }
+pub struct Store { dir: PathBuf, root: RwLock<(u32, Key)>, old_root: RwLock<Option<(u32, Key)>>, cache: RwLock<HashMap<u32, Arc<Body>>>, locks: Vec<Mutex<()>>, cap: usize, pub files: AtomicU64 }
+
+impl Store {
+    pub fn open(dir: &Path, root: (u32, Key), cap: usize) -> Store {
+        // Opening only lists the files. Unfinished replacements are finished by `check`.
+        let mut n = 0; for e in fs::read_dir(dir).unwrap() { let f = e.unwrap().file_name(); if f.to_string_lossy().ends_with(".a") { n += 1 } }
+        Store { dir: dir.into(), root: RwLock::new(root), old_root: RwLock::new(None), cache: Default::default(), locks: (0..256).map(|_| Mutex::new(())).collect(), cap, files: AtomicU64::new(n) }
+    }
+    fn path(&self, f: u32, c: char) -> PathBuf { self.dir.join(format!("{f:08x}.{c}")) }
+    fn seal(&self, f: u32, b: &Body) -> Vec<u8> {
+        let (rn, rk) = *self.root.read().unwrap(); let fk: Key = rnd(); let nonce: [u8; 12] = rnd();
+        let mut sealed = fk.to_vec();
+        let mut out = Vec::with_capacity(HEAD + b.keys.len() * ENTRY + 16);
+        out.extend(b"LTKKEYS1"); out.extend(f.to_be_bytes()); out.extend(b.generation.to_be_bytes()); out.extend(rn.to_be_bytes());
+        aead(&rk).seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(&out[..24]), &mut sealed).unwrap();
+        out.extend(&sealed); out.extend((b.keys.len() as u32).to_be_bytes()); out.extend(nonce);
+        let mut body = Vec::with_capacity(b.keys.len() * ENTRY + 16);
+        for (id, (k, exp)) in &b.keys { body.extend(id); body.extend(k); body.extend(exp.to_be_bytes()) }
+        // The file key is new each time, so a fixed nonce is used once.
+        aead(&fk).seal_in_place_append_tag(Nonce::assume_unique_for_key([0; 12]), Aad::from(&out[..]), &mut body).unwrap();
+        out.extend(body); out
+    }
+    fn unseal(&self, f: u32, raw: &[u8]) -> Option<Body> {
+        if raw.len() < HEAD + 16 || &raw[..8] != b"LTKKEYS1" || raw[8..12] != f.to_be_bytes() { return None }
+        let rn = u32::from_be_bytes(raw[20..24].try_into().unwrap());
+        let cur = *self.root.read().unwrap(); let rk = if cur.0 == rn { cur.1 } else { (*self.old_root.read().unwrap()).filter(|o| o.0 == rn)?.1 };
+        let nonce: [u8; 12] = raw[76..88].try_into().unwrap(); let mut fk = raw[24..72].to_vec();
+        let fk: Key = aead(&rk).open_in_place(Nonce::assume_unique_for_key(nonce), Aad::from(&raw[..24]), &mut fk).ok()?.try_into().ok()?;
+        let mut body = raw[HEAD..].to_vec();
+        let plain = aead(&fk).open_in_place(Nonce::assume_unique_for_key([0; 12]), Aad::from(&raw[..HEAD]), &mut body).ok()?;
+        let keys = plain.chunks_exact(ENTRY).map(|e| (e[..16].try_into().unwrap(), (e[16..48].try_into().unwrap(), u64::from_be_bytes(e[48..].try_into().unwrap())))).collect();
+        Some(Body { generation: u64::from_be_bytes(raw[12..20].try_into().unwrap()), keys })
+    }
+    fn read(&self, f: u32, c: char) -> Option<Body> { fs::read(self.path(f, c)).ok().and_then(|r| self.unseal(f, &r)) }
+    /// The newest copy that opens. None: no copy does.
+    fn load(&self, f: u32) -> Option<Body> { match (self.read(f, 'a'), self.read(f, 'b')) { (Some(a), Some(b)) => Some(if a.generation >= b.generation { a } else { b }), (a, b) => a.or(b) } }
+    fn put(&self, f: u32, c: char, raw: &[u8]) -> std::io::Result<()> {
+        let p = self.path(f, c); let t = p.with_extension(format!("{c}t"));
+        step()?; let mut h = fs::File::create(&t)?; h.write_all(raw)?;
+        step()?; h.sync_all()?;
+        step()?; fs::rename(&t, &p)?;
+        step()?; fs::File::open(&self.dir)?.sync_all()
+    }
+    fn write(&self, f: u32, b: Body) -> std::io::Result<()> {
+        let raw = self.seal(f, &b); self.put(f, 'a', &raw)?; self.put(f, 'b', &raw)?;
+        self.cache.write().unwrap().insert(f, Arc::new(b)); Ok(())
+    }
+    pub fn get(&self, id: &Id) -> Get {
+        let f = file_of(id);
+        if let Some(b) = self.cache.read().unwrap().get(&f) { return b.keys.get(id).map_or(Get::Erased, |k| Get::Key(k.0)) }
+        let Some(b) = self.load(f) else { return if self.path(f, 'a').exists() || self.path(f, 'b').exists() { Get::Damaged } else { Get::Erased } };
+        let r = b.keys.get(id).map_or(Get::Erased, |k| Get::Key(k.0));
+        let mut c = self.cache.write().unwrap(); if c.len() >= self.cap { let k = *c.keys().next().unwrap(); c.remove(&k); }
+        c.insert(f, Arc::new(b)); r
+    }
+    pub fn make(&self, f: u32, n: usize) -> std::io::Result<Vec<Id>> {
+        let mut keys = HashMap::with_capacity(n);
+        for _ in 0..n { let r: [u8; 44] = rnd(); let mut id = [0; 16]; id[..4].copy_from_slice(&f.to_be_bytes()); id[4..].copy_from_slice(&r[..12]); keys.insert(id, (r[12..].try_into().unwrap(), 0)); }
+        let ids = keys.keys().copied().collect(); self.write(f, Body { generation: 1, keys })?; self.files.fetch_add(1, SeqCst); Ok(ids)
+    }
+    pub fn destroy(&self, ids: &[Id]) -> std::io::Result<()> {
+        let mut by: HashMap<u32, Vec<&Id>> = HashMap::new(); for i in ids { by.entry(file_of(i)).or_default().push(i) }
+        for (f, l) in by {
+            let _g = self.locks[f as usize % 256].lock().unwrap(); let Some(mut b) = self.load(f) else { return Err(std::io::Error::other("damaged")) };
+            for i in l { b.keys.remove(i); } b.generation += 1; self.write(f, b)?;
+        } Ok(())
+    }
+    /// A whole file of keys that expired together.
+    pub fn drop_files(&self, files: &[u32]) -> std::io::Result<()> {
+        for f in files { for c in ['a', 'b'] { step()?; fs::remove_file(self.path(*f, c))?; } self.cache.write().unwrap().remove(f); }
+        step()?; fs::File::open(&self.dir)?.sync_all()
+    }
+    pub fn all(&self) -> Vec<u32> { let mut v: Vec<u32> = fs::read_dir(&self.dir).unwrap().filter_map(|e| { let n = e.unwrap().file_name().into_string().unwrap(); n.split('.').next().and_then(|x| u32::from_str_radix(x, 16).ok()) }).collect(); v.sort(); v.dedup(); v }
+    /// Finishes what a stop left half done and reports what can't be opened.
+    pub fn check(&self) -> Vec<u32> {
+        for e in fs::read_dir(&self.dir).unwrap() { let p = e.unwrap().path(); if p.extension().is_some_and(|x| x == "at" || x == "bt") { fs::remove_file(p).unwrap() } }
+        let mut bad = vec![];
+        for f in self.all() { let (a, b) = (self.read(f, 'a'), self.read(f, 'b'));
+            let same = matches!((&a, &b), (Some(a), Some(b)) if a.generation == b.generation);
+            if same { continue } match self.load(f) { Some(x) => { self.write(f, x).unwrap() } None => bad.push(f) } } bad
+    }
+    pub fn rotate(&self, new: (u32, Key), threads: usize) -> std::io::Result<()> {
+        let old = *self.root.read().unwrap(); *self.old_root.write().unwrap() = Some(old); *self.root.write().unwrap() = new;
+        let files = self.all(); let next = AtomicU64::new(0);
+        std::thread::scope(|s| { let h: Vec<_> = (0..threads).map(|_| s.spawn(|| -> std::io::Result<()> { loop {
+            let i = next.fetch_add(1, SeqCst) as usize; if i >= files.len() { return Ok(()) } let f = files[i];
+            let _g = self.locks[f as usize % 256].lock().unwrap(); let Some(mut b) = self.load(f) else { continue }; b.generation += 1;
+            let raw = self.seal(f, &b); self.put(f, 'a', &raw)?; self.put(f, 'b', &raw)?; } })).collect();
+            for x in h { x.join().unwrap()? } Ok::<_, std::io::Error>(()) })?;
+        *self.old_root.write().unwrap() = None; Ok(())
+    }
+}
+fn rss() -> f64 { let o = std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output().unwrap(); String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().unwrap() / 1024. }
+fn pct(v: &mut [f64], p: f64) -> f64 { v.sort_by(f64::total_cmp); v[((v.len() - 1) as f64 * p) as usize] }
+fn ms(i: Instant) -> f64 { i.elapsed().as_secs_f64() * 1e3 }
+fn load() -> String { let o = std::process::Command::new("uptime").output().unwrap(); String::from_utf8_lossy(&o.stdout).split("averages:").nth(1).unwrap_or("").trim().into() }
+
+fn bench(dir: &Path, total: usize, per: usize) {
+    let _ = fs::remove_dir_all(dir); fs::create_dir_all(dir).unwrap(); let root = (1, [7; 32]); let n = total / per;
+    let s = Store::open(dir, root, 64); let t = Instant::now(); let ids: Mutex<Vec<Vec<Id>>> = Default::default(); let next = AtomicU64::new(1);
+    // made without flushing each file, only to have the data
+    std::thread::scope(|x| for _ in 0..5 { x.spawn(|| loop { let f = next.fetch_add(1, SeqCst) as u32; if f as usize > n { break }
+        let mut keys = HashMap::new(); for _ in 0..per { let r: [u8; 44] = rnd(); let mut id = [0; 16]; id[..4].copy_from_slice(&f.to_be_bytes()); id[4..].copy_from_slice(&r[..12]); keys.insert(id, (r[12..].try_into().unwrap(), 0)); }
+        let v: Vec<Id> = keys.keys().copied().take(40).collect(); let raw = s.seal(f, &Body { generation: 1, keys }); for c in ['a', 'b'] { fs::write(s.path(f, c), &raw).unwrap() } ids.lock().unwrap().push(v); }); });
+    let made = t.elapsed().as_secs_f64(); let ids = ids.into_inner().unwrap(); drop(s);
+    let size: u64 = fs::read_dir(dir).unwrap().map(|e| e.unwrap().metadata().unwrap().len()).sum();
+    println!("## {per} keys a file: {n} files, both copies {:.0} MB, made in {made:.1} s, load {}", size as f64 / 1e6, load());
+    let before = rss(); let t = Instant::now(); let s = Store::open(dir, root, 256); let o = ms(t); let t = Instant::now(); assert!(matches!(s.get(&ids[n / 2][0]), Get::Key(_))); 
+    println!("K1 open {o:.1} ms, first key {:.2} ms, memory +{:.1} MB", ms(t), rss() - before);
+    let t = Instant::now(); let nx = AtomicU64::new(0); let files = s.all(); std::thread::scope(|x| for _ in 0..5 { x.spawn(|| loop { let i = nx.fetch_add(1, SeqCst) as usize; if i >= files.len() { break } assert!(s.read(files[i], 'a').is_some() && s.read(files[i], 'b').is_some()) }); }); println!("   checking both copies of all, 5 threads: {:.2} s", t.elapsed().as_secs_f64());
+    // flush time of the disk, for comparison
+    let mut fl = vec![]; let p = dir.join("flush.tmp"); for _ in 0..40 { let mut f = fs::File::create(&p).unwrap(); f.write_all(&[1; 4096]).unwrap(); let t = Instant::now(); f.sync_all().unwrap(); fl.push(ms(t)) } fs::remove_file(&p).unwrap(); let flush = pct(&mut fl, 0.5);
+    // K2: 100 runs at once, a new process that has nothing in memory
+    let mut v = vec![]; for r in 0..5 { let s = Store::open(dir, root, 256); let l: Mutex<Vec<f64>> = Default::default(); std::thread::scope(|x| for k in 0..100usize { let (s, l, ids) = (&s, &l, &ids); x.spawn(move || { let t = Instant::now(); assert!(matches!(s.get(&ids[(r * 100 + k * 7) % n][k % 40]), Get::Key(_))); l.lock().unwrap().push(ms(t)) }); }); v.extend(l.into_inner().unwrap()) }
+    println!("K2 100 runs, each with a key from another file: 50th {:.2} ms, 99th {:.2} ms", pct(&mut v.clone(), 0.5), pct(&mut v, 0.99));
+    let mut v = vec![]; for r in 0..25 { let t = Instant::now(); s.destroy(&[ids[r * 3 % n][1]]).unwrap(); v.push(ms(t)) }
+    println!("K3 destroy one: 50th {:.1} ms, worst {:.1} ms; a flush takes {flush:.1} ms at the 50th", pct(&mut v.clone(), 0.5), pct(&mut v, 1.));
+    let spread: Vec<Id> = ids.iter().skip(200).take(200).map(|x| x[2]).collect(); let t = Instant::now(); s.destroy(&spread).unwrap(); let each = ms(t) / 200.;
+    let gone: Vec<u32> = files[files.len() - 100_000 / per..].to_vec(); let t = Instant::now(); s.drop_files(&gone).unwrap();
+    println!("   100,000 that expired together: {:.2} s as whole files. 200 spread over files: {each:.1} ms each", t.elapsed().as_secs_f64());
+    // K4
+    let stop = AtomicU64::new(0); let lat: Mutex<Vec<f64>> = Default::default(); let mut took = 0.;
+    let quiet = { let mut v = vec![]; for i in 0..4000 { let t = Instant::now(); let _ = s.get(&ids[i * 13 % (n - 100_000 / per)][5]); v.push(ms(t)) } v };
+    std::thread::scope(|x| { for w in 0..2usize { let (s, lat, ids, stop) = (&s, &lat, &ids, &stop); x.spawn(move || { let mut v = vec![]; let mut i = w; while stop.load(SeqCst) == 0 { i += 17; let id = &ids[i % ids.len()][6]; let t = Instant::now(); assert_ne!(s.get(id), Get::Damaged); v.push(ms(t)); std::thread::sleep(Duration::from_micros(300)) } lat.lock().unwrap().extend(v) }); }
+        let t = Instant::now(); s.rotate((2, [9; 32]), std::env::var("ROT").map_or(16, |x| x.parse().unwrap())).unwrap(); took = t.elapsed().as_secs_f64(); stop.store(1, SeqCst) });
+    let mut l = lat.into_inner().unwrap(); println!("K4 new root key: {took:.1} s with {} threads. A reader waits 99th {:.2} ms, worst {:.1} ms (without: {:.2} and {:.1})", std::env::var("ROT").unwrap_or("16".into()), pct(&mut l.clone(), 0.99), pct(&mut l, 1.), pct(&mut quiet.clone(), 0.99), pct(&mut quiet.clone(), 1.));
+    let s2 = Store::open(dir, (2, [9; 32]), 8); assert!(matches!(s2.get(&ids[3][7]), Get::Key(_)) || s2.get(&ids[3][7]) == Get::Erased); assert_eq!(Store::open(dir, root, 8).get(&ids[3][7]) == Get::Damaged, files.binary_search(&file_of(&ids[3][7])).unwrap() < files.len() - 100_000 / per);
+    println!("   load {}", load()); fs::remove_dir_all(dir).unwrap();
+}
+/// K5 and K6. `broken` leaves out one rule, to show the test notices.
+fn safety(dir: &Path, broken: u32) -> (u64, u64) {
+    let root = (1, [7; 32]); let (mut runs, mut bad) = (0, 0);
+    for at in 0..40 { for kind in 0..3 {
+        let _ = fs::remove_dir_all(dir); fs::create_dir_all(dir).unwrap(); STEPS.store(i64::MAX, SeqCst);
+        let s = Store::open(dir, root, 4); let ids = s.make(1, 20).unwrap(); let other = s.make(2, 5).unwrap(); let want: Vec<Key> = ids.iter().map(|i| match s.get(i) { Get::Key(k) => k, _ => panic!() }).collect();
+        s.destroy(&ids[..1]).unwrap();                                      // answered: must stay gone
+        STEPS.store(at, SeqCst); let r = match kind { 0 => s.destroy(&ids[1..2]), 1 => s.rotate((2, [9; 32]), 1), _ => s.drop_files(&[2]) }; STEPS.store(i64::MAX, SeqCst); drop(s);
+        runs += 1; let s = if kind == 1 { let s = Store::open(dir, (2, [9; 32]), 4); *s.old_root.write().unwrap() = Some(root); s } else { Store::open(dir, root, 4) };
+        if broken != 1 { if !s.check().is_empty() { bad += 1 } }
+        // after the check either copy alone has to tell the same
+        for c in ['a', 'b'] { if !s.path(1, c).exists() { bad += 1; continue } let hold = s.path(1, c).with_extension("away"); fs::rename(s.path(1, c), &hold).unwrap(); s.cache.write().unwrap().clear();
+            for (i, id) in ids.iter().enumerate() { let g = s.get(id); let ok = match i { 0 => g == Get::Erased, 1 if kind == 0 => if r.is_ok() { g == Get::Erased } else { g == Get::Erased || g == Get::Key(want[1]) }, _ => g == Get::Key(want[i]) }; if !ok { bad += 1; } }
+            if kind == 0 && r.is_err() { let g = s.get(&ids[1]); fs::rename(&hold, s.path(1, c)).unwrap(); let h = s.path(1, if c == 'a' { 'b' } else { 'a' }); let hh = h.with_extension("away2"); fs::rename(&h, &hh).unwrap(); s.cache.write().unwrap().clear(); if s.get(&ids[1]) != g { bad += 1 } fs::rename(&hh, &h).unwrap() } else { fs::rename(&hold, s.path(1, c)).unwrap() } }
+        if kind == 2 { for id in &other { let g = s.get(id); if r.is_ok() && g != Get::Erased { bad += 1 } } }
+    } }
+    // K6: every byte of each copy, then the same byte of both
+    let _ = fs::remove_dir_all(dir); fs::create_dir_all(dir).unwrap(); let s = Store::open(dir, root, 4); let ids = s.make(1, 20).unwrap(); let want: Vec<Get> = ids.iter().map(|i| s.get(i)).collect(); let raw = fs::read(s.path(1, 'a')).unwrap();
+    for i in 0..raw.len() { for (which, bit) in [("a", 1u8), ("b", 0x80), ("ab", 0x10)] { let mut d = raw.clone(); d[i] ^= bit; for c in ['a', 'b'] { fs::write(s.path(1, c), if which.contains(c) { &d } else { &raw }).unwrap() } s.cache.write().unwrap().clear(); runs += 1;
+        for (id, w) in ids.iter().zip(&want) { let g = s.get(id); let ok = if which == "ab" { g == Get::Damaged } else { g == *w }; if !ok && broken != 2 { bad += 1; break } if broken == 2 && which == "ab" && g != Get::Erased { bad += 1; break } } } }
+    let _ = fs::remove_dir_all(dir); (runs, bad)
+}
+fn main() {
+    let a: Vec<String> = std::env::args().collect(); let d = Path::new("data").join(&a[1]);
+    match a[1].as_str() { "safety" => { for b in 0..3 { let (r, x) = safety(&d, b); println!("{}: {r} runs, {x} wrong", ["the rules as written", "control: no repair after a stop", "control: damage reported as erased is expected"][b as usize]) } }
+        _ => bench(&d, a[2].parse().unwrap(), a[3].parse().unwrap()) }
+}

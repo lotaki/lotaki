@@ -1,0 +1,11 @@
+
+### B3 starting a branch, not flushed (1,000 each round; 9,000 live at the end)
+µs, brackets are the middle half of 9 rounds; load average 38 (38 to 38)
+
+| Variant | Median | 99th | Median, ratio to the first line | full range | 99th, ratio to the first line | full range |
+|---|---|---|---|---|---|---|
+| parent with 1000 rows | 1.50 (1.46 to 1.79) | 5.92 (5.42 to 7.00) | 1.00 (1.00 to 1.00) | 1.00 to 1.00 | 1.00 (1.00 to 1.00) | 1.00 to 1.00 |
+| parent with 1000 rows again | 1.50 (1.42 to 1.54) | 4.79 (4.62 to 6.38) | 1.00 (0.95 to 1.03) | 0.79 to 1.11 | 0.88 (0.73 to 0.97) | 0.68 to 1.65 |
+| parent with 100000 rows | 1.50 (1.42 to 1.83) | 5.88 (4.75 to 22.25) | 1.00 (1.00 to 1.06) | 0.84 to 1.16 | 1.09 (0.90 to 1.15) | 0.60 to 3.18 |
+| parent with 1000000 rows | 1.50 (1.42 to 1.58) | 4.92 (4.33 to 7.08) | 0.95 (0.94 to 1.03) | 0.81 to 1.24 | 0.90 (0.66 to 1.06) | 0.35 to 1.53 |
+| parent with 1000000 rows, fully compacted | 1.54 (1.42 to 1.67) | 6.62 (4.46 to 12.88) | 1.00 (0.97 to 1.03) | 0.83 to 1.05 | 1.08 (0.76 to 1.22) | 0.66 to 1.84 |

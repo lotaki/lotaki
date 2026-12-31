@@ -1,0 +1,34 @@
+Ok(()) lsn 40 kinds DDSDSDDDDSDDDDDDSSSDDDSDDDDDDDSSDDDDDIDD
+replay /private/tmp/claude-501/s/611062688535/scratchpad/proto/storage-safety/tmp/rec-s/log: 599 records {"create": 2, "flush F_FULLFSYNC": 46, "flush F_FULLFSYNC (folder)": 3, "mark": 81, "mkdir": 1, "rename": 1, "truncate": 3, "write": 462}: IDENTICAL
+  599 cut points
+== power cuts, redb [1] any : 6779 cases
+      611  after a save / any subset, torn at 4 KB right
+     1034  after a save / any subset, torn at 512 right
+      612  after a save / any subset, whole writes right
+      436  after a save / everything arrives      right
+       70  after a save / nothing unflushed arrives right
+      374  after a save / one arrives             right
+     3519  after a save / one is missing          right
+       10  before the first save / any subset, torn at 4 KB right
+       13  before the first save / any subset, torn at 512 right
+        4  before the first save / any subset, whole writes right
+       32  before the first save / everything arrives right
+        2  before the first save / nothing unflushed arrives right
+        7  before the first save / one arrives    right
+       55  before the first save / one is missing right
+  599 cut points
+== power cuts, redb [i1] any : 6779 cases
+      611  after a save / any subset, torn at 4 KB right
+     1034  after a save / any subset, torn at 512 right
+      612  after a save / any subset, whole writes right
+      436  after a save / everything arrives      right
+       70  after a save / nothing unflushed arrives right
+      374  after a save / one arrives             right
+     3519  after a save / one is missing          right
+       10  before the first save / any subset, torn at 4 KB right
+       13  before the first save / any subset, torn at 512 right
+        4  before the first save / any subset, whole writes right
+       32  before the first save / everything arrives right
+        2  before the first save / nothing unflushed arrives right
+        7  before the first save / one arrives    right
+       55  before the first save / one is missing right

@@ -1,0 +1,35 @@
+//! A lane with one log of its own and tables that are only made durable now and then.
+pub mod lane; pub mod log; pub mod lsm; pub mod rdb; pub mod sums;
+pub use lane::*; pub use log::{Note, Point};
+use xxhash_rust::xxh3::{xxh3_64, xxh3_64_with_seed};
+pub type R<T> = Result<T, String>;
+pub fn es<E: std::fmt::Display>(e: E) -> String { let mut s = e.to_string(); if s.len() > 120 { let mut n = 120; while !s.is_char_boundary(n) { n -= 1; } s.truncate(n); } s }
+/// Rules can be left out for the controls, one capital letter each:
+/// H hash chain, F flushed-up-to note, N flush on `disk` commits, W log flushed before the tables, T segments deleted only after the checkpoint is durable,
+/// O folders flushed at open, R unproven end copied to a new file at open, C version file checked (L), S block checksums (R), V value checksum on read,
+/// K replaced values kept for old moments, D every tree replays from its own durable point,
+/// B a new 4 KB block after everything flushed, E stop after a failed flush, Q quick repair (R), G the engine's old versions kept for its readers (L), P the tables' durable point kept inside them,
+/// Y (speed only) replaced values for old moments read one by one in the writer,
+/// I the end of every table file checked before the engine opens it (L), U what a caller says it replaces compared with the tables before anything is written,
+/// L a panic in a flush or a compaction caught and the lane stopped (L). J isn't a rule: it makes the fourth flush panic, for the tests.
+/// 3 an error while writing to the log believed, 4 NOTE replaced as a whole and not written in place, 5 a `soon` save handed to the operating system before it's reported,
+/// 1 no flush while a compaction picks its tables (L, old versions inside). 2 isn't a rule: it makes that moment 20 ms longer, for the tests.
+/// A readers of the log check that it's this lane's own history: the place of a change names its group's hash, and a segment is only handed out once its end fits the next one.
+pub fn has(o: &str, c: char) -> bool { o.contains(c) }
+pub const ROW: usize = 0; pub const INDEX: usize = 1; pub const META: usize = 2; pub const AT: usize = 3; pub const PAST: usize = 4;
+pub const NAMES: [&str; 5] = ["row", "index", "meta", "at", "past"];
+/// The key each tree keeps its durable point under. Sorts behind every tenant.
+pub const PT: &[u8] = b"\xff~point";
+/// Checksum over keyspace, key, LSN and contents. The long part is hashed without a seed, which is the form the speed prototype chose.
+#[inline] fn ck(ks: usize, key: &[u8], lsn: u64, c: &[u8]) -> u64 { xxh3_64(c).wrapping_mul(0x9E3779B97F4A7C15).rotate_left(31) ^ xxh3_64_with_seed(key, lsn ^ (ks as u64 + 1) << 56) }
+pub fn seal(ks: usize, key: &[u8], lsn: u64, c: &[u8]) -> Vec<u8> { let mut v = Vec::with_capacity(16 + c.len()); v.extend(ck(ks, key, lsn, c).to_le_bytes()); v.extend(lsn.to_le_bytes()); v.extend(c); v }
+#[inline] pub fn unseal<'a>(ks: usize, key: &[u8], v: &'a [u8]) -> R<(u64, &'a [u8])> { if v.len() < 16 { return Err("value too short".into()); } let l = u64::from_le_bytes(v[8..16].try_into().unwrap()); if ck(ks, key, l, &v[16..]) != u64::from_le_bytes(v[..8].try_into().unwrap()) { return Err("value checksum".into()); } Ok((l, &v[16..])) }
+/// A write to a table. `val` is sealed; None deletes.
+#[derive(Clone, Debug)] pub struct Put { pub ks: usize, pub lsn: u64, pub key: Vec<u8>, pub val: Option<Vec<u8>> }
+pub fn pt_value(ks: usize, p: Point) -> Vec<u8> { seal(ks, PT, p.lsn, &p.hash.to_le_bytes()) }
+/// A lock that a panic elsewhere doesn't take away from everybody else. Only the lane that panicked stops.
+pub trait Lk<T> { fn lk(&self) -> std::sync::MutexGuard<'_, T>; }
+impl<T> Lk<T> for std::sync::Mutex<T> { fn lk(&self) -> std::sync::MutexGuard<'_, T> { self.lock().unwrap_or_else(|p| p.into_inner()) } }
+/// Runs `f`, and turns a panic of an engine into an error. The panic ends neither the process nor another lane.
+pub fn guarded<T>(what: &str, f: impl FnOnce() -> R<T>) -> R<T> { std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|p| Err(format!("lane: {what} panicked: {}", es(p.downcast_ref::<String>().cloned().or(p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default())))) }
+pub fn read_pt(ks: usize, v: &[u8]) -> R<Point> { let (l, c) = unseal(ks, PT, v)?; Ok(Point { lsn: l, hash: u64::from_le_bytes(c.try_into().map_err(|_| "point")?) }) }

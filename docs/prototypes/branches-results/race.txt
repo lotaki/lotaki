@@ -1,0 +1,8 @@
+race mem   plan                     runs 24 whole-branch comparisons 13020 failed 0 
+race fjall plan                     runs 24 whole-branch comparisons 1208 failed 0 
+race mem   improved                 runs 24 whole-branch comparisons 19900 failed 0 
+race fjall improved                 runs 24 whole-branch comparisons 1466 failed 0 
+race mem   broken: RaiseLate        runs 24 whole-branch comparisons 7537 failed 17 seed 1: a new branch changed under a reader
+race fjall broken: RaiseLate        runs 24 whole-branch comparisons 796 failed 1 seed 7: a new branch changed under a reader
+race mem   broken: SkipPastAlways   runs 24 whole-branch comparisons 0 failed 24 seed 1: branch 5 changed under a reader
+race fjall broken: SkipPastAlways   runs 24 whole-branch comparisons 0 failed 24 seed 1: branch 5 changed under a reader
