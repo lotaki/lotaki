@@ -12,9 +12,31 @@
 </p>
 
 <p align="center">
-  <code>Status: Storage core in progress</code> &nbsp;&middot;&nbsp;
-  <code>Rust 2024</code> &nbsp;&middot;&nbsp;
-  <a href="LICENSE">Apache-2.0</a>
+  <a href="https://github.com/lotaki/lotaki/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/lotaki/lotaki/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=f2efe7&label=CI&labelColor=141414" alt="CI status" />
+  </a>
+  <a href="https://github.com/lotaki/lotaki/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/badge/Coverage-100%25-2a93a3?style=flat-square&logo=pytest&logoColor=f2efe7&labelColor=141414" alt="100% test coverage" />
+  </a>
+  <a href="Cargo.toml">
+    <img src="https://img.shields.io/badge/Clippy-pedantic%20%C2%B7%200%20warnings-f3b65f?style=flat-square&logo=rust&logoColor=f2efe7&labelColor=141414" alt="Clippy pedantic zero warnings" />
+  </a>
+  <a href="Makefile">
+    <img src="https://img.shields.io/badge/unsafe-forbid-17607a?style=flat-square&labelColor=141414" alt="Unsafe code forbidden in core" />
+  </a>
+  <br />
+  <a href="Cargo.toml">
+    <img src="https://img.shields.io/badge/Rust-1.101%2B%20%7C%20Edition%202024-e2543f?style=flat-square&logo=rust&logoColor=f2efe7&labelColor=141414" alt="Rust 1.101+ Edition 2024" />
+  </a>
+  <a href="https://github.com/lotaki/lotaki/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/badge/Security-cargo--audit-2a93a3?style=flat-square&labelColor=141414" alt="Security audit via cargo-audit" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-Apache%202.0-f3b65f?style=flat-square&logo=apache&logoColor=f2efe7&labelColor=141414" alt="Apache 2.0 License" />
+  </a>
+  <a href="#roadmap">
+    <img src="https://img.shields.io/badge/Status-Storage%20Core%20in%20Progress-e2543f?style=flat-square&labelColor=141414" alt="Status: Storage Core in Progress" />
+  </a>
 </p>
 
 ---
