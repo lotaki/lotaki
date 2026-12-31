@@ -5,7 +5,7 @@
 //! always the false one. What the real tools say is checked by hand, see brief 1.1.
 
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,13 +17,20 @@ const RUST: &str = "1.101.0";
 const NOTHING: &str =
     "changes were not checked, the level was not checked, branches were not measured";
 
+/// What a run leaves out if today's commit is where the change begins.
+const NO_COMMIT: &str =
+    "no commit was compared, the level was not checked, branches were not measured";
+
 /// The clippy run for library code, as the brief has it.
-const STRICT: &str = "clippy -p lotaki-store -p lotaki-core --lib --locked -- \
+const STRICT: &str = "clippy --workspace --exclude lotaki-test --lib --locked -- \
     -F unsafe_code -F clippy::unwrap_used -F clippy::expect_used -F clippy::panic \
     -F clippy::unreachable -F clippy::todo -F clippy::unimplemented -F clippy::indexing_slicing \
     -F clippy::string_slice -F clippy::arithmetic_side_effects -F clippy::exit \
     -F clippy::disallowed_types -F clippy::disallowed_methods -F clippy::disallowed_macros \
     -D clippy::let_underscore_must_use -D clippy::unused_result_ok";
+
+/// The folders of other projects, as `rules.conf` names them.
+const CONF: &str = "outside bench\noutside design\noutside site\noutside studio\n";
 
 /// Everything that's called if there's a base and the compiler can count branches, in this order.
 /// The question whether `cargo-llvm-cov` is there isn't in it.
@@ -120,6 +127,7 @@ impl Repo {
         repo.git(&["init", "-q", "--template=", "-b", "main"]);
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../check.sh");
         fs::copy(script, repo.at("check.sh")).unwrap();
+        repo.write("rules.conf", CONF);
         repo.program("cargo", CARGO);
         repo.program("rustc", &rustc(RUST, "exit 1"));
         repo.program("mktemp", MKTEMP);
@@ -177,19 +185,47 @@ impl Repo {
         self.write(&format!("crates/{name}/src/lib.rs"), "//! Nothing yet.\n");
     }
 
-    /// From now on `cargo metadata` names these crates, with whole paths as the real one does.
+    /// Adds the `mod` line for a file to the first file of its crate. Without one, cargo doesn't
+    /// know the file, and the script stops for that reason alone.
+    fn declare(&self, path: &str) {
+        let (place, inside) = path.split_once("/src/").unwrap();
+        let name = inside.strip_suffix("/mod.rs").unwrap_or(inside);
+        let name = Path::new(name).file_stem().unwrap().to_str().unwrap();
+        let first = format!("{place}/src/lib.rs");
+        let text = fs::read_to_string(self.at(&first)).unwrap();
+        self.write(&first, &format!("{text}mod {name};\n"));
+    }
+
+    /// From now on `cargo metadata` names these crates.
     fn cargo_knows(&self, names: &[&str]) {
-        let crates: Vec<String> = names
+        self.cargo_knows_in("repo", names);
+    }
+
+    /// The same for a workspace in a folder next to `repo`, or in `repo` under another name.
+    fn cargo_knows_in(&self, folder: &str, names: &[&str]) {
+        let top = self.root.join(folder);
+        let manifest = |name: &&str| top.join(format!("crates/{name}/Cargo.toml"));
+        let manifests: Vec<PathBuf> = names.iter().map(manifest).collect();
+        self.cargo_answers(&top, &manifests);
+    }
+
+    /// From now on `cargo metadata` gives this answer. It has the form and the order of the real
+    /// one, and all paths are whole.
+    fn cargo_answers(&self, top: &Path, manifests: &[PathBuf]) {
+        let top = top.display();
+        let crates: Vec<String> = manifests
             .iter()
-            .map(|name| {
-                let path = self.at(&format!("crates/{name}"));
-                let path = path.display();
+            .map(|manifest| {
+                let folder = manifest.parent().unwrap().display();
                 format!(
-                    "{{\"name\":\"{name}\",\"targets\":[{{\"src_path\":\"{path}/src/lib.rs\"}}],\"manifest_path\":\"{path}/Cargo.toml\",\"metadata\":null}}"
+                    "{{\"name\":\"a\",\"id\":\"path+file://{folder}#0.0.0\",\"targets\":[{{\"kind\":[\"lib\"],\"src_path\":\"{folder}/src/lib.rs\"}}],\"features\":{{}},\"manifest_path\":\"{folder}/Cargo.toml\",\"metadata\":null}}"
                 )
             })
             .collect();
-        let text = format!("{{\"packages\":[{}],\"version\":1}}", crates.join(","));
+        let text = format!(
+            "{{\"packages\":[{}],\"workspace_members\":[],\"resolve\":null,\"target_directory\":\"{top}/target\",\"build_directory\":\"{top}/target\",\"version\":1,\"workspace_root\":\"{top}\",\"metadata\":null}}",
+            crates.join(",")
+        );
         self.does("metadata", &format!("cat <<'END'\n{text}\nEND"));
     }
 
@@ -248,7 +284,7 @@ impl Repo {
         self.check_in("repo", env)
     }
 
-    /// The same for a folder next to `repo` that has the script too.
+    /// The same for a folder next to `repo` that has the script too, or for another name of `repo`.
     fn check_in(&self, folder: &str, env: &[(&str, &str)]) -> Checked {
         let top = self.root.join(folder);
         self.write("../calls.txt", "");
@@ -272,8 +308,11 @@ impl Repo {
         let left: Vec<_> = fs::read_dir(self.at("../tmp")).unwrap().collect();
         assert!(left.is_empty(), "it left something behind: {left:?}");
         let folders = fs::read_to_string(self.at("../folders.txt")).unwrap();
+        // One folder can have several names, so this doesn't compare them.
+        let place = |folder: &Path| fs::metadata(folder).map(|it| (it.dev(), it.ino())).unwrap();
         for folder in folders.lines() {
-            assert_eq!(Path::new(folder), top, "cargo has to run at the top");
+            let same = place(Path::new(folder)) == place(&top);
+            assert!(same, "cargo has to run at the top, and not in {folder}");
         }
         checked
     }
@@ -408,6 +447,15 @@ impl Checked {
         let early = |step: &&str| ["fmt", "metadata"].contains(step);
         assert!(self.steps().iter().all(early), "it went on");
     }
+
+    /// It stopped in the step called `lints`, after it had asked cargo for the crates.
+    #[track_caller]
+    fn stopped_in_the_lints(&self, named: &[&str]) {
+        self.stopped_and_names(named);
+        assert_eq!(self.steps(), ["fmt", "metadata"], "not in this step");
+        let step = self.text.lines().rfind(|line| line.starts_with("== "));
+        assert_eq!(step, Some("== lints"), "it stopped in another step");
+    }
 }
 
 // Steps.
@@ -423,7 +471,8 @@ fn every_step_runs_in_order() {
         crates.sort_unstable();
     }
     assert_eq!(steps, STEPS);
-    assert_eq!(checked.call("fmt").text(), "fmt --all --check");
+    // With `--all` it would also look at crates from elsewhere.
+    assert_eq!(checked.call("fmt").text(), "fmt --check");
     // The lock file decides which crates there are, and none of these may change it.
     for call in &checked.calls {
         let free = ["fmt", "llvm-cov --version", "llvm-cov report"].contains(&call.name.as_str());
@@ -724,24 +773,139 @@ fn every_crate_that_lacks_the_lints_is_named_and_no_other() {
 #[test]
 fn if_cargo_names_no_crate_it_stops() {
     let repo = Repo::new();
-    for nothing in ["", "echo '{\"packages\":[],\"version\":1}'"] {
-        repo.does("metadata", nothing);
-        repo.check(&[]).stopped_before_clippy(&[]);
+    repo.cargo_knows(&[]);
+    repo.check(&[]).stopped_in_the_lints(&[]);
+    repo.does("metadata", "");
+    repo.check(&[]).stopped_in_the_lints(&[]);
+}
+
+// Where the workspace and its crates are.
+
+/// You can call the script through a link, and on a Mac with other letters. Cargo has a name of its
+/// own for the folder then, and the crates are still found and checked.
+#[test]
+fn another_name_for_the_top_folder_changes_nothing() {
+    let repo = Repo::new();
+    symlink("repo", repo.at("../link")).unwrap();
+    // The disk of a Mac doesn't tell letters apart, so there this name is there already. On any
+    // other disk it's a link too.
+    if !repo.at("../REPO").exists() {
+        symlink("repo", repo.at("../REPO")).unwrap();
+    }
+    let names = ["lotaki-store", "lotaki-core", "lotaki-test"];
+    // First the name that the script is called with, then the one that cargo has.
+    for (called, answered) in [("link", "repo"), ("REPO", "repo"), ("repo", "REPO")] {
+        println!("called as {called}, and cargo says {answered}");
+        repo.cargo_knows_in(answered, &names);
+        repo.check_in(called, &[]).holds_except(NOTHING);
+        let hidden = "crates/lotaki-core/build.rs";
+        repo.write(hidden, "// macro_rules\n");
+        repo.check_in(called, &[]).stopped_in_the_lints(&[hidden]);
+        repo.remove(hidden);
+    }
+}
+
+/// Without it nobody knows where the crates should be.
+#[test]
+fn if_cargo_does_not_say_where_the_top_folder_is_it_stops() {
+    let repo = Repo::new();
+    let answer = fs::read_to_string(repo.at("../does/metadata")).unwrap();
+    let top = format!("\"workspace_root\":\"{}\",", repo.dir().display());
+    assert_eq!(answer.matches(&top).count(), 1);
+    repo.does("metadata", &answer.replace(&top, ""));
+    repo.check(&[]).stopped_in_the_lints(&[]);
+}
+
+/// The script looks for hidden code only in `crates`, and it builds each folder there as a crate.
+/// These all have the list of lints, so that isn't what's wrong with them.
+#[test]
+fn a_crate_that_has_no_folder_of_its_own_under_crates_is_named() {
+    let repo = Repo::new();
+    for (path, named) in [
+        ("Cargo.toml", "repo/Cargo.toml"),
+        ("tools/x/Cargo.toml", "repo/tools/x/Cargo.toml"),
+        ("crates/Cargo.toml", "repo/crates/Cargo.toml"),
+        (
+            "crates/lotaki-core/tests/helper/Cargo.toml",
+            "crates/lotaki-core/tests/helper/Cargo.toml",
+        ),
+        // Outside the repository, also where only the end or the beginning of the path is right.
+        ("../elsewhere/x/Cargo.toml", "elsewhere/x/Cargo.toml"),
+        (
+            "../elsewhere/crates/x/Cargo.toml",
+            "elsewhere/crates/x/Cargo.toml",
+        ),
+        (
+            "../repo 2/crates/x/Cargo.toml",
+            "repo 2/crates/x/Cargo.toml",
+        ),
+    ] {
+        println!("{path}");
+        repo.write(
+            path,
+            "[package]\nname = \"x\"\n\n[lints]\nworkspace = true\n",
+        );
+        let right = ["lotaki-store", "lotaki-core"];
+        let right = right.map(|name| repo.at(&format!("crates/{name}/Cargo.toml")));
+        let [first, last] = right;
+        // It isn't the first one and not the last.
+        repo.cargo_answers(&repo.dir(), &[first, repo.at(path), last]);
+        let checked = repo.check(&[]);
+        checked.stopped_in_the_lints(&[named]);
+        let other = checked.text.contains("crates/lotaki-core/Cargo.toml");
+        assert!(!other, "it names a crate that's in the right place");
+        repo.remove(path);
+    }
+    repo.cargo_knows(&["lotaki-store", "lotaki-core"]);
+    repo.check(&[]).holds_except(NOTHING);
+}
+
+/// The repository can lie in a folder that's called like one of those the script looks for. Only the
+/// folders inside a crate count.
+#[test]
+fn the_name_of_the_top_folder_does_not_matter() {
+    let repo = Repo::new();
+    let names = ["lotaki-store", "lotaki-core", "lotaki-test"];
+    let rules = repo.at("../xraph-lang");
+    let env = [("LOTAKI_RULES", rules.to_str().unwrap())];
+    for folder in ["tests", "src"] {
+        println!("{folder}");
+        let place = format!("../{folder}/lotaki");
+        repo.git(&["worktree", "add", "-q", "--detach", &place]);
+        let folder = place.strip_prefix("../").unwrap();
+        repo.cargo_knows_in(folder, &names);
+        // Fine in this place, whatever is above it.
+        repo.write(&format!("{place}/crates/lotaki-test/tests/a_tests.rs"), "");
+        repo.check_in(folder, &env).holds_except(NOTHING);
+        for path in [
+            "crates/lotaki-core/src/main.rs",
+            "crates/lotaki-core/build.rs",
+        ] {
+            let whole = format!("{place}/{path}");
+            repo.write(&whole, "#[cfg(debug_assertions)]\n");
+            repo.check_in(folder, &env).stopped_in_the_lints(&[path]);
+            repo.remove(&whole);
+        }
     }
 }
 
 // What would hide from the number of the coverage.
 
-/// Puts this text into each of the files, one at a time. The script stops each time and names the
-/// second path, which is the file or a folder above it.
+/// Puts the first text into each of the files, one at a time, and the other ones only into the first
+/// file. The script stops each time and names the second path, which is the file or a folder above
+/// it.
 #[track_caller]
-fn stops_at_each(files: &[(&str, &str)], text: &str) {
+fn stops_at_each(files: &[(&str, &str)], texts: &[&str]) {
     let repo = Repo::new();
-    for (path, named) in files {
-        println!("{path}");
+    let others = texts[1..].iter().map(|text| (&files[0], text));
+    for ((path, named), text) in files.iter().map(|file| (file, &texts[0])).chain(others) {
+        println!("{path}: {text}");
+        if path.contains("/src/") && !path.ends_with("/lib.rs") {
+            repo.declare(path);
+        }
         let before = fs::read_to_string(repo.at(path)).ok();
         repo.write(path, text);
-        repo.check(&[]).stopped_before_clippy(&[named]);
+        repo.check(&[]).stopped_in_the_lints(&[named]);
         match before {
             Some(before) => repo.write(path, &before),
             None => repo.remove(named),
@@ -760,8 +924,24 @@ fn a_file_that_the_coverage_would_miss_stops_it() {
         // A Mac opens it for `mod write_tests;`, and then the name in the coverage is that one.
         "crates/lotaki-test/src/write_Tests.RS",
         "crates/lotaki-test/src/write-TESTS.rs",
+        // It's fine in the `tests` folder of a crate, and not in one inside `src`.
+        "crates/lotaki-store/src/tests/more_tests.rs",
     ];
-    stops_at_each(&files.map(|path| (path, path)), "");
+    stops_at_each(&files.map(|path| (path, path)), &[""]);
+}
+
+/// A Mac finds `Src` when cargo asks for `src`. The crate has no other one here, because such a disk
+/// can't hold both. The first file isn't named, so it's not only the folder that the script minds.
+#[test]
+fn the_folder_for_code_counts_in_any_letters() {
+    let repo = Repo::new();
+    repo.remove("crates/lotaki-core/src");
+    repo.write("crates/lotaki-core/Src/lib.rs", "mod write_tests;\n");
+    let path = "crates/lotaki-core/Src/write_tests.rs";
+    repo.write(path, "");
+    let checked = repo.check(&[]);
+    checked.stopped_in_the_lints(&[path]);
+    assert!(!checked.text.contains("Src/lib.rs"));
 }
 
 #[test]
@@ -775,74 +955,239 @@ fn a_folder_that_the_coverage_would_miss_stops_it() {
         "crates/lotaki-store/src/rustc/b.rs",
         "crates/lotaki-core/src/deep/Rustc/b.rs",
     ];
-    stops_at_each(&files.map(|path| (path, &path[..path.len() - 5])), "");
+    stops_at_each(&files.map(|path| (path, &path[..path.len() - 5])), &[""]);
 }
 
-/// Code for the release build isn't there while the coverage is measured. No file is left out, also
-/// none for tests, and none that another one takes in.
+/// Files where neither of the two words may stand, each with a reason to forget it. No two of them
+/// differ only in their letters, because the disk of a Mac takes such names for one.
+const SEARCHED: [&str; 9] = [
+    "crates/lotaki-store/src/lib.rs",
+    "crates/lotaki-core/src/deep/er/b.rs",
+    "crates/lotaki-test/src/main.rs",
+    // Not in `src`.
+    "crates/lotaki-store/build.rs",
+    // A Mac opens these for `mod a;` too.
+    "crates/lotaki-store/src/a.RS",
+    // These only look like files for tests.
+    "crates/lotaki-store/src/test.rs",
+    "crates/lotaki-store/src/mytests/b.rs",
+    "crates/lotaki-core/src/Tests.rs",
+    "crates/lotaki-core/src/c/TESTS/b.rs",
+];
+
+/// Code for the release build isn't there while the coverage is measured.
 #[test]
 fn a_word_about_debug_builds_stops_it() {
-    let files = [
-        "crates/lotaki-store/src/lib.rs",
-        "crates/lotaki-core/src/deep/er/b.rs",
-        "crates/lotaki-test/src/lib.rs",
-        "crates/lotaki-store/src/tests.rs",
-        "crates/lotaki-store/src/part.in",
-    ]
-    .map(|path| (path, path));
-    stops_at_each(&files, "#[cfg(not(debug_assertions))]\nfn a() {}\n");
-    stops_at_each(
-        &files[..1],
+    let texts = [
+        "#[cfg(not(debug_assertions))]\nfn a() {}\n",
         "fn a() -> bool {\n    cfg!(debug_assertions)\n}\n",
-    );
+        "// Not in a comment either: debug_assertions\n",
+    ];
+    stops_at_each(&SEARCHED.map(|path| (path, path)), &texts);
 }
 
 /// A branch inside a macro isn't counted, so half of it could go without a test at 100%.
 #[test]
 fn a_macro_of_our_own_stops_it() {
-    let files = [
-        "crates/lotaki-store/src/lib.rs",
-        "crates/lotaki-core/src/deep/er/b.rs",
-        "crates/lotaki-test/src/lib.rs",
-        "crates/lotaki-test/src/main.rs",
-        // Files for tests are only those that a `tests` line in `rules.conf` matches.
-        "crates/lotaki-store/src/test.rs",
-        "crates/lotaki-store/src/mytests/b.rs",
-    ];
-    stops_at_each(
-        &files.map(|path| (path, path)),
+    let texts = [
         "mod b {\n    macro_rules! twice {\n        ($a:expr) => {\n            $a + $a\n        };\n    }\n}\n",
-    );
+        // Rust takes a space or a line break before the sign too.
+        "macro_rules ! a {\n    () => {};\n}\n",
+        "macro_rules\n! a {\n    () => {};\n}\n",
+        "// Not in a comment either: macro_rules\n",
+    ];
+    stops_at_each(&SEARCHED.map(|path| (path, path)), &texts);
+}
+
+/// A macro, and code that's only there in one kind of build.
+const BOTH_WORDS: &str =
+    "macro_rules! a {\n    () => {};\n}\n#[cfg(debug_assertions)]\nfn b() {}\n";
+
+/// A crate can be called `tests` itself. That makes its code no test.
+#[test]
+fn a_crate_called_tests_is_searched_like_any_other() {
+    let repo = Repo::new();
+    repo.member("tests");
+    repo.cargo_knows(&["lotaki-store", "lotaki-core", "lotaki-test", "tests"]);
+    repo.write("crates/tests/tests/x.rs", BOTH_WORDS);
+    repo.write("crates/tests/src/tests.rs", BOTH_WORDS);
+    repo.write("crates/tests/src/a/tests/b.rs", BOTH_WORDS);
+    let first = "mod tests;\nmod b;\n";
+    repo.write("crates/tests/src/lib.rs", first);
+    repo.check(&[]).holds_except(NOTHING);
+    for path in ["crates/tests/src/lib.rs", "crates/tests/build.rs"] {
+        for text in ["// macro_rules\n", "// debug_assertions\n"] {
+            repo.write(path, text);
+            repo.check(&[]).stopped_in_the_lints(&[path]);
+            repo.write(path, first);
+        }
+    }
 }
 
 /// None of these hides anything.
 #[test]
 fn names_and_words_that_only_look_like_them_are_fine() {
     let repo = Repo::new();
-    let made = "macro_rules! a {\n    () => {};\n}\n";
-    let both = &format!("{made}#[cfg(debug_assertions)]\nfn b() {{}}\n");
     for (path, text) in [
-        // Not in `src`.
-        ("crates/lotaki-test/tests/write_tests.rs", both.as_str()),
-        ("crates/lotaki-test/tests/common/mod.rs", both),
-        ("docs/examples/b_tests.rs", both),
-        ("bench/src/lib.rs", both),
-        // Files for tests aren't measured, so a macro may be there.
-        ("crates/lotaki-store/src/tests.rs", made),
-        ("crates/lotaki-store/src/b/tests.rs", made),
-        ("crates/lotaki-store/src/c/tests/mod.rs", made),
-        ("crates/lotaki-store/src/c/tests/deep/d.rs", made),
+        // Not in `crates`.
+        ("docs/prototypes/examples/b_tests.rs", BOTH_WORDS),
+        ("bench/src/lib.rs", BOTH_WORDS),
+        // Files for tests aren't measured, so both words may be there.
+        ("crates/lotaki-test/tests/write_tests.rs", BOTH_WORDS),
+        ("crates/lotaki-test/tests/common/mod.rs", BOTH_WORDS),
+        ("crates/lotaki-store/src/tests.rs", BOTH_WORDS),
+        ("crates/lotaki-store/src/b/tests.rs", BOTH_WORDS),
+        ("crates/lotaki-store/src/c/tests/mod.rs", BOTH_WORDS),
+        ("crates/lotaki-store/src/c/tests/deep/d.rs", BOTH_WORDS),
+        // No Rust.
+        ("crates/lotaki-store/README.md", BOTH_WORDS),
         // Other names.
         ("crates/lotaki-store/src/latests.rs", ""),
         ("crates/lotaki-store/src/write_test.rs", ""),
         ("crates/lotaki-store/src/write_tests_a.rs", ""),
         ("crates/lotaki-store/src/examples.rs", ""),
         ("crates/lotaki-store/src/my_examples/b.rs", ""),
-        ("crates/lotaki-store/src/a.rs", "mod macro_rules_here;\n"),
+        // Other words.
+        (
+            "crates/lotaki-store/src/a.rs",
+            "mod macro_rules_here;\nmod no_macro_rules;\nmod debug_assertions_here;\nmod no_debug_assertions;\n",
+        ),
     ] {
         repo.write(path, text);
+        if path.contains("lotaki-store/src/") {
+            repo.declare(path);
+        }
     }
     repo.check(&[]).holds_except(NOTHING);
+}
+
+// Code that cargo doesn't know. It isn't built, so no lint and no coverage sees it.
+
+/// A crate from a folder of ours, as a line of `rules.conf`.
+const VENDORED: &str = "path_dependency a-tree vendor/a-tree MIT\n";
+
+/// These have a check of their own, or they're no part of the engine.
+#[test]
+fn code_may_lie_where_cargo_or_somebody_else_looks_after_it() {
+    let repo = Repo::new();
+    repo.write("rules.conf", &format!("{CONF}{VENDORED}"));
+    for path in ["studio/a", "vendor/a-tree", "docs/prototypes/a", "target/a"] {
+        repo.write(&format!("{path}/Cargo.toml"), "");
+        repo.write(&format!("{path}/src/deep/a.rs"), "");
+    }
+    for path in ["Cargo.toml", "crates/lotaki-core/build.rs"] {
+        repo.write(path, "");
+    }
+    repo.write("crates/lotaki-core/tests/deep/a.rs", "");
+    // `target` is left out even if today's builds go elsewhere.
+    let env = [("CARGO_TARGET_DIR", "../my builds")];
+    repo.check(&env).holds_except(NOTHING);
+    // Without its line in `rules.conf` a folder is like any other.
+    repo.write("rules.conf", CONF);
+    let checked = repo.check(&env);
+    checked.stopped_in_the_lints(&["vendor/a-tree/Cargo.toml"]);
+}
+
+#[test]
+fn a_manifest_in_another_place_is_named() {
+    let repo = Repo::new();
+    for path in [
+        "tools/x/Cargo.toml",
+        "crates/lotaki-core/tests/helper/Cargo.toml",
+    ] {
+        repo.write(path, "");
+        repo.check(&[]).stopped_in_the_lints(&[path]);
+        repo.remove(path);
+    }
+    repo.check(&[]).holds_except(NOTHING);
+}
+
+/// It doesn't matter whether it's committed.
+#[test]
+fn rust_code_in_another_place_is_named() {
+    let repo = Repo::new();
+    for path in [
+        "tools/a.rs",
+        "crates/lotaki-core/more/a.rs",
+        // At the top there's no crate, so these aren't part of one.
+        "src/lib.rs",
+        "tests/a.rs",
+        "build.rs",
+    ] {
+        repo.write(path, "");
+        repo.check(&[]).stopped_in_the_lints(&[path]);
+        repo.commit("with this file");
+        repo.check(&[]).stopped_in_the_lints(&[path]);
+        repo.remove(path);
+        repo.commit("without it");
+    }
+    repo.check(&[]).holds_except(NOTHING);
+}
+
+/// Git still has the file until the next commit. There's nothing left to check in it.
+#[test]
+fn a_file_that_was_just_deleted_stops_nothing() {
+    let repo = Repo::new();
+    let first = "crates/lotaki-core/src/lib.rs";
+    let path = "crates/lotaki-core/src/old.rs";
+    let before = fs::read_to_string(repo.at(first)).unwrap();
+    repo.write(path, "");
+    repo.declare(path);
+    repo.commit("with this file");
+    repo.check(&[]).holds_except(NOTHING);
+    repo.remove(path);
+    repo.write(first, &before);
+    assert_eq!(repo.git(&["ls-files", path]), path);
+    repo.check(&[]).holds_except(NOTHING);
+}
+
+/// Somebody forgot the line, or took it out for a moment.
+#[test]
+fn a_file_without_a_mod_line_is_named() {
+    let repo = Repo::new();
+    let place = "crates/lotaki-core/src";
+    let first = format!("{place}/lib.rs");
+    // The line of another crate is about another file.
+    repo.write("crates/lotaki-store/src/lib.rs", "mod a;\nmod deep;\n");
+    repo.write("crates/lotaki-store/src/a.rs", "");
+    for (file, line) in [("a.rs", "mod a;"), ("deep/mod.rs", "mod deep;")] {
+        let path = format!("{place}/{file}");
+        repo.write(&path, "");
+        for text in ["//! Nothing yet.\n", &format!("// {line}\n")] {
+            repo.write(&first, text);
+            repo.check(&[]).stopped_in_the_lints(&[&path]);
+        }
+        repo.write(&first, &format!("{line}\n"));
+        repo.check(&[]).holds_except(NOTHING);
+        repo.remove(&path);
+    }
+    // These begin a program, and the others have their line somewhere in the same crate.
+    for (file, text) in [
+        ("lib.rs", "pub mod a;\npub(crate) mod b;\n"),
+        ("main.rs", ""),
+        ("bin/c.rs", ""),
+        ("a.rs", "mod d;\n"),
+        ("b.rs", ""),
+        ("a/d.rs", ""),
+    ] {
+        repo.write(&format!("{place}/{file}"), text);
+    }
+    repo.check(&[]).holds_except(NOTHING);
+}
+
+/// It works here, and it's missing for everybody else, because git leaves it out.
+#[test]
+fn an_ignored_file_with_code_is_named() {
+    let repo = Repo::new();
+    repo.write(".gitignore", "logs/\n");
+    // No code, and no part of the engine.
+    repo.write("crates/lotaki-core/logs/a.txt", "");
+    repo.write("logs/a.rs", "");
+    repo.check(&[]).holds_except(NOTHING);
+    let path = "crates/lotaki-core/src/logs/mod.rs";
+    repo.write(path, "");
+    repo.declare(path);
+    repo.check(&[]).stopped_in_the_lints(&[path]);
 }
 
 // What stops it before anything else.
@@ -899,7 +1244,7 @@ fn in_ci_it_needs_to_know_where_the_change_begins() {
         repo.check(env).stopped_at_once(&["RULES_BASE"]);
     }
     repo.check(&[("CI", "true"), ("RULES_BASE", "main")])
-        .holds_except("the level was not checked, branches were not measured");
+        .holds_except(NO_COMMIT);
     repo.check(&[("CI", "")]).holds_except(NOTHING);
 }
 
@@ -969,10 +1314,33 @@ fn a_linked_worktree_is_checked_like_any_other_folder() {
     let repo = Repo::new();
     let left = repo.git(&["rev-parse", "HEAD"]);
     repo.git(&["worktree", "add", "-q", "-b", "mine", "../tree"]);
+    repo.cargo_knows_in("tree", &["lotaki-store", "lotaki-core", "lotaki-test"]);
     repo.commit("only on main");
     let checked = repo.check_in("tree", &[("RULES_BASE", "main")]);
-    checked.holds_except("the level was not checked, branches were not measured");
+    checked.holds_except(NO_COMMIT);
     assert_eq!(checked.rules("change"), ["--base", &left]);
+}
+
+/// Then the last line says so. Otherwise a check of `main` against itself would look like one of the
+/// change. What isn't committed is no commit.
+#[test]
+fn without_a_commit_since_the_base_the_last_line_says_so() {
+    let repo = Repo::new();
+    let first = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["checkout", "-q", "-b", "mine"]);
+    repo.git(&["checkout", "-q", "main"]);
+    repo.write("crates/lotaki-core/src/lib.rs", "//! Not committed.\n");
+    for base in ["main", "HEAD", &first] {
+        repo.check(&[("RULES_BASE", base)]).holds_except(NO_COMMIT);
+    }
+    repo.commit("one more");
+    let checked = repo.check(&[("RULES_BASE", &first)]);
+    checked.holds_except("the level was not checked, branches were not measured");
+    // Now `main` is ahead of this one.
+    repo.git(&["checkout", "-q", "mine"]);
+    let checked = repo.check(&[("RULES_BASE", "main")]);
+    checked.holds_except(NO_COMMIT);
+    assert_eq!(checked.rules("change"), ["--base", &first]);
 }
 
 /// Git sets these for a hook, and they would lead to another repository.
@@ -995,8 +1363,6 @@ fn it_looks_at_its_own_repository_even_in_a_hook() {
 /// A branch with these files, each in a commit of its own, and the commit where it left `main`.
 fn a_branch_that_changes(files: &[&str]) -> (Repo, String) {
     let repo = Repo::with_branches();
-    let folders = "outside bench\noutside design\noutside site\noutside studio\n";
-    repo.write("rules.conf", folders);
     let left = repo.commit("the last one in common");
     repo.git(&["checkout", "-q", "-b", "mine"]);
     for file in files {
@@ -1006,7 +1372,7 @@ fn a_branch_that_changes(files: &[&str]) -> (Repo, String) {
     (repo, left)
 }
 
-/// Then CI sets `RULES_ALLOW_OUTSIDE`. `rules` looks at the change, and there's nothing for cargo to
+/// CI always sets `RULES_ALLOW_OUTSIDE`. `rules` looks at the change, and there's nothing else to
 /// check.
 #[test]
 fn a_change_that_is_only_outside_the_engine_needs_no_cargo() {
@@ -1016,29 +1382,53 @@ fn a_change_that_is_only_outside_the_engine_needs_no_cargo() {
     let mut words = checked.rules("change").to_vec();
     words.sort_unstable();
     assert_eq!(words, ["--allow-outside", "--base", &left]);
-    let steps = checked.steps();
-    let checks = steps.iter().filter(|step| !step.starts_with("rules "));
-    assert_eq!(checks.count(), 0, "cargo has nothing to check here");
+    assert_eq!(checked.steps(), ["rules change"]);
+    assert!(checked.last().starts_with("everything holds"));
+    assert!(!checked.last().contains("no commit was compared"));
 }
 
-/// `rules` refuses such a mix. If it didn't, the engine would still be checked in full.
+/// The short run has nothing to compare either if none of it is committed.
+#[test]
+fn without_a_commit_the_short_run_says_so_too() {
+    let (repo, _) = a_branch_that_changes(&["studio/a.ts"]);
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    repo.write("studio/a.ts", "not committed\n");
+    repo.write("site/new.md", "not committed\n");
+    let checked = repo.check(&[("RULES_BASE", &head), ("RULES_ALLOW_OUTSIDE", "1")]);
+    assert_eq!(checked.code, 0, "everything holds here");
+    assert_eq!(checked.steps(), ["rules change"]);
+    assert!(checked.last().starts_with("everything holds, except: "));
+    assert!(checked.last().contains("no commit was compared"));
+}
+
+/// `rules` refuses such a mix in one commit, and only if it doesn't get the option. The engine is
+/// checked in full.
 #[test]
 fn a_change_of_the_engine_is_never_left_out() {
-    let mixed = ["studio/a.ts", "crates/lotaki-store/src/a.rs"];
-    let (repo, _) = a_branch_that_changes(&mixed);
+    let mixed = ["studio/a.ts", "crates/lotaki-store/src/main.rs"];
+    let (repo, left) = a_branch_that_changes(&mixed);
     let env = [("RULES_BASE", "main"), ("RULES_ALLOW_OUTSIDE", "1")];
-    assert_eq!(repo.check(&env).steps().len(), STEPS.len());
+    let checked = repo.check(&env);
+    assert_eq!(checked.code, 0, "everything holds here");
+    assert_eq!(checked.steps().len(), STEPS.len());
+    assert_eq!(checked.rules("change"), ["--base", &left]);
     repo.does("rules change", "exit 1");
     repo.check(&env).stopped();
 }
 
-/// Nobody has to be allowed to do it by accident.
+/// Nobody can leave the engine out by accident, also not with a value that means no.
 #[test]
-fn without_the_setting_a_change_outside_is_checked_like_any_other() {
+fn a_change_outside_is_checked_like_any_other_unless_the_setting_is_1() {
     let (repo, left) = a_branch_that_changes(&["studio/a.ts"]);
-    let checked = repo.check(&[("RULES_BASE", "main")]);
-    assert_eq!(checked.rules("change"), ["--base", &left]);
-    assert_eq!(checked.steps().len(), STEPS.len());
+    let base = ("RULES_BASE", "main");
+    for value in [None, Some("0"), Some("yes"), Some(""), Some("10")] {
+        let set = value.map(|value| ("RULES_ALLOW_OUTSIDE", value));
+        let env: Vec<_> = [base].into_iter().chain(set).collect();
+        let checked = repo.check(&env);
+        checked.holds_except("the level was not checked");
+        assert_eq!(checked.rules("change"), ["--base", &left]);
+        assert_eq!(checked.steps().len(), STEPS.len());
+    }
 }
 
 // The level and the last line.
@@ -1049,7 +1439,7 @@ fn the_level_is_handed_on() {
     let head = repo.git(&["rev-parse", "HEAD"]);
     let checked = repo.check(&[("RULES_BASE", "main"), ("RULES_LEVEL", "B")]);
     assert_eq!(checked.rules("change"), ["--base", &head, "--level", "B"]);
-    checked.holds_except("branches were not measured");
+    checked.holds_except("no commit was compared, branches were not measured");
     // Without a base nothing looks at the level.
     let checked = repo.check(&[("RULES_LEVEL", "B")]);
     checked.holds_except(NOTHING);
@@ -1058,9 +1448,13 @@ fn the_level_is_handed_on() {
 
 #[test]
 fn the_last_line_names_everything_that_was_not_checked() {
-    let base = ("RULES_BASE", "main");
     let level = ("RULES_LEVEL", "C");
+    let no_commit = ("RULES_BASE", "main");
     let repo = Repo::new();
+    let first = repo.commit("the one before the change");
+    repo.git(&["checkout", "-q", "-b", "mine"]);
+    repo.commit("the change");
+    let base = ("RULES_BASE", first.as_str());
     repo.check(&[]).holds_except(NOTHING);
     repo.check(&[base])
         .holds_except("the level was not checked, branches were not measured");
@@ -1069,13 +1463,19 @@ fn the_last_line_names_everything_that_was_not_checked() {
     let repo = Repo::with_branches();
     repo.check(&[])
         .holds_except("changes were not checked, the level was not checked");
-    repo.check(&[base])
-        .holds_except("the level was not checked");
+    repo.check(&[no_commit])
+        .holds_except("no commit was compared, the level was not checked");
+    repo.check(&[no_commit, level])
+        .holds_except("no commit was compared");
     // Now nothing is left out, so it can't say that something is.
-    let checked = repo.check(&[base, level]);
+    let first = repo.git(&["rev-parse", "HEAD"]);
+    repo.commit("the change");
+    let checked = repo.check(&[("RULES_BASE", &first), level]);
     assert_eq!(checked.code, 0, "everything holds here");
     assert!(checked.last().starts_with("everything holds"));
-    assert!(!checked.last().contains(" not "));
+    for word in [" not ", "no commit"] {
+        assert!(!checked.last().contains(word));
+    }
 }
 
 // Your own settings.
