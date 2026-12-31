@@ -1,11 +1,22 @@
 //! Keeps a lane's log and its tables. It doesn't know what a row is.
 
+mod check;
+mod error;
+mod memory;
+mod store;
+
+pub use error::StoreError;
+pub use memory::Memory;
+pub use store::{
+    Change, Expect, Kind, Log, Logged, Reader, Save, Store, Table, Tables, Transaction, Value, View,
+};
+
 /// A place in a lane's log. 0 is before the first transaction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Lsn(pub u64);
 
 impl Lsn {
-    /// Every LSN is below this.
+    /// Every LSN is below this. A store's `next` can be the limit itself, once the numbers are used up.
     pub const LIMIT: u64 = 1 << 48;
 
     /// The one after this, or `None` if it wouldn't be below the limit.
