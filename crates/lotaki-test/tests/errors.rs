@@ -125,6 +125,12 @@ fn the_lsn_is_named() {
             assert!(has(&text, &lsn.to_string()), "{lsn} is missing: {text}");
         }
     }
+    let too_high = StoreError::TooHigh.to_string();
+    assert!(
+        has(&too_high, &Lsn::LIMIT.to_string()),
+        "{} is missing: {too_high}",
+        Lsn::LIMIT
+    );
 }
 
 #[test]

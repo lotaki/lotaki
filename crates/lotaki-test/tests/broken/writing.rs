@@ -122,6 +122,7 @@ fn a_transaction_names_a_key_once() {
             "6: the end of a range before counts",
             "6: a range before counts below its start",
             "6: an empty range before counts",
+            "6: a reversed range before counts",
             "6: a range before begins after its start",
             "6: a range after a key is fine",
             "6: ranges can't overlap",

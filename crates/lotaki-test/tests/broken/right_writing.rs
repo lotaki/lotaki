@@ -443,7 +443,16 @@ impl Right {
             let start =
                 self.is("6: a range before counts below its start") && key < from.as_slice();
             let nothing = self.is("6: an empty range before counts") && from >= to && key == from;
-            if (other && key >= from.as_slice() && key < to.as_slice()) || end || start || nothing {
+            let reversed = self.is("6: a reversed range before counts")
+                && from > to
+                && key >= to.as_slice()
+                && key <= from.as_slice();
+            if (other && key >= from.as_slice() && key < to.as_slice())
+                || end
+                || start
+                || nothing
+                || reversed
+            {
                 return Err(StoreError::TwiceInOne {
                     table,
                     key: key.to_vec(),

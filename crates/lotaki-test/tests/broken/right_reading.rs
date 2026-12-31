@@ -692,6 +692,9 @@ impl Store for Right {
         if self.is("allowed: trim keeps more") {
             oldest = Lsn(if oldest.0 < 8 { 1 } else { 8 });
         }
+        if self.is("allowed: trim keeps the newest") && state.newest.0 > 0 {
+            oldest = oldest.min(state.newest);
+        }
         if self.is("trim gives what it's asked for") {
             return Ok(before);
         }
@@ -803,6 +806,17 @@ impl View for Held {
                 ..value
             }));
         }
+        if self.is("get leaks reserved outside row")
+            && table == Table::Meta
+            && key.starts_with(&[0xFF; 8])
+        {
+            return Ok(Some(Value {
+                kind: Kind::Ordinary,
+                lsn: Lsn(1),
+                older: None,
+                contents: Vec::new(),
+            }));
+        }
         Ok(self.rows.get(&(table, key.to_vec())).cloned())
     }
 
@@ -823,6 +837,15 @@ impl View for Held {
         let open = self.shared.open.fetch_add(1, SeqCst);
         let depth = self.shared.depth.fetch_add(1, SeqCst) + 1;
         let _depth = Depth(&self.shared.depth);
+        if self.is("scan leaks reserved outside row") && table == Table::Meta {
+            let marker = Value {
+                kind: Kind::Ordinary,
+                lsn: Lsn(1),
+                older: None,
+                contents: Vec::new(),
+            };
+            let _ = each(&[0xFF; 8], &marker);
+        }
         if self.is("a scan breaks the view") && open > 0 {
             return Ok(());
         }

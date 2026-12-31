@@ -51,6 +51,7 @@ fn what_the_promises_allow_is_fine() {
     for allowed in [
         "allowed: Soon flushes too",
         "allowed: trim keeps more",
+        "allowed: trim keeps the newest",
         "allowed: Trimmed between skipped numbers",
     ] {
         for promise in PROMISES {
@@ -96,6 +97,14 @@ fn promise_12_notices() {
         promise_12,
         &[
             ("get cuts long keys", "what get gives for any bytes"),
+            (
+                "get leaks reserved outside row",
+                "what get gives for reserved bytes",
+            ),
+            (
+                "scan leaks reserved outside row",
+                "what a scan shows for reserved bytes",
+            ),
             ("a scan has its end too", scan),
             ("a scan leaves out where it begins", scan),
             ("a scan turns its ends round", scan),
