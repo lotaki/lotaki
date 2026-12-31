@@ -19,7 +19,19 @@ import {
   WIDTHS,
 } from './lib.mjs';
 
-const PAGES = ['/', '/how-it-works', '/queries', '/extensions', '/agents', '/security', '/plan'];
+const PAGES = [
+  '/',
+  '/how-it-works',
+  '/queries',
+  '/extensions',
+  '/crdt',
+  '/live',
+  '/auth',
+  '/permissions',
+  '/agents',
+  '/security',
+  '/plan',
+];
 const hasClass = (page, selector, name) =>
   page.evaluate(([s, n]) => document.querySelector(s).classList.contains(n), [selector, name]);
 /** The marked item of the index that has `id`. The landing page has two indexes. */
@@ -122,6 +134,10 @@ test('moving between pages', async ({ open, ok }) => {
     ['Engine', '/how-it-works', null, true],
     ['Pipelines', '/queries', 'Query, pipe, and compute', true],
     ['Extensions', '/extensions', 'Extend the engine', true],
+    ['CRDT', '/crdt', 'Edit together', true],
+    ['Live Queries', '/live', 'Every query can go live', true],
+    ['Auth', '/auth', 'Auth built into your data', true],
+    ['Permissions', '/permissions', 'Every access model', true],
     ['Agents', '/agents', null, false],
     ['Roadmap', '/plan', null, false],
   ]) {
@@ -732,6 +748,38 @@ test('Extensions', async ({ open, ok }) => {
   ok('watch step 4 locks session', /temporary core limit/.test(await text(page, '#spotlight [role=status]')));
 });
 
+test('CRDT, Live, Auth, Permissions', async ({ open, ok }) => {
+  const crdt = await open('/crdt');
+  await group(crdt, 'Mergeable column kinds').getByRole('button').nth(5).click();
+  ok('CRDT shows RichText', /RichText/.test(await text(crdt, '#types pre')));
+  await group(crdt, 'Mixed column scenario').getByRole('button').nth(1).click();
+  ok('CRDT mix switches scenario', /RichText/.test(await text(crdt, '#mix table')));
+  await group(crdt, 'Offline scenarios').getByRole('button').nth(2).click();
+  ok('CRDT offline verifies rules', /author/.test(await text(crdt, '#offline [role=status]')));
+
+  const live = await open('/live');
+  await group(live, 'Live stream events').getByRole('button').nth(4).click();
+  ok('Live shows resume token', /Live::Caught/.test(await text(live, '#stream pre')));
+  await group(live, 'Live update strategies').getByRole('button').nth(2).click();
+  ok('Live explains fan-out', /fingerprint/.test(await text(live, '#strategies [role=status]')));
+  await group(live, 'Live query SDK').getByRole('button').nth(2).click();
+  ok('Live shows Python async for', /async for/.test(await text(live, '#clients pre')));
+
+  const auth = await open('/auth');
+  await group(auth, 'Sign-in methods').getByRole('button').nth(3).click();
+  ok('Auth shows lotaki dev', /lotaki dev/.test(await text(auth, '#methods pre')));
+  await group(auth, 'Org auth capabilities').getByRole('button').nth(1).click();
+  ok('Auth explains impersonation', /passwords/.test(await text(auth, '#orgs [role=status]')));
+
+  const perms = await open('/permissions');
+  await group(perms, 'Access models').getByRole('button').nth(4).click();
+  ok('Permissions shows quotas & four-eyes', /approved by 2/.test(await text(perms, '#models pre')));
+  await group(perms, 'Permission diagnostics').getByRole('button').nth(2).click();
+  ok('Permissions explains unknown', /unknown/.test(await text(perms, '#explain pre')));
+  await group(perms, 'Advanced permission guard').getByRole('button').nth(1).click();
+  ok('Permissions explains totals-only', /10 distinct/.test(await text(perms, '#masking pre')));
+});
+
 /* ---------- sub pages ---------- */
 
 test('How it works', async ({ open, ok }) => {
@@ -992,7 +1040,19 @@ for (const [width, height] of [
 ])
   test(`Back, then Tab, at ${width}`, async ({ open, ok }) => {
     await Promise.all(
-      ['/', '/how-it-works', '/queries', '/extensions', '/agents', '/security', '/plan'].map(async (path) => {
+      [
+        '/',
+        '/how-it-works',
+        '/queries',
+        '/extensions',
+        '/crdt',
+        '/live',
+        '/auth',
+        '/permissions',
+        '/agents',
+        '/security',
+        '/plan',
+      ].map(async (path) => {
         const page = await open(path, { width, height, reducedMotion: 'reduce' });
         const other = path === '/plan' ? '/queries' : '/plan';
         const end = await page.evaluate(() => document.body.scrollHeight - innerHeight);

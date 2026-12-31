@@ -36,7 +36,11 @@ const LANGUAGES: Record<Language, [Look | typeof DTL_IN_IT, string][]> = {
   rules: [
     ['no', String.raw`\/\/[^\n]*`],
     ...DTL,
-    ['wo', String.raw`(?<=(?:^|\n)\s*)(?:allow|require|limit)\b|${oneOf('within except has where')}`],
+    ['va', String.raw`\b\d+(?:\.\d+)?\b`],
+    [
+      'wo',
+      String.raw`(?<=(?:^|\n)\s*)(?:table|role|allow|require|limit|show|level|label|share|belongs|may)\b|${oneOf(`within except has where includes also from with when set of approved by different per unless as to give can`)}`,
+    ],
   ],
   rust: [
     ['no', SLASH_COMMENT],

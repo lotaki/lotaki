@@ -285,9 +285,9 @@
   }
   .dd .dd-panel {
     position: absolute;
-    left: -156px;
+    left: -176px;
     top: 56px;
-    width: 560px;
+    width: 600px;
     background: var(--pan);
     border: 1px solid var(--line2);
     box-shadow: 0 22px 48px #000b;
@@ -303,8 +303,8 @@
     display: grid;
     align-content: start;
     justify-content: stretch;
-    gap: 8px;
-    padding: 20px 22px;
+    gap: 5px;
+    padding: 15px 20px;
     background: var(--pan);
     white-space: normal;
     transition: background 0.16s var(--ease);

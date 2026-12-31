@@ -29,6 +29,10 @@ const ALL_SITE_FILES = [
   'app/(home)/agents/page.tsx',
   'app/(home)/security/page.tsx',
   'app/(home)/extensions/page.tsx',
+  'app/(home)/crdt/page.tsx',
+  'app/(home)/live/page.tsx',
+  'app/(home)/auth/page.tsx',
+  'app/(home)/permissions/page.tsx',
   'app/(home)/plan/page.tsx',
   'app/docs/layout.tsx',
   'app/docs/[[...slug]]/page.tsx',
@@ -45,6 +49,10 @@ const ALL_SITE_FILES = [
   ...walk(join(SITE, 'components/site/agents')).map((p) => relative(SITE, p)),
   ...walk(join(SITE, 'components/site/security')).map((p) => relative(SITE, p)),
   ...walk(join(SITE, 'components/site/extensions')).map((p) => relative(SITE, p)),
+  ...walk(join(SITE, 'components/site/crdt')).map((p) => relative(SITE, p)),
+  ...walk(join(SITE, 'components/site/live')).map((p) => relative(SITE, p)),
+  ...walk(join(SITE, 'components/site/auth')).map((p) => relative(SITE, p)),
+  ...walk(join(SITE, 'components/site/permissions')).map((p) => relative(SITE, p)),
   ...walk(join(SITE, 'components/site/plan')).map((p) => relative(SITE, p)),
 ];
 
@@ -109,6 +117,10 @@ const HERO_FILES = [
   'components/site/agents/hero.tsx',
   'components/site/security/hero.tsx',
   'components/site/extensions/hero.tsx',
+  'components/site/crdt/hero.tsx',
+  'components/site/live/hero.tsx',
+  'components/site/auth/hero.tsx',
+  'components/site/permissions/hero.tsx',
   'components/site/plan/finder.tsx',
 ];
 for (const rel of HERO_FILES) {
@@ -129,6 +141,10 @@ const pages = readFileSync(join(SITE, 'components/site/pages.ts'), 'utf8');
 const footer = readFileSync(join(SITE, 'components/site/footer.tsx'), 'utf8');
 check('pages.ts links Roadmap (/plan)', /'\/plan',\s*'Roadmap'/.test(pages));
 check('pages.ts links Extensions (/extensions)', /'\/extensions',\s*'Extensions'/.test(pages));
+check('pages.ts links CRDT (/crdt)', /'\/crdt',\s*'CRDT'/.test(pages));
+check('pages.ts links Live Queries (/live)', /'\/live',\s*'Live Queries'/.test(pages));
+check('pages.ts links Auth (/auth)', /'\/auth',\s*'Auth'/.test(pages));
+check('pages.ts links Permissions (/permissions)', /'\/permissions',\s*'Permissions'/.test(pages));
 check('pages.ts uses Pipelines (not Queries & Code)', /'\/queries',\s*'Pipelines'/.test(pages));
 check('nav has nested Platform dropdown', /className="dd"/.test(nav) && /Platform/.test(nav));
 check('nav has Get started CTA', /Get started/.test(nav));
