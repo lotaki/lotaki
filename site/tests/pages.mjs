@@ -22,6 +22,7 @@ import {
 const PAGES = [
   '/',
   '/how-it-works',
+  '/multi-tenancy',
   '/queries',
   '/extensions',
   '/crdt',
@@ -132,12 +133,13 @@ test('moving between pages', async ({ open, ok }) => {
   await page.evaluate(() => (window.sameVisit = true));
   for (const [name, path, heading, nested] of [
     ['Engine', '/how-it-works', null, true],
+    ['Multi-Tenancy', '/multi-tenancy', 'Native multi-tenancy', true],
     ['Pipelines', '/queries', 'Query, pipe, and compute', true],
     ['Extensions', '/extensions', 'Extend the engine', true],
-    ['CRDT', '/crdt', 'Edit together', true],
+    ['CRDT', '/crdt', 'Conflict-free columns', true],
     ['Live Queries', '/live', 'Every query can go live', true],
     ['Auth', '/auth', 'Auth built into your data', true],
-    ['Permissions', '/permissions', 'Every access model', true],
+    ['Permissions', '/permissions', 'Every rule. One check', true],
     ['Agents', '/agents', null, false],
     ['Roadmap', '/plan', null, false],
   ]) {
@@ -778,6 +780,17 @@ test('CRDT, Live, Auth, Permissions', async ({ open, ok }) => {
   ok('Permissions explains unknown', /unknown/.test(await text(perms, '#explain pre')));
   await group(perms, 'Advanced permission guard').getByRole('button').nth(1).click();
   ok('Permissions explains totals-only', /10 distinct/.test(await text(perms, '#masking pre')));
+
+  const tenancy = await open('/multi-tenancy');
+  await group(tenancy, 'Multi-tenancy architecture').getByRole('button').nth(0).click();
+  ok('Tenancy compares shared tables', /Missed WHERE/.test(await text(tenancy, '#fit table')));
+  await group(tenancy, 'Multi-tenancy mechanics').getByRole('button').nth(4).click();
+  ok('Tenancy explains live moves', /Flip 1 owner/.test(await text(tenancy, '#mechanics pre')));
+  await group(tenancy, 'Multi-tenancy use cases').getByRole('button').nth(1).click();
+  ok(
+    'Tenancy maps AI agent budgets',
+    /tenant_budget_usd/.test(await text(tenancy, '#use-cases pre')),
+  );
 });
 
 /* ---------- sub pages ---------- */

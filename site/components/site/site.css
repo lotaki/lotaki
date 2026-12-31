@@ -285,9 +285,9 @@
   }
   .dd .dd-panel {
     position: absolute;
-    left: -176px;
+    left: -310px;
     top: 56px;
-    width: 600px;
+    width: 760px;
     background: var(--pan);
     border: 1px solid var(--line2);
     box-shadow: 0 22px 48px #000b;
@@ -295,7 +295,7 @@
   }
   .dd-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 1px;
     background: var(--line);
   }
@@ -304,7 +304,7 @@
     align-content: start;
     justify-content: stretch;
     gap: 5px;
-    padding: 15px 20px;
+    padding: 15px 18px;
     background: var(--pan);
     white-space: normal;
     transition: background 0.16s var(--ease);

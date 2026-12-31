@@ -25,6 +25,7 @@ const ALL_SITE_FILES = [
   'app/layout.tsx',
   'app/(home)/page.tsx',
   'app/(home)/how-it-works/page.tsx',
+  'app/(home)/multi-tenancy/page.tsx',
   'app/(home)/queries/page.tsx',
   'app/(home)/agents/page.tsx',
   'app/(home)/security/page.tsx',
@@ -45,6 +46,7 @@ const ALL_SITE_FILES = [
   'components/site/page-parts.tsx',
   ...walk(join(SITE, 'components/site/home')).map((p) => relative(SITE, p)),
   ...walk(join(SITE, 'components/site/how')).map((p) => relative(SITE, p)),
+  ...walk(join(SITE, 'components/site/tenancy')).map((p) => relative(SITE, p)),
   ...walk(join(SITE, 'components/site/queries')).map((p) => relative(SITE, p)),
   ...walk(join(SITE, 'components/site/agents')).map((p) => relative(SITE, p)),
   ...walk(join(SITE, 'components/site/security')).map((p) => relative(SITE, p)),
@@ -113,6 +115,7 @@ for (const rel of ALL_SITE_FILES) {
 // 2. Hero display word-budget check (title <= 7 words, lead <= 12 words)
 const HERO_FILES = [
   'components/site/how/hero.tsx',
+  'components/site/tenancy/hero.tsx',
   'components/site/queries/builder.tsx',
   'components/site/agents/hero.tsx',
   'components/site/security/hero.tsx',
@@ -141,6 +144,7 @@ const pages = readFileSync(join(SITE, 'components/site/pages.ts'), 'utf8');
 const footer = readFileSync(join(SITE, 'components/site/footer.tsx'), 'utf8');
 check('pages.ts links Roadmap (/plan)', /'\/plan',\s*'Roadmap'/.test(pages));
 check('pages.ts links Extensions (/extensions)', /'\/extensions',\s*'Extensions'/.test(pages));
+check('pages.ts links Multi-Tenancy (/multi-tenancy)', /'\/multi-tenancy',\s*'Multi-Tenancy'/.test(pages));
 check('pages.ts links CRDT (/crdt)', /'\/crdt',\s*'CRDT'/.test(pages));
 check('pages.ts links Live Queries (/live)', /'\/live',\s*'Live Queries'/.test(pages));
 check('pages.ts links Auth (/auth)', /'\/auth',\s*'Auth'/.test(pages));
