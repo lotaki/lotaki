@@ -7,6 +7,7 @@ import {
   nameProblem,
   putToUse,
   settingsOf,
+  settingsProblem,
   stopsOf,
   type Agent,
   type Case,
@@ -40,7 +41,7 @@ export const agents = ({ world, tenant, changed }: Host): Services['agents'] => 
   /** A version is kept with everything it had. An agent that never had one since you came has only the one it runs. */
   const versionsOf = (a: Agent): Version[] =>
     world.versions[a.uid] ??
-    (a.inUse ? [{ n: a.version, day: '9 December', who: 'Mika', about: 'First version', runs: 0, settings: settingsOf(a.inUse) }] : []);
+    (a.inUse ? [{ n: a.version, day: '9 December', who: 'You', about: 'First version', runs: 0, settings: settingsOf(a.inUse) }] : []);
   const waitingFor = (uid: number) => world.approvals.filter((w) => w.by === uid && w.run);
   return {
     list: async () => ({ agents: world.agents, templates: TEMPLATES, kit: kit() }),
@@ -54,11 +55,8 @@ export const agents = ({ world, tenant, changed }: Host): Services['agents'] => 
     },
     change: async (uid, settings) =>
       update(uid, (a) => {
-        if (!a.yours && (settings.change || settings.writesAfter?.length || settings.trusted?.length))
-          throw new Refused('Only the schema you wrote can loosen that.');
-        const { tools, models } = kit();
-        const [gone] = [...(settings.tools ?? []).filter((t) => !tools[t]), ...(settings.models ?? []).filter((m) => !models[m])];
-        if (gone) throw new Refused(`There's nothing called ${gone} for an agent to use.`);
+        const problem = settingsProblem(kit(), a, settings);
+        if (problem) throw new Refused(problem);
         return { ...a, ...settings };
       }),
     rename: async (uid, typed) =>
@@ -76,13 +74,14 @@ export const agents = ({ world, tenant, changed }: Host): Services['agents'] => 
     use: async (uid) => {
       const agent = find(uid);
       if (agent.yours) throw new Refused(`${agent.name} is in your schema, and your schema is in your code. Copy it from here, and deploy it.`);
+      // two presses are one version
+      if (agent.version && !hasChanges(kit(), agent)) throw new Refused(`Version ${agent.version} has these settings already.`);
       const [stop] = stopsOf(kit(), agent);
       if (stop) throw new Refused(stop.words);
       const version = draftOf(agent);
       const settings = settingsOf(agent);
       const about = version > 1 ? 'Changed in Studio' : 'First version';
       world.versions = { ...world.versions, [uid]: [...versionsOf(agent), { n: version, day: 'Today', who: 'You', about, runs: 0, settings }] };
-      world.moved = world.moved.filter((run) => !waitingFor(uid).some((w) => w.run === run));
       update(uid, (a) =>
         putToUse({
           ...a,
@@ -91,13 +90,17 @@ export const agents = ({ world, tenant, changed }: Host): Services['agents'] => 
         }),
       );
     },
-    setRunning: async (uid, running) => update(uid, (a) => ({ ...a, running })),
+    setRunning: async (uid, running) =>
+      update(uid, (a) => {
+        if (!a.version) throw new Refused(`${a.name} is a draft. It has to go live first.`);
+        return { ...a, running };
+      }),
     forget: async (uid, fact) =>
       update(uid, (a) => ({ ...a, facts: a.facts.filter((f) => f.what !== fact) })),
 
     async cases(uid) {
       const agent = find(uid);
-      return { cases: casesOf(agent), items: itemsOf(agent), ask: sampleAsk(agent) };
+      return { cases: casesOf(agent), items: itemsOf(agent), ask: sampleAsk(agent, itemsOf(agent)) };
     },
     async saveCase(uid, one) {
       const all = casesOf(find(uid));
@@ -112,13 +115,16 @@ export const agents = ({ world, tenant, changed }: Host): Services['agents'] => 
     async compare(uid) {
       const agent = find(uid);
       const there = itemsOf(agent).map((i) => i.id);
+      const all = casesOf(agent);
       // what it can read decides what there is to try it on
-      const cases = casesOf(agent).filter((c) => there.includes(c.item));
+      const cases = all.filter((c) => there.includes(c.item));
+      const left = all.length - cases.length;
       const { inUse } = agent;
-      if (inUse && !hasChanges(agent)) return { cases, after: sideOf(kit(), agent, `Version ${agent.version}`, cases) };
-      const can = inUse && itemsOf(inUse).some((i) => i.id === cases[0]?.item);
+      if (inUse && !hasChanges(kit(), agent)) return { cases, left, after: sideOf(kit(), agent, `Version ${agent.version}`, cases) };
+      const can = inUse && itemsOf(inUse).some((i) => cases.some((c) => c.item === i.id));
       return {
         cases,
+        left,
         ...(can && { before: sideOf(kit(), inUse, `Version ${agent.version}`, cases) }),
         after: sideOf(kit(), agent, `Draft ${draftOf(agent)}`, cases),
       };

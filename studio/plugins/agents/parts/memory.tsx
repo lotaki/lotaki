@@ -16,7 +16,7 @@ import { flushSync } from 'react-dom';
 import { useBuilding, useSheets } from '../edit';
 import { Section } from '../fields';
 import type { PartProps } from '../points';
-import { isLimited, MEMORIES, MEMORY_IDS, OWN, type Agent } from '../share';
+import { isLimited, MEMORIES, MEMORY_IDS, OWN, RANGES, type Agent } from '../share';
 
 export default function Memory({ agent, edit }: PartProps) {
   const { kit } = useBuilding();
@@ -48,7 +48,7 @@ export default function Memory({ agent, edit }: PartProps) {
             <Slider
               id="agent-sure"
               label="How sure it has to be"
-              range={[50, 95, 5]}
+              range={RANGES.sure}
               value={agent.sure}
               format={(n) => `${n}%`}
               onChange={(sure) => edit({ sure })}

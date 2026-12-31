@@ -30,7 +30,7 @@ registerHooks({
   },
 });
 
-export const { assemble, problems } = await import('../core/assemble.ts');
+export const { appOf, assemble, problems } = await import('../core/assemble.ts');
 
 /** "standard" and "example" are folders in editions/. Anything else is the name of a package. */
 export const isFolder = (name) => existsSync(path.join(ROOT, 'editions', name, 'index.ts'));

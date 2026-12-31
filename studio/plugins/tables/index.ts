@@ -18,6 +18,7 @@ export default definePlugin({
         follows: true,
         fills: true,
         count: async (open) => (await open('tables').list()).length,
+        shape: 'grid',
         load: () => import('./page'),
       },
     ],

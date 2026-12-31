@@ -31,7 +31,7 @@ export const queries = (host: Host): Services['queries'] => {
   };
   return {
     list: async () => ({
-      queries: world.queries.map((q) => ({
+      queries: host.place.queries.map((q) => ({
         ...q,
         usedBy: inUse(world)
           .filter((a) => a.tools.includes(q.name))
@@ -45,15 +45,17 @@ export const queries = (host: Host): Services['queries'] => {
       const { query, mistake } = read(text, host.place.tables());
       if (!query) throw new Refused(mistake.message);
       const saved = { name, about, text, writes, params };
-      world.queries = world.queries.some((q) => q.name === name)
-        ? world.queries.map((q) => (q.name === name ? saved : q))
-        : [...world.queries, saved];
+      const { place } = host;
+      place.queries = place.queries.some((q) => q.name === name)
+        ? place.queries.map((q) => (q.name === name ? saved : q))
+        : [...place.queries, saved];
       host.changed();
     },
     async remove(name) {
       const [agent] = inUse(world).filter((a) => a.tools.includes(name));
       if (agent) throw new Refused(`${agent.name} uses it. Take it off that agent's tools first.`);
-      world.queries = world.queries.filter((q) => q.name !== name);
+      const { place } = host;
+      place.queries = place.queries.filter((q) => q.name !== name);
       host.changed();
     },
     run: async (asked) => run(parsed(asked), asked.params),

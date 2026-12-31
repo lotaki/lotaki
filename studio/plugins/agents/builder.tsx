@@ -24,7 +24,7 @@ import {
 } from '@lotaki/studio/ui';
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
 import { Below, Schema } from './below';
-import { BuildingContext, useEdits, type Building } from './edit';
+import { BuildingContext, useEdits, useNearFocus, type Building } from './edit';
 import { AgentList, PartLinks, useParts } from './list';
 import {
   agentSheets,
@@ -53,7 +53,7 @@ export function Builder({ agent: kept, agents, kit }: { agent: Agent; agents: Ag
   const act = useAct();
   const service = useService('agents');
   const parts = useParts();
-  const { agent, ...edits } = useEdits(kept);
+  const { agent, isSaving, ...edits } = useEdits(kept);
   const { uid, name, version, running, yours } = agent;
   const usual = useAsk('agents', (s) => s.usual(uid), [uid]);
   const waiting = useAsk('agents', (s) => s.waiting(uid), [uid]);
@@ -74,7 +74,7 @@ export function Builder({ agent: kept, agents, kit }: { agent: Agent; agents: Ag
   }, [called, name]);
 
   // a phone shows the parts or one of them, so each starts at its top, and back you're at the one you came from
-  const box = useRef<HTMLDivElement>(null);
+  const box = useNearFocus();
   const before = useRef(asked);
   useEffect(() => {
     const from = before.current;
@@ -97,7 +97,7 @@ export function Builder({ agent: kept, agents, kit }: { agent: Agent; agents: Ag
     Object.fromEntries(parts.map((p) => [p.id, p.checks ?? []])),
   );
   const stops = found.found.filter((c) => c.level === 'stop');
-  const changed = hasChanges(agent);
+  const changed = hasChanges(kit, agent);
   const testing = part.id === 'test' && !!known;
 
   const picture: Picture = {
@@ -169,7 +169,7 @@ export function Builder({ agent: kept, agents, kit }: { agent: Agent; agents: Ag
   );
 
   const screen = <Shown key={uid} item={part} props={{ agent, edit: edits.edit }} />;
-  const building: Building = { ...edits, agents, kit, usual, touched, tries, tried };
+  const building: Building = { ...edits, agents, kit, usual, stops, touched, tries, tried };
   return (
     <BuildingContext value={building}>
       <div className="bld" ref={box}>
@@ -192,7 +192,7 @@ export function Builder({ agent: kept, agents, kit }: { agent: Agent; agents: Ag
           open={name}
           onClose={close}
           isChanged={changed || !version}
-          state={!version ? 'Draft. Nothing runs' : changed ? `Saved. ${runs}` : runs}
+          state={isSaving ? 'Saving' : !version ? 'Draft. Nothing runs' : changed ? `Saved. ${runs}` : runs}
           actions={actions}
           about={
             !version

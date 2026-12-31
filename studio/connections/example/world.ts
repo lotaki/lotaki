@@ -1,18 +1,20 @@
 import { Refused } from '@lotaki/studio';
 import type { Agent, Case, Version } from '@lotaki/studio/plugins/agents/share';
+import type { Job, JobRun, Planned } from '@lotaki/studio/plugins/jobs/share';
 import type { Saved } from '@lotaki/studio/plugins/queries/share';
 import type { Verdict } from '@lotaki/studio/plugins/runs/share';
 import { withEdits } from '@lotaki/studio/plugins/schema/share';
 import type { Table } from '@lotaki/studio/plugins/tables/share';
+import { firstLogin, type Login } from './auth-data';
 import { FIRST_AGENTS, FIRST_VERSIONS, MANY_AGENTS } from './agent-data';
 import { FIRST_FUNCTIONS, type Own } from './function-data';
-import { FIRST_JOBS, type Job } from './jobs';
+import { FIRST_JOBS, FIRST_PLANNED, FIRST_RUNS } from './job-data';
 import { countNow, rowsNow, type View, type Written } from './log';
 import { ACME, GLOBEX, NOTHING, type Base, type Entry } from './rows';
 import { FIRST_APPROVALS, RUNS, type PastRun, type Waiting } from './run-data';
 import { firstAccess, type Access } from './people-data';
 import { FIRST_QUERIES } from './query-data';
-import { branchOf, firstBranches, viewOf, write, type Space } from './space';
+import { branchOf, firstBranches, queriesOf, setQueries, viewOf, write, type Space } from './space';
 
 /** Everything the example keeps for one tenant. The services read it and change it. */
 export type World = {
@@ -27,22 +29,32 @@ export type World = {
   moved: string[];
   approvals: Waiting[];
   runs: PastRun[];
-  queries: Saved[];
   /** The ones made in here. Your code has its own. */
   functions: Own[];
   jobs: Job[];
+  /** What runs once at a moment, and what ran. */
+  planned: Planned[];
+  /** The number of the last one that was planned, so a new one never gets an old number. */
+  lastPlan: number;
+  jobRuns: JobRun[];
+  /** Whether your code has functions that can run by themselves here. */
+  works: boolean;
   /** The people, the roles, and who has which. */
   access: Access;
+  /** Their sessions and invitations, and what was tried. */
+  login: Login;
   /** What you said about a run. */
   verdicts: Record<string, Verdict>;
 };
 
-const spaceOf = (base: Base): Space => ({ base, main: [], schema: [], branches: [] });
+const spaceOf = (base: Base, queries: Saved[] = []): Space => ({ base, main: [], schema: [], queries, branches: [] });
 export function worldOf(tenant: string): World {
   const base = tenant === 'Acme' || tenant === 'Umbra' ? ACME : tenant === 'Globex' ? GLOBEX : NOTHING;
+  const access = firstAccess(tenant, base.tables);
   const empty = {
     tenant,
-    access: firstAccess(tenant, base.tables),
+    access,
+    login: firstLogin(tenant, access),
     space: spaceOf(base),
     agents: [],
     versions: {},
@@ -50,25 +62,30 @@ export function worldOf(tenant: string): World {
     moved: [],
     approvals: [],
     runs: [],
-    queries: [],
     functions: [],
     jobs: [],
+    planned: [],
+    lastPlan: 0,
+    jobRuns: [],
+    works: base === ACME,
     verdicts: {},
   };
   // the tables of Acme, without what waits there
-  if (tenant === 'Umbra') return { ...empty, agents: MANY_AGENTS, queries: FIRST_QUERIES };
+  if (tenant === 'Umbra') return { ...empty, agents: MANY_AGENTS, space: spaceOf(ACME, FIRST_QUERIES) };
   if (tenant !== 'Acme') return empty;
   const refunds = FIRST_APPROVALS.find((a) => a.id === 'refunds')!;
   return {
     ...empty,
-    space: { ...spaceOf(ACME), branches: firstBranches(ACME, refunds) },
+    space: { ...spaceOf(ACME, FIRST_QUERIES), branches: firstBranches(ACME, refunds, FIRST_QUERIES) },
     agents: FIRST_AGENTS,
     versions: FIRST_VERSIONS,
     approvals: FIRST_APPROVALS,
     runs: RUNS,
-    queries: FIRST_QUERIES,
     functions: FIRST_FUNCTIONS,
     jobs: FIRST_JOBS,
+    planned: FIRST_PLANNED,
+    lastPlan: 32,
+    jobRuns: FIRST_RUNS,
   };
 }
 
@@ -120,6 +137,14 @@ export class Place {
   }
   rows(table: string, seen: Pick<View, 'changes' | 'until'> = this.view) {
     return rowsNow(this.world.space.base, table, seen);
+  }
+  /** The queries saved here. */
+  get queries() {
+    return queriesOf(this.world.space, this.name);
+  }
+  set queries(now: Saved[]) {
+    this.unlocked();
+    this.world.space = setQueries(this.world.space, this.name, now);
   }
   /** Adds to the log, here. */
   write(made: Written[]) {

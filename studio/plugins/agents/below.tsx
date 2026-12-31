@@ -12,11 +12,12 @@ import {
   Sign,
   useAct,
   useAsk,
+  useStudio,
 } from '@lotaki/studio/ui';
 import { useLayoutEffect, useRef } from 'react';
 import { useBuilding } from './edit';
 import type { useParts } from './list';
-import { blocks, noWord, rust, schemaText, type Agent, type checksOf } from './share';
+import { blocks, hasChanges, noWord, rust, schemaText, type Agent, type checksOf } from './share';
 
 type Found = ReturnType<typeof checksOf>;
 
@@ -101,7 +102,7 @@ export function Schema({ agent, part }: { agent: Agent; part?: string }) {
       <div className="nw">
         <h3>Not in the schema language yet</h3>
         <ul>
-          {noWord(agent).map(({ words, part: of }) => (
+          {noWord(kit, agent).map(({ words, part: of }) => (
             <li key={words} className={names(of === part && 'hot')}>
               {words}
             </li>
@@ -114,13 +115,14 @@ export function Schema({ agent, part }: { agent: Agent; part?: string }) {
 
 function Rust({ agent }: { agent: Agent }) {
   const { kit } = useBuilding();
+  const { tenant } = useStudio();
   const cases = useAsk('agents', (s) => s.cases(agent.uid), [agent.uid]);
   return (
     <Answer of={cases}>
       {({ ask }) => (
         <Scroll className="grow">
           <Code label="The agent in Rust" className="rs1">
-            <Coloured text={rust(kit, agent, ask)} language="rust" />
+            <Coloured text={rust(kit, agent, ask, tenant)} language="rust" />
           </Code>
         </Scroll>
       )}
@@ -150,7 +152,9 @@ export function Below({
   const count = found.found.length;
   const notes = [
     stops ? "It can't go live yet." : 'Nothing stops it from going live.',
-    agent.yours ? 'What the draft says. The lines of this part are lit.' : 'What it would say in a schema.',
+    agent.yours
+      ? `What ${hasChanges(kit, agent) ? 'the draft' : 'your schema'} says. The lines of this part are lit.`
+      : 'What it would say in a schema.',
     'What has a name in Rust so far.',
   ];
   return (

@@ -2,7 +2,7 @@
 
 import { Go, num, plural, useStudio } from '@lotaki/studio/ui';
 import type { CSSProperties } from 'react';
-import { MAIN, undecided, type Branches } from './share';
+import { MAIN, openChoices, type Branches } from './share';
 import { lanesOf, paperOf } from './words';
 
 const DAYS = ['Today', 'Yesterday', '2 days ago'];
@@ -44,7 +44,7 @@ export function BranchMap({
         {lanes.map(({ branch, depth }, i) => {
           const up = i - lanes.findIndex((l) => l.branch.name === branch.parent);
           const marks = [...new Set(branch.marks.map(at))].slice(0, 40);
-          const choices = undecided(branch).length;
+          const choices = openChoices(branch);
           return (
             <li key={branch.name}>
               <Go

@@ -1,28 +1,24 @@
 import { definePlugin } from '@lotaki/studio';
+import './points';
 
-/** `behind` is how many changes in the log it hasn't seen yet. */
-export type Job = { id: string; runsOn: string; behind: number; paused: boolean };
-export type JobsService = {
-  list: () => Promise<Job[]>;
-  setPaused: (id: string, paused: boolean) => Promise<void>;
-};
-
-declare module '@lotaki/studio' {
-  interface Services {
-    jobs: JobsService;
-  }
-}
+export type * from './points';
 
 export default definePlugin({
   id: 'jobs',
   name: 'Jobs',
-  about: 'Code that runs when a row changes, and a way to pause it.',
+  about: 'Code that runs by itself: when a row changes, at set times, or once.',
+  needs: ['settings'],
   adds: {
     page: [
       {
         id: 'jobs',
         title: 'Jobs',
         menu: { group: 'Running it', icon: 'jobs' },
+        lead: 'What runs by itself, and how it went.',
+        makes: true,
+        shape: 'choice',
+        fills: true,
+        waiting: async (open) => (await open('jobs').look()).jobs.filter((j) => j.stuck).length,
         load: () => import('./page'),
       },
     ],

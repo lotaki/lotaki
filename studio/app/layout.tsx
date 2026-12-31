@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import '../core/colors.css';
 import '../core/studio.css';
 import '../core/small.css';
+import { first } from '../core/first';
 import { facts } from './facts';
 import { StudioApp } from './studio-app';
 
@@ -37,6 +38,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       <body>
         {!fixed && <script dangerouslySetInnerHTML={{ __html: theme }} />}
         <StudioApp />
+        <script dangerouslySetInnerHTML={{ __html: first(facts.fixed) }} />
         {children}
       </body>
     </html>

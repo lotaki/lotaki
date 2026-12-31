@@ -4,13 +4,22 @@ import { flip } from '@lotaki/studio/ui';
 import { useBuilding, useSheets } from '../edit';
 import { Choose, Radio, Row, Section, Settings, Tick } from '../fields';
 import type { PartProps } from '../points';
-import { CHANGES, DIRECT, holds, some, writableOf } from '../share';
+import { asksToSave, asksWhenFull, CHANGES, DIRECT, holds, some, writableOf } from '../share';
 import { groupsOf } from './start';
 
 export default function Changes({ agent, edit }: PartProps) {
   const { kit } = useBuilding();
   const sheet = useSheets();
   const { writes, writesAfter, change, yours } = agent;
+  const saves = asksToSave(agent);
+  const approves = change !== DIRECT ? 'Who approves the copy' : saves ? 'Who approves the rest' : 'Who it asks';
+  const helps = [
+    saves &&
+      (change === DIRECT
+        ? "After a stranger's text they approve what isn't ticked for that, and what it wants to remember."
+        : "They see every row that's different, and approve exactly that."),
+    asksWhenFull(agent) && `They're ${saves ? 'also ' : ''}asked when its prompt is full.`,
+  ].filter(Boolean);
   return (
     <>
       <Section title="Where its changes go">
@@ -76,11 +85,14 @@ export default function Changes({ agent, edit }: PartProps) {
           <p className="fine">You made this one in Studio, so only the schema you wrote can allow more after a stranger&apos;s text.</p>
         )}
       </Section>
-      {change !== DIRECT && (
-        <Section title="Who approves the copy">
-          <Row label="Group" help="They see every row that's different, and approve exactly that.">
+      {helps.length > 0 && (
+        <Section title={approves}>
+          <Row
+            label="Group"
+            help={helps.join(' ')}
+          >
             <Choose
-              label="Who approves the copy"
+              label={approves}
               value={agent.approver}
               options={groupsOf(kit)}
               onPick={(approver) => edit({ approver })}

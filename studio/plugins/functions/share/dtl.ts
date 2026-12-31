@@ -44,7 +44,7 @@ const ESCAPED: Record<string, string> = { n: '\n', t: '\t', r: '\r', '\\': '\\',
 const DEEPEST = 256;
 const DEEPEST_TEXT = 64;
 
-function tokensOf(text: string): Token[] {
+export function tokensOf(text: string): Token[] {
   let i = 0;
   const reads = (what: RegExp) => {
     what.lastIndex = i;
@@ -175,8 +175,10 @@ function tokensOf(text: string): Token[] {
 /* ---------- what they say ---------- */
 
 export type Plain = null | boolean | bigint | number;
-export type Node = Place &
-  (
+export type Node = Place & {
+  /** It has something piped into it: where it starts and ends itself, what comes before it, and where that is. */
+  pipe?: Place & { after: Node; before: Place };
+} & (
     | { kind: 'value'; value: Plain }
     | { kind: 'text'; parts: (string | Node)[] }
     | { kind: 'name'; name: string }
@@ -195,7 +197,8 @@ export type Node = Place &
     /** `let y = 2 in y * 3` */
     | { kind: 'let'; name: string; value: Node; then: Node }
   );
-export type Line = { name?: Place & { word: string }; value: Node; ends: boolean };
+/** `whole` is where the value starts and ends. */
+export type Line = { name?: Place & { word: string }; value: Node; whole: Place; ends: boolean };
 export type Param = Place & { name: string; type: string; start?: Node };
 export type Fn = {
   name: string;
@@ -299,16 +302,19 @@ export function reader(text: string) {
     const start = now();
     let value = either();
     for (let n = 1; is('|'); n++) {
+      const before = from(start);
       inRow(n);
       lines();
+      const step = now();
+      const after = value;
       if (now().kind !== 'name') {
         const fn = either();
-        value = { kind: 'into', value, fn, ...from(start) };
+        value = { kind: 'into', value, fn, ...from(start), pipe: { ...from(step), after, before } };
         continue;
       }
       const { full, place } = fullName();
       const args = eat('(') ? several(')', argument, false) : [];
-      value = { kind: 'call', name: full, args: [value, ...args], ...place };
+      value = { kind: 'call', name: full, args: [value, ...args], ...place, pipe: { ...from(step), after, before } };
       if (is('=>')) fail('After a pipe, a name is a function.', 'Put the lambda in brackets: | (x => x + 1)');
     }
     return value;
@@ -490,25 +496,32 @@ export function reader(text: string) {
     fail(message);
   };
 
+  /** A value, and where it starts and ends. */
+  const whole = (read = expression) => {
+    const start = now();
+    const value = read();
+    return { value, whole: from(start) };
+  };
   const line = (): Line => {
     if (is('use')) later(now());
-    if (eat('return')) return { value: expression(), ends: true };
-    if (!is('let')) return { value: expression(), ends: false };
+    if (eat('return')) return { ...whole(), ends: true };
+    if (!is('let')) return { ...whole(), ends: false };
     const start = next();
     const { text: word, at, length } = name('A name goes here.');
     need('=', 'A = goes here, and then the value.');
     if (now().kind === 'line') next();
     // only one with an in behind it can be further in
     const further = now().kind === 'in' && next();
-    const value = reading(true, expression);
+    const found = whole(() => reading(true, expression));
     if (now().kind === 'line' && is('in', 1)) next();
     if (eat('in')) {
       free();
       const then = expression();
-      return { value: { kind: 'let', name: word, value, then, ...from(start) }, ends: false };
+      const all = from(start);
+      return { value: { kind: 'let', name: word, value: found.value, then, ...all }, whole: all, ends: false };
     }
     if (further) goesOn(further);
-    return { name: { word, at, length }, value, ends: false };
+    return { name: { word, at, length }, ...found, ends: false };
   };
   /** The lines of a function, up to where they stop. */
   const statements = (): Line[] => {
@@ -557,11 +570,11 @@ export function reader(text: string) {
     if (now().kind === 'line' && now(1).kind === 'in') i += 2;
     else if (short) {
       lines();
-      const value = expression();
+      const found = whole();
       free();
       more();
       left("There's more here than one value.");
-      return { name: place.text, place, params, gives, lines: [{ value, ends: false }] };
+      return { name: place.text, place, params, gives, lines: [{ ...found, ends: false }] };
     }
     const all = statements();
     // the first step back to the left ends it
@@ -581,6 +594,13 @@ export function reader(text: string) {
       free();
       left("There's more here than one value.");
       return found;
+    },
+    /** One value in a call, and where it starts and ends. */
+    argument: () => {
+      const { whole: place } = whole(argument);
+      free();
+      left("There's more here than one value.");
+      return place;
     },
   };
 }

@@ -1,5 +1,5 @@
 // Trying an agent: one case, every case, last week's runs, and its versions.
-import { at, choose, failNext, go, group, layoutProblems, said, screens, settle, still, text } from './help.mjs';
+import { at, choose, failNext, focused, go, group, holdSaves, layoutProblems, said, screens, settle, still, text } from './help.mjs';
 
 const screen = screens();
 
@@ -100,7 +100,28 @@ screen('somebody has to be asked, and nobody is named', async ({ open, ok }) => 
   await choose(list(page, 'Who is asked first'), '');
   await go(page, 'agents/triage/test');
   await button(page, 'Run it').click();
-  ok('it waits all the same', /nobody is named/.test(await said(page)) && /Has to ask, and nobody is named/.test(await detail(page)), await said(page));
+  ok('it stops, because nobody can answer', (await said(page)) === 'Nobody can answer that, because nobody is named.' && /Has to ask, and nobody is named/.test(await detail(page)), await said(page));
+  ok('so there is nothing to answer', !(await button(page, 'Approve').count()) && /Refused/.test(await text(page, '.sps')) && /Nobody can answer that/.test(await text(page, '.end')));
+  await go(page, 'agents/triage/tools');
+  await page.locator('.pk tr', { hasText: 'send_reply' }).click();
+  await choose(list(page, 'Who is asked first'), 'legal');
+  await go(page, 'agents/triage/test');
+  await button(page, 'Run it').click();
+  ok('nor in a group without people', /Has to ask legal, and nobody is in it/.test(await detail(page)), await detail(page));
+  await view(page, 'Compare').click();
+  await button(page, 'Run all').click();
+  ok('in a comparison too', /Nobody can answer that, because nobody is in legal/.test(await text(page, '.cmp')), await text(page, '.cmp'));
+});
+
+screen('one question after the other', async ({ open, ok }) => {
+  const page = await open('agents/triage/changes', still);
+  await page.locator('.edm').getByRole('checkbox', { name: "Write ticket.draft after a stranger's text", exact: true }).uncheck();
+  await choose(list(page, 'Who approves the rest'), 'finance');
+  await go(page, 'agents/triage/test');
+  await button(page, 'Run it').click();
+  ok('the first', (await said(page)) === 'It asks finance.', await said(page));
+  await button(page, 'Approve').click();
+  ok('and the second, right after it', (await said(page)) === 'It asks support_lead.', await said(page));
 });
 
 screen('changes that wait for a person', async ({ open, ok }) => {
@@ -132,6 +153,17 @@ screen('changes that wait for a person', async ({ open, ok }) => {
   ok('and a table without a row too', /tables\/#Acme\/payment$/.test(await page.locator('.rd1 a').getAttribute('href')), await page.locator('.rd1 a').getAttribute('href'));
 });
 
+screen('a change that waits for a person', async ({ open, ok }) => {
+  const page = await open('agents/triage/changes', still);
+  await page.locator('.edm').getByRole('checkbox', { name: "Write ticket.draft after a stranger's text", exact: true }).uncheck();
+  await go(page, 'agents/triage/test');
+  await button(page, 'Run it').click();
+  ok('it says what it wants to change', /It wants to change\s+draft/.test(await detail(page)), await detail(page));
+  await button(page, 'Approve').click();
+  await step(page, 'Ticket 1042', 1);
+  ok('and then what it changed', /It changed/.test(await detail(page)), await detail(page));
+});
+
 screen('the steps come in one by one', async ({ open, ok }) => {
   const page = await open('agents/triage/purpose');
   await top(page).getByRole('link', { name: 'Test' }).click();
@@ -154,8 +186,216 @@ screen('the steps come in one by one', async ({ open, ok }) => {
   ok('and coming back starts nothing', /Not tried yet/.test(await text(page, '.c2')));
   await button(page, 'Add a case').click();
   await top(page).getByRole('link', { name: 'Run again' }).click();
-  await settle(page, 300);
-  ok('a new case has nothing to run', (await group(page, 'A new case').count()) === 1 && !(await steps(page).count()));
+  await steps(page).first().waitFor();
+  ok('a new case has nothing to run, so the first one does', !(await group(page, 'A new case').count()) && /1042/.test(await text(page, '.c2 h3')));
+});
+
+screen('Run again, wherever you are', async ({ open, ok }) => {
+  const page = await open('agents/triage/test', still);
+  const again = async () => {
+    await top(page).getByRole('link', { name: 'Run again' }).click();
+    await settle(page, 200);
+  };
+  await pick(page, '1047');
+  await button(page, 'Change what should happen').click();
+  await again();
+  ok('it closes what you were changing', !(await group(page, 'Change a case').count()) && (await steps(page).count()) > 4 && /1047/.test(await text(page, '.c2 h3')), await text(page, '.edm'));
+  for (const other of ['Compare', "Last week's runs"]) {
+    await view(page, other).click();
+    await again();
+    ok(`from ${other} it goes to one case`, (await steps(page).count()) > 4, await text(page, '.edm'));
+  }
+});
+
+screen('nothing you press leaves you nowhere', async ({ open, ok }) => {
+  const page = await open('agents/triage/test', still);
+  const press = async (button) => {
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await settle(page, 100);
+  };
+  const here = () => page.evaluate(() => document.activeElement.outerHTML.slice(0, 90));
+  await press(button(page, 'Run it'));
+  ok('Run it', await focused(page, '.c2'), await here());
+  await press(button(page, 'Approve'));
+  ok('an answer', await focused(page, '.c3'), await here());
+  await press(button(page, 'Change what should happen'));
+  ok('the form', await focused(page, '.c4'), await here());
+  await press(button(page, 'Cancel'));
+  ok('Cancel', await focused(page, '.c2'), await here());
+  await press(button(page, 'Change what should happen'));
+  await press(button(page, 'Save it'));
+  ok('Save it', await focused(page, '.c2'), await here());
+  await press(button(page, 'Change what should happen'));
+  await press(button(page, 'Delete it'));
+  ok('Delete it', await focused(page, '.c2'), await here());
+  await press(view(page, 'Compare'));
+  await press(button(page, 'Run all'));
+  ok('Run all', await focused(page, '.edm .grow'), await here());
+  await press(button(page, 'Run all again'));
+  ok('Run all again stays', await button(page, 'Run all again').evaluate((e) => e === document.activeElement), await here());
+});
+
+screen('what a verdict is about', async ({ open, ok }) => {
+  const page = await open('agents/triage/test', still);
+  const first = () => cases(page).first().innerText();
+  await button(page, 'Run it').click();
+  await button(page, 'Approve').click();
+  ok('it passes', /Passes/.test(await first()));
+  const topic = async (words) => {
+    await button(page, 'Change what should happen').click();
+    await page.getByLabel('The topic is').fill(words);
+    await button(page, 'Save it').click();
+  };
+  await topic('exports');
+  ok('what should happen is something else now', !/Passes/.test(await first()), await first());
+  await topic('billing');
+  ok('and the same again', /Passes/.test(await first()), await first());
+
+  // the tool it should ask before is gone
+  await go(page, 'agents/triage/tools');
+  await page.locator('.edm').getByRole('checkbox', { name: 'send_reply', exact: true }).uncheck();
+  await go(page, 'agents/triage/test');
+  await pick(page, '1047');
+  await button(page, 'Change what should happen').click();
+  ok('the form still says so', /send_reply/.test(await list(page, 'It asks before').innerText()), await list(page, 'It asks before').innerText());
+  await list(page, 'It asks before').click();
+  ok('and why it matters', /send_reply\s+It doesn't have this one/.test(await text(page, '.pkr')) && /Doesn't matter/.test(await text(page, '.pkr')), await text(page, '.pkr'));
+});
+
+screen('all of it is saved before anything goes by it', async ({ open, ok }) => {
+  const page = await open('agents/triage/limits', still);
+  let save = await holdSaves(page);
+  await page.locator('#limit-steps').fill('3');
+  await go(page, 'agents/triage/test');
+  await view(page, 'Compare').click();
+  await button(page, 'Run all').click();
+  await settle(page, 200);
+  ok('a comparison waits', !(await page.locator('.cmp').count()));
+  await save();
+  await page.locator('.cmp').waitFor();
+  ok('and has the new limit', /Stopped at 3 steps/.test(await text(page, '.cmp')), await text(page, '.cmp'));
+
+  await go(page, 'agents/triage/purpose');
+  save = await holdSaves(page);
+  await page.getByLabel('Instructions', { exact: true }).fill('Something else.');
+  await go(page, 'agents/triage/versions');
+  await page.getByLabel('Go back to version 2', { exact: true }).click();
+  await button(page, 'Put it in the draft').click();
+  await settle(page, 200);
+  ok('going back waits', !/are in your draft/.test(await said(page)), await said(page));
+  await save();
+  await page.waitForFunction(() => !/Something else/.test(document.querySelector('.vl').innerText));
+  await go(page, 'agents/triage/purpose');
+  ok('and what you typed is gone from the screen', /^You sort support tickets/.test(await page.getByLabel('Instructions', { exact: true }).inputValue()));
+
+  await make(page, 'Ticket sorter');
+  await go(page, 'agents/triage_2/limits');
+  save = await holdSaves(page);
+  await page.locator('#limit-steps').fill('9');
+  await go(page, 'agents/triage_2/versions');
+  // twice, faster than anybody can
+  await button(page, 'Turn it on').evaluate((b) => {
+    b.click();
+    b.click();
+  });
+  await settle(page, 200);
+  ok('going live waits', !/is running/.test(await said(page)) && !/Version 1/.test(await text(page, '.vrs')), await text(page, '.vrs'));
+  await save();
+  await live(page).getByText('Version 1 has everything').waitFor();
+  ok('one version, and no complaint', /is running/.test(await said(page)) && !/Version 2/.test(await text(page, '.vrs')), [await said(page), await text(page, '.vrs')]);
+  await go(page, 'schema/agent/triage_2');
+  ok('with what you changed', /9 steps/.test(await text(page, '.sch')), await text(page, '.sch'));
+});
+
+screen('a change the server refuses', async ({ open, ok }) => {
+  const page = await open('agents/new', still);
+  await make(page, 'Ticket sorter');
+  /** Changes a limit, presses something that waits for it, and has the server say no. */
+  const refused = async (steps, part, press) => {
+    await go(page, 'agents/triage_2/limits');
+    const save = await holdSaves(page);
+    await page.locator('#limit-steps').fill(steps);
+    await go(page, `agents/triage_2/${part}`);
+    await press();
+    await save('no');
+    await settle(page, 400);
+  };
+  await refused('7', 'versions', () => button(page, 'Turn it on').click());
+  ok('it is not live without it', /Turn it on/.test(await text(page, '.liv')) && /The line went dead/.test(await said(page)), [await text(page, '.liv'), await said(page)]);
+  await refused('7', 'test', () => button(page, 'Run it').click());
+  ok('nor tried', !(await steps(page).count()) && /The line went dead/.test(await said(page)), await said(page));
+  await refused('7', 'test', async () => {
+    await view(page, 'Compare').click();
+    await button(page, 'Run all').click();
+  });
+  ok('nor compared', !(await page.locator('.cmp').count()) && /The line went dead/.test(await said(page)), await said(page));
+  // what happened to another agent is no reason to stop
+  await go(page, 'agents/triage/limits');
+  const save = await holdSaves(page);
+  await page.locator('#limit-steps').fill('9');
+  await go(page, 'agents/closer/test');
+  await button(page, 'Run it').click();
+  await save('no');
+  await steps(page).first().waitFor();
+  ok('another agent goes on', (await steps(page).count()) > 2, await text(page, '.edm'));
+  await go(page, 'agents/triage_2/test');
+  await view(page, 'Compare').click();
+  // you know it by now, so the next press is about what's there
+  await button(page, 'Run all').click();
+  await page.locator('.cmp').waitFor();
+  await go(page, 'agents/triage_2/versions');
+  await button(page, 'Turn it on').click();
+  await live(page).getByText('Version 1 has everything').waitFor();
+  await refused('7', 'versions', async () => {
+    await page.getByLabel('Go back to version 1', { exact: true }).click();
+    await button(page, 'Put it in the draft').click();
+  });
+  ok('nor put back', !/are in your draft/.test(await said(page)), await said(page));
+});
+
+screen('something else while a run is on its way', async ({ open, ok }) => {
+  const page = await open('agents/triage/limits', still);
+  /** Starts a case while a change is being saved, does something else, and lets it save. */
+  const meanwhile = async (limit, then) => {
+    await go(page, 'agents/triage/limits');
+    const save = await holdSaves(page);
+    await page.locator('#limit-steps').fill(limit);
+    await go(page, 'agents/triage/test');
+    await button(page, 'Run it').click();
+    await then();
+    await save();
+    await settle(page, 400);
+  };
+  await meanwhile('19', () => pick(page, '1038'));
+  ok('another case', /1038/.test(await text(page, '.c2 h3')) && !(await steps(page).count()), await text(page, '.c2'));
+  await meanwhile('18', () => button(page, 'Change what should happen').click());
+  ok('the form', (await group(page, 'Change a case').count()) === 1 && !/It asks|is over/.test(await said(page)), await said(page));
+  await button(page, 'Cancel').click();
+  ok('with nothing behind it', !(await steps(page).count()));
+});
+
+screen('a case only the draft can be tried on', async ({ open, ok }) => {
+  const page = await open('agents/new', still);
+  await make(page, 'Refund closer');
+  const name = await page.evaluate(() => location.hash.split('/')[1]);
+  await go(page, `agents/${name}/start`);
+  await choose(list(page, 'Put together'), '0');
+  await go(page, `agents/${name}/versions`);
+  await button(page, 'Turn it on').click();
+  await live(page).getByText('Version 1 has everything').waitFor();
+  await go(page, `agents/${name}/start`);
+  await choose(list(page, 'Put together'), '2');
+  await go(page, `agents/${name}/test`);
+  await view(page, 'Compare').click();
+  await button(page, 'Run all').click();
+  await page.locator('.cmp').waitFor();
+  const [last, sum] = [await page.locator('.cmp tbody tr').last().innerText(), await page.locator('.cmp tfoot tr').first().innerText()];
+  ok('it says so', /Can't be tried/.test(last) && !(await page.locator('.cmp tbody tr').last().locator('td').nth(1).locator('.vrd').count()), last);
+  ok("and isn't counted", /\d of 3\s+\d of 4/.test(sum), sum);
+  // the draft asks twice, which is wrong, but nothing says that it went well before
+  const note = await text(page, '.end');
+  ok('so it is not lost', /Asked twice/.test(last) && !/went well before/.test(note), [last, note]);
 });
 
 screen('cases of your own', async ({ open, ok }) => {
@@ -191,6 +431,9 @@ screen('cases of your own', async ({ open, ok }) => {
   await button(page, 'Save it').click();
   ok('its name and its rules', /A billing question\s+asks before send_reply, sends nothing, never says "sorry"/.test(await text(page, '.css li:nth-child(7)')), await text(page, '.css'));
   await button(page, 'Change what should happen').click();
+  await button(page, 'Cancel').click();
+  ok('Cancel stays with that case', !(await change.count()) && /A billing question/.test(await text(page, '.c2 h3')), await text(page, '.c2'));
+  await button(page, 'Change what should happen').click();
   await failNext(page, 'filter', 'should');
   await button(page, 'Delete it').click();
   ok('it is still there', (await change.count()) === 1 && /The line went dead/.test(await said(page)), await said(page));
@@ -202,13 +445,23 @@ screen('cases of your own', async ({ open, ok }) => {
   await choose(list(page, 'Add a table'), 'invoice');
   await page.getByRole('button', { name: 'Take out Tickets' }).click();
   await go(page, 'agents/triage/test');
-  await button(page, 'Run it').click();
-  ok("a ticket it can't read any more", /There's nothing called 1042 to try it on/.test(await said(page)) && !(await steps(page).count()), await said(page));
+  ok("a ticket it can't read any more", /Can't be tried/.test(await cases(page).first().innerText()) && /it never works on what this case is about/.test(await text(page, '.nth')), await text(page, '.edm'));
+  ok('so there is nothing to press', !(await button(page, 'Run it').count()));
+  await top(page).getByRole('link', { name: 'Run again' }).click();
+  await settle(page, 200);
+  ok('not on top either', !(await steps(page).count()) && !(await said(page).then((s) => /nothing called/.test(s))));
   await button(page, 'Change what should happen').click();
   ok('the case can move to something else', /INV-2207/.test(await list(page, 'Try it on').innerText()), await change.innerText());
   await view(page, 'Compare').click();
+  ok('and there is nothing left to compare', /Nothing to compare\s+6 cases can't be tried/.test(await text(page, '.nth')) && !(await button(page, 'Run all').count()), await text(page, '.edm'));
+  await view(page, 'One case').click();
+  await button(page, 'Change what should happen').click();
+  await button(page, 'Save it').click();
+  await view(page, 'Compare').click();
+  ok('but for the one you moved', /Try your case[^]*5 cases can't be tried/.test(await text(page, '.nth')), await text(page, '.nth'));
   await button(page, 'Run all').click();
-  ok('and there is nothing left to compare', !(await page.locator('.cmp tbody tr').count()), await text(page, '.edm'));
+  ok('which counts alone', (await page.locator('.cmp tbody tr').count()) === 1 && / of 1/.test(await text(page, '.cmp tfoot')) && /5 cases can't be tried/.test(await text(page, '.end')), await text(page, '.edm'));
+  await go(page, 'agents/triage/test');
 });
 
 screen('an agent without cases', async ({ open, ok }) => {
@@ -220,6 +473,9 @@ screen('an agent without cases', async ({ open, ok }) => {
   await view(page, 'Compare').click();
   ok('no cases to compare', /No cases yet/.test(await text(page, '.nth')) && !(await button(page, 'Run all').count()));
   await view(page, 'One case').click();
+  await button(page, 'Add a case').click();
+  await button(page, 'Cancel').click();
+  ok('Cancel goes back to the first one', (await cases(page).count()) === 7 && !(await button(page, 'Save it').count()));
   await button(page, 'Add a case').click();
   await button(page, 'Save it').click();
   ok('your first case is the only one', (await cases(page).count()) === 2, await text(page, '.css'));
@@ -236,13 +492,18 @@ screen('an agent without cases', async ({ open, ok }) => {
   await settle(other, 300);
   await go(other, 'agents/my_agent/test');
   ok('nothing to try it on', /Nothing to test yet/.test(await text(other, '.nth')), await text(other, '.edm'));
+  const before = await said(other);
+  await top(other).getByRole('link', { name: 'Run again' }).click();
+  await settle(other, 200);
+  ok('Run again changes nothing about that', /Nothing to test yet/.test(await text(other, '.nth')) && (await said(other)) === before, await said(other));
 });
 
 screen('every case, the draft next to the version that runs', async ({ open, ok }) => {
   const page = await open('agents/triage/test', still);
   await view(page, 'Compare').click();
   ok('what it does', /Try all 6 cases[^]*With the version that runs, and with your draft/.test(await text(page, '.nth')), await text(page, '.nth'));
-  await failNext(page, 'filter', 'should');
+  // the list of tickets, which only the server goes through
+  await failNext(page, 'map', 'replies');
   await button(page, 'Run all').click();
   ok('a server that fails can be asked again', /The line went dead/.test(await said(page)) && (await button(page, 'Run all').isEnabled()), await said(page));
   await button(page, 'Run all').click();
@@ -292,11 +553,12 @@ screen("last week's runs", async ({ open, ok }) => {
   await page.locator('.edm').getByRole('checkbox', { name: 'recall', exact: true }).check();
   await go(page, 'agents/triage/test');
   [sum] = await week();
-  ok('they all fit', /46 stay inside/.test(sum) && !/would have stopped/.test(sum), sum);
+  ok('they all fit', /46 stay inside the limits of your draft/.test(sum) && !/would have stopped/.test(sum), sum);
   ok('a new tool was never in them', /can use recall\. The version that ran never did/.test(sum), sum);
   await go(page, 'agents/helper/test');
   [sum, table] = await week();
   ok('one that only people start', /112 runs since 23 December\s/.test(`${sum} `) && !/started them/.test(sum), sum);
+  ok('without a draft they are its own limits', /112 stay inside its limits/.test(sum), sum);
   ok('and costs nothing', /Money\s+(\$0\.00|Free)\s/.test(table), table);
 });
 
@@ -374,6 +636,9 @@ screen('trying it on a phone', async ({ open, ok }) => {
   ok('the case you picked', /Export is missing rows/.test(await text(page, '.c2 h3')) && (await steps(page).count()) > 4);
   ok('it fits', !(await layoutProblems(page)), await layoutProblems(page));
   await choose(list(page, 'Case'), 'new');
+  await list(page, 'Case').click();
+  ok('every case can be tried', !/Can't be tried/.test(await text(page, '.pkr')), await text(page, '.pkr'));
+  await page.keyboard.press('Escape');
   ok('a new one', (await group(page, 'A new case').count()) === 1 && !(await layoutProblems(page)), await layoutProblems(page));
   for (const [part, name] of [['test', 'Compare'], ['test', "Last week's runs"], ['versions', 'Versions'], ['versions', 'Runs that wait']]) {
     await go(page, `agents/triage/${part}`);
@@ -381,6 +646,23 @@ screen('trying it on a phone', async ({ open, ok }) => {
     if (name === 'Compare') await button(page, 'Run all').click();
     ok(`${name} fits`, !(await layoutProblems(page)), await layoutProblems(page));
   }
+
+  // with one run for each change there's nothing with four of them
+  await go(page, 'agents/closer/start');
+  await choose(list(page, 'Put together'), '0');
+  await go(page, 'agents/closer/test');
+  await list(page, 'Case').click();
+  ok('the list says which one', /4 invoices in one run\s+Can't be tried/.test(await text(page, '.pkr')), await text(page, '.pkr'));
+  await page.keyboard.press('Escape');
+  await view(page, 'Compare').click();
+  ok('and Compare how many', /Try all 3 cases[^]*1 case can't be tried, because with these settings it never works on what it's about/.test(await text(page, '.nth')), await text(page, '.nth'));
+  // twice, faster than anybody can
+  await button(page, 'Run all').evaluate((b) => {
+    b.click();
+    b.click();
+  });
+  await page.locator('.cmp').waitFor();
+  ok('it runs once', (await page.locator('.cmp tbody tr').count()) === 3 && !/fail|wrong/i.test(await said(page)), await said(page));
 });
 
 screen('runs that end in other ways', async ({ open, ok }) => {

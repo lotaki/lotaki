@@ -15,6 +15,7 @@ import { StudioContext } from './context';
 import { Beside, useRoom } from './deck';
 import { Divider, useKeptSize } from './divider';
 import { Sign } from './icon';
+import { LIST_FOLDED, LIST_START, LIST_WIDTH } from './first';
 import { keep, recall } from './kept';
 import { IconButton, IconGo, Pop, Title, Views } from './pieces';
 import { useGoTo } from './route';
@@ -235,9 +236,7 @@ export const Pane = ({
   </section>
 );
 
-const LIST = { start: 240, range: [170, 460] as [number, number], rest: 320 };
-/** Whether the list is folded, for every editor. */
-const FOLDED = 'lotaki-studio-list-folded';
+const LIST = { start: LIST_START, range: [170, 460] as [number, number], rest: 320 };
 
 export type EditorKey = {
   /** What it's called on the keyboard. */
@@ -271,7 +270,7 @@ export function Editor({
 }: {
   /** What the page is called, and the words after it where there's room for a heading. */
   name: string;
-  lead: string;
+  lead?: string;
   /** The place where you make a new one. */
   add?: { name: string; rest: string[] };
   /** What the link back to the list says, on a phone, and where it goes when that isn't the page. */
@@ -303,18 +302,25 @@ export function Editor({
   const { page, whole, setWhole } = useContext(StudioContext);
   const room = useRoom();
   const phone = room !== 'both';
-  const [width, setWidth] = useKeptSize('lotaki-studio-list-width', LIST.start);
-  const [kept, setKept] = useState(() => recall(FOLDED) === 'yes');
+  const [width, setWidth] = useKeptSize(LIST_WIDTH, LIST.start);
+  const [kept, setKept] = useState(() => recall(LIST_FOLDED) === 'yes');
   /** The list is out of the way for now, and this is whether you asked for it anyway. */
   const away = whole || hidesList;
   const [asked, setAsked] = useState(false);
   if (asked && !away) setAsked(false);
-  const folded = away ? !asked : kept;
+  // a phone has the list or what you opened, and never one next to the other
+  const folded = !phone && (away ? !asked : kept);
   const fold = (to: boolean) => {
+    if (phone) return;
     if (away) return setAsked(!to);
-    keep(FOLDED, to ? 'yes' : 'no');
+    keep(LIST_FOLDED, to ? 'yes' : 'no');
     setKept(to);
   };
+  const button = useRef<HTMLButtonElement>(null);
+  // what had the focus in the list can't keep it, so it goes to the button that brings the list back
+  useLayoutEffect(() => {
+    if (folded && document.activeElement!.closest('.edb > .tls')) button.current!.focus();
+  }, [folded]);
   const now = tabs.find((t) => keyOf(t.rest) === open);
 
   const pressed = useRef<(e: globalThis.KeyboardEvent) => void>(null);
@@ -341,6 +347,7 @@ export function Editor({
         <>
           <div className="edc">
             <button
+              ref={button}
               className="tlb"
               type="button"
               aria-expanded={!folded}

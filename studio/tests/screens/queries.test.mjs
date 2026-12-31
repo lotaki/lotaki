@@ -12,7 +12,7 @@ const inBranch = async (page, name) => {
   await settle(page);
 };
 
-const detail = (page) => page.locator('.bdt');
+const detail = (page) => page.locator('.dtl');
 
 const editor = (page) => page.getByLabel('The query');
 
@@ -251,6 +251,46 @@ screen('saving a query', async ({ open, ok }) => {
     await page.getByRole('button', { name: 'Delete it' }).click();
   }
   ok('the last one stays', (await page.locator('.tll li').count()) === 1);
+});
+
+screen('a new query goes on under its name', async ({ open, ok }) => {
+  const page = await open('queries/new', { ...still, init: byHand });
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  await editor(page).fill('source ticket | limit 5');
+  await page.locator('#query-name').fill('mine');
+  // both at once, so the second comes while the first is on its way
+  await page.evaluate(() => {
+    const field = document.querySelector('.qet textarea');
+    [...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent) === 'Save').click();
+    field.focus();
+    field.setSelectionRange(field.value.length - 1, field.value.length);
+    document.execCommand('insertText', false, '7');
+  });
+  await page.waitForFunction(() => /queries.*mine$/.test(location.href));
+  await settle(page);
+  ok('with what you typed while it was being saved', (await editor(page).inputValue()) === 'source ticket | limit 7', await editor(page).inputValue());
+  ok('which you can still save', await save.isEnabled());
+  await go(page, 'queries/new');
+  ok('and the next one is empty', !/limit/.test(await editor(page).inputValue()), await editor(page).inputValue());
+
+  await editor(page).fill('source discount');
+  await page.locator('#query-name').fill('constructor');
+  await save.click();
+  await settle(page);
+  ok('any name will do', at(page) === 'queries/constructor', at(page));
+  await go(page, 'functions');
+  await go(page, 'queries/constructor');
+  ok('also when you come back', (await editor(page).inputValue()) === 'source discount', at(page));
+  await page.evaluate(() => localStorage.setItem('lotaki-studio-auto-save', 'yes'));
+  await go(page, 'functions');
+  await go(page, 'queries/constructor');
+  await editor(page).fill('source discount | limit 2');
+  await page.waitForTimeout(1200);
+  await settle(page);
+  ok('and it saves itself', (await save.count()) === 0 || (await save.isDisabled()));
+  await page.getByRole('button', { name: 'Undo changes' }).click();
+  await settle(page);
+  ok('and goes back', (await editor(page).inputValue()) === 'source discount', await editor(page).inputValue());
 });
 
 screen('a query with something to fill in', async ({ open, ok }) => {

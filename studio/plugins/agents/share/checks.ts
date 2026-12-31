@@ -1,19 +1,25 @@
-import { plural } from '@lotaki/studio';
+import { num, plural } from '@lotaki/studio';
 import {
   about,
+  asksToSave,
+  asksWhenFull,
   columnOf,
   DIRECT,
   dollars,
   isLimited,
-  isOutside,
   isSealed,
+  leastPrompt,
+  listed,
   maySee,
-  openColumns,
+  notFor,
   OWN,
+  RANGES,
+  some,
+  strangersIn,
   tableOf,
   unseenBy,
   valuesOf,
-  listed,
+  whyAsked,
   type Agent,
   type Kit,
   type PartId,
@@ -39,14 +45,6 @@ const lower = (kit: Kit, table: string) => tableOf(kit, table)!.one.toLowerCase(
 const withA = (word: string) => `${/^[aeiou]/.test(word) ? 'an' : 'a'} ${word}`;
 /** The tools it has that reach outside. */
 const leaving = (kit: Kit, a: Agent) => a.tools.filter((t) => kit.tools[t].leaves);
-/** The columns it reads that a tool isn't on the list for, as "table.column". */
-const notFor = (kit: Kit, a: Agent, tool: string) => {
-  const { sees = {} } = kit.tools[tool];
-  return openColumns(kit, a).flatMap((c) => (maySee(sees, c.table, c) ? [] : `${c.table}.${c.id}`));
-};
-/** The first few, and how many more there are. */
-export const some = (all: string[]) =>
-  all.length > 3 ? `${all.slice(0, 2).join(', ')} and ${all.length - 2} more` : listed(all);
 
 export const CHECKS: Record<PartId, Look[]> = {
   purpose: [
@@ -72,17 +70,23 @@ export const CHECKS: Record<PartId, Look[]> = {
     },
     (kit, a) => {
       const { start } = a;
-      if (!start || !columnOf(kit, `${start.table}.${start.column}`)) return [];
-      const place = `${start.table}.${start.column}`;
+      const place = start && `${start.table}.${start.column}`;
+      const column = place && columnOf(kit, place);
+      if (!column) return [];
       const reads = a.reads.includes(start.table);
       if (reads && !isSealed(kit, a, start.table, start.column)) return [];
       const one = lower(kit, start.table);
+      const words = `It can't read ${start.column} of ${withA(one)}, so ${start.on === 'insert' ? 'a new' : 'a changed'} one never starts it.`;
+      // it only reads what every model may see, so letting it read that would only move the problem
+      const blind = a.models.filter((m) => !kit.models[m].local && !maySee(kit.models[m].sees, start.table, column));
+      if (blind.length)
+        return [stop(`${words} ${listed(blind)} may not see that column. Start it on another one, or add it to the list of ${listed(blind)} in your schema.`)];
       return [
-        stop(`It can't read ${start.column} of ${withA(one)}, so ${start.on === 'insert' ? 'a new' : 'a changed'} one never starts it.`, {
+        stop(words, {
           name: 'Let it read that',
           edit: {
             ...(!reads && { reads: [...a.reads, start.table] }),
-            closed: a.closed.filter((c) => c !== place),
+            ...(column.sealed ? { opened: [...a.opened, place] } : { closed: a.closed.filter((c) => c !== place) }),
           },
         }),
       ];
@@ -93,6 +97,10 @@ export const CHECKS: Record<PartId, Look[]> = {
       if (!table || sender || !leaving(kit, a).length || !table.columns.some((c) => c.outside)) return [];
       return [look(`Nothing says who sent a ${lower(kit, table.id)}. If a mail program keeps answering, this agent keeps answering back.`)];
     },
+    (kit, { start, sender }) =>
+      start && sender && !columnOf(kit, sender)
+        ? [stop(`There's no ${sender} any more, so nothing says who sent it.`, { name: 'Take it out', edit: { sender: '' } })]
+        : [],
   ],
   brain: [
     (_, a) => (a.models.length ? [] : [stop('Pick a model.')]),
@@ -100,8 +108,10 @@ export const CHECKS: Record<PartId, Look[]> = {
       a.models.flatMap((m) => {
         const places = unseenBy(kit, a, m).map((c) => `${c.table}.${c.id}`);
         if (!places.length) return [];
+        const starts = a.start && places.includes(`${a.start.table}.${a.start.column}`);
         const [them, those] = places.length > 1 ? ['them', 'those columns'] : ['it', 'that column'];
-        return stop(`${m} may not see ${some(places)}, so ${a.name} can't read ${them}. Add ${those} to the list of ${m} in your schema, or leave ${them} out.`, {
+        // without the column that starts it, it would never start
+        return stop(`${m} may not see ${some(places)}, so ${a.name} can't read ${them}. Add ${those} to the list of ${m} in your schema, ${starts ? 'or start it on another one' : `or leave ${them} out`}.`, starts ? undefined : {
           name: `Leave ${them} out`,
           edit: { closed: [...new Set([...a.closed, ...places])] },
         });
@@ -116,6 +126,17 @@ export const CHECKS: Record<PartId, Look[]> = {
         ? [look(`If ${dearest} has to do all the work, ${dollars(money)} pays for ${plural(calls, 'call')}. You allow ${steps} steps.`)]
         : [];
     },
+    (_, a) => {
+      const needs = leastPrompt(a);
+      if (needs <= a.context * 1000) return [];
+      const context = Math.ceil(needs / 1000) + 2;
+      return [
+        stop(
+          `Its instructions and tools are about ${num(needs)} tokens, and there's room for ${num(a.context * 1000)}.`,
+          context <= RANGES.context[1] ? { name: `Make room for ${context},000`, edit: { context } } : undefined,
+        ),
+      ];
+    },
   ],
   knowledge: [
     (kit, a) =>
@@ -129,6 +150,10 @@ export const CHECKS: Record<PartId, Look[]> = {
             })
           : [];
       }),
+    (kit, a) =>
+      a.reads.flatMap((id) =>
+        tableOf(kit, id) ? [] : stop(`There's no table ${id} any more.`, { name: 'Take it out', edit: { reads: a.reads.filter((r) => r !== id) } }),
+      ),
   ],
   memory: [
     (kit, a) =>
@@ -143,16 +168,14 @@ export const CHECKS: Record<PartId, Look[]> = {
   ],
   tools: [
     (kit, a) =>
-      isLimited(kit, a)
-        ? leaving(kit, a).flatMap((t) =>
-            a.asks[t]
-              ? []
-              : stop(`${kit.tools[t].name} waits for a person, and nobody is named.`, {
-                  name: 'Ask support_lead',
-                  edit: { asks: { ...a.asks, [t]: 'support_lead' } },
-                }),
-          )
-        : [],
+      a.tools.flatMap((t) =>
+        a.asks[t] || !whyAsked(kit, a, t)
+          ? []
+          : stop(`${kit.tools[t].name} waits for a person, and nobody is named.`, {
+              name: 'Ask support_lead',
+              edit: { asks: { ...a.asks, [t]: 'support_lead' } },
+            }),
+      ),
     (kit, a) =>
       a.tools.flatMap((t) =>
         a.asks[t] && !kit.groups[a.asks[t]]
@@ -177,10 +200,23 @@ export const CHECKS: Record<PartId, Look[]> = {
         ),
       ];
     },
+    (kit, a) => {
+      if (kit.groups[a.approver]) return [];
+      const direct = a.change === DIRECT;
+      const saves = direct ? asksToSave(a) && isLimited(kit, a) : a.writes.length > 0;
+      return [
+        ...(saves
+          ? [look(`Nobody is in ${a.approver}, so ${direct ? "what it can't save after a stranger's text" : 'its private copy'} would wait for nobody.`)]
+          : []),
+        ...(asksWhenFull(a) ? [look(`Nobody is in ${a.approver}, so a run stops once its prompt is full.`)] : []),
+      ];
+    },
     (kit, a) =>
-      a.change !== DIRECT && a.writes.length && !kit.groups[a.approver]
-        ? [look(`Nobody is in ${a.approver}, so its private copy would wait for nobody.`)]
-        : [],
+      a.writes.flatMap((place) =>
+        Object.hasOwn(kit.writable, place)
+          ? []
+          : stop(`Agents can't write ${place} any more.`, { name: 'Take it out', edit: { writes: a.writes.filter((w) => w !== place) } }),
+      ),
   ],
   limits: [
     (_, a, usual) => {
@@ -190,10 +226,9 @@ export const CHECKS: Record<PartId, Look[]> = {
         : [];
     },
     (_, a, usual) => {
-      const over = usual ? overLimit(usual, a) : { tokens: 0, seconds: 0, dollars: 0 };
-      const most = Math.max(over.tokens, over.seconds, over.dollars);
-      return most
-        ? [look(`${most} of last week's ${plural(usual!.runs.length, 'run')} used more tokens, time or money than you allow now.`)]
+      const over = usual ? overLimit(usual, a).others : 0;
+      return over
+        ? [look(`${over} of last week's ${plural(usual!.runs.length, 'run')} used more tokens, time or money than you allow now.`)]
         : [];
     },
   ],
@@ -214,7 +249,4 @@ export function checksOf(kit: Kit, a: Agent, usual?: Usual, every: Record<string
 /** What keeps it from going live. */
 export const stopsOf = (kit: Kit, a: Agent) => checksOf(kit, a).found.filter((c) => c.level === 'stop');
 /** Whether something a stranger wrote can be in what it saves to a column. A choice can't hold text. */
-export const holds = (kit: Kit, a: Agent, place: string) =>
-  columnOf(kit, place)?.choices
-    ? []
-    : openColumns(kit, a).filter((c) => isOutside(a, c)).map((c) => `${c.table}.${c.id}`);
+export const holds = (kit: Kit, a: Agent, place: string) => (columnOf(kit, place)?.choices ? [] : strangersIn(kit, a));

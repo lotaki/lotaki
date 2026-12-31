@@ -1,4 +1,4 @@
-import type { Checked, Fn, Node, Outcome } from '@lotaki/studio/plugins/functions/share';
+import type { Checked, Fn, Node, Outcome, Step } from '@lotaki/studio/plugins/functions/share';
 import { BUILT_IN, LATER_ON } from '@lotaki/studio/plugins/functions/share';
 
 /*
@@ -28,7 +28,8 @@ export class Stopped extends Error {
 /** It's in DTL, and this example can't do it. The message is its name. */
 export class Later extends Error {}
 const stop = (kind: string, message: string): never => {
-  throw new Stopped(kind, message);
+  // it can have a value in it, and that can be long
+  throw new Stopped(kind, message.length > 400 ? `${message.slice(0, 200)}...${message.slice(-100)}` : message);
 };
 /** What the one that runs now has taken so far. One runs at a time. */
 let steps = 0;
@@ -37,7 +38,7 @@ const spend = (n: number) => {
   if (steps > MOST_STEPS) stop('limit_steps', 'This takes more than a million steps, so it was stopped.');
 };
 /** Lotaki doesn't count these. Here a long one would hold up the page. */
-const spendText = (text: string) => spend(text.length > 1000 ? text.length >> 4 : 0);
+const spendText = (text: string) => spend(text.length >> 4);
 const LARGEST = 2n ** 63n - 1n;
 /** 16 MiB for one text. */
 const LONGEST = 2 ** 24;
@@ -74,13 +75,15 @@ function inOrder(a: string, b: string) {
   return i < y.length ? x[i].codePointAt(0)! - y[i].codePointAt(0)! : 1;
 }
 const keysOf = (v: Map<string, Value>) => [...v.keys()].sort(inOrder);
-function same(a: Value, b: Value): boolean {
+/** 8 and 8.0 are equal, unless it has to be `exactly` the same. */
+function same(a: Value, b: Value, exactly = false): boolean {
   spend(1);
-  if (typeof a === 'bigint' && typeof b === 'number') return same(b, a);
-  if (typeof a === 'number' && typeof b === 'bigint') return Number.isInteger(a) && BigInt(a) === b;
-  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((v, i) => same(v, b[i]));
-  if (a instanceof Map) return b instanceof Map && a.size === b.size && [...a].every(([k, v]) => b.has(k) && same(v, b.get(k)!));
-  if (isMoment(a)) return isMoment(b) && a.moment.at === b.moment.at;
+  if (typeof a === 'bigint' && typeof b === 'number') return same(b, a, exactly);
+  if (typeof a === 'number' && typeof b === 'bigint') return !exactly && Number.isInteger(a) && BigInt(a) === b;
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((v, i) => same(v, b[i], exactly));
+  if (a instanceof Map) return b instanceof Map && a.size === b.size && [...a].every(([k, v]) => b.has(k) && same(v, b.get(k)!, exactly));
+  if (isMoment(a)) return isMoment(b) && a.moment.at === b.moment.at && !(exactly && a.moment.off !== b.moment.off);
+  if (exactly) return Object.is(a, b);
   return a === b && !isLambda(a);
 }
 
@@ -151,6 +154,7 @@ function textOf(v: Value, inside = false): string {
 const WRITTEN: Record<string, string> = { '\n': '\\n', '\t': '\\t', '\r': '\\r', '\\': '\\\\', '"': '\\"', '{': '\\{' };
 /** With the few signs DTL has a way to write for. Any other goes in as it is. */
 const quoted = (text: string) => `"${text.replace(/[\n\t\r\\"{]/g, (c) => WRITTEN[c])}"`;
+const keyText = (key: string) => (/^[\p{L}_][\p{L}\p{N}_]*$/u.test(key) ? key : quoted(key));
 /** A value the way you'd write it in DTL. */
 export function shown(v: Value): string {
   spend(1);
@@ -159,7 +163,7 @@ export function shown(v: Value): string {
   if (typeof v === 'number' && !Number.isFinite(v)) return `as_float("${floatText(v)}")`;
   if (Array.isArray(v)) return `[${v.map(shown).join(', ')}]`;
   if (v instanceof Map)
-    return `{${keysOf(v).map((k) => `${/^[\p{L}_][\p{L}\p{N}_]*$/u.test(k) ? k : quoted(k)}: ${shown(v.get(k)!)}`).join(', ')}}`;
+    return `{${keysOf(v).map((k) => `${keyText(k)}: ${shown(v.get(k)!)}`).join(', ')}}`;
   if (isMoment(v)) return `as_datetime("${written(v.moment, 'T')}${v.moment.off ? offsetOf(v.moment.off, ':') : 'Z'}")`;
   if (isLambda(v)) return 'a lambda';
   return textOf(v);
@@ -258,8 +262,14 @@ function startOf(m: Moment, unit: Value) {
 
 const SPACE = String.raw`[\t-\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]`;
 const SPACES = new RegExp(`${SPACE}+`, 'g');
-const EDGES = new RegExp(`^${SPACE}+|${SPACE}+$`, 'g');
-const trim = (text: string) => text.replace(EDGES, '');
+const IS_SPACE = new RegExp(SPACE);
+/** From both ends, so a long row of spaces in the middle costs nothing. */
+const trim = (text: string) => {
+  let [from, to] = [0, text.length];
+  while (from < to && IS_SPACE.test(text[from])) from++;
+  while (to > from && IS_SPACE.test(text[to - 1])) to--;
+  return text.slice(from, to);
+};
 /** One character becomes one other, or stays. These Greek ones have a large one, and the browser takes two for it. */
 const upper = (text: string) =>
   [...text]
@@ -312,12 +322,12 @@ const furthest = (values: Value[], turn: number): Value => {
   const [found] = all.reduce<Value[]>(([best], v) => [sorted(v, best) * turn > 0 ? v : best], [all[0]]);
   return typeof found === 'bigint' ? Number(found) : found;
 };
-const NUMBER = /^[+-]?(?:\d(?:_?\d)*\.?(?:\d(?:_?\d)*)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d+)?$/;
+const NUMBER = /^[+-]?(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d+)?$/;
 function floatIn(text: string) {
   if (/^nan$/i.test(text)) return NaN;
   const endless = /^([+-]?)inf(?:inity)?$/i.exec(text);
   if (endless) return Number(`${endless[1]}Infinity`);
-  const [, less, start, rest, power] = /^([+-]?)0x(?=\.?[\da-f])([\da-f]*)\.?([\da-f]*)p([+-]?\d+)$/i.exec(text) ?? [];
+  const [, less, start, rest = '', power] = /^([+-]?)0x(?=\.?[\da-f])([\da-f]*)(?:\.([\da-f]*))?p([+-]?\d+)$/i.exec(text) ?? [];
   if (power) return Number(`${less}1`) * parseInt(start + rest, 16) * 2 ** (Number(power) - rest.length * 4);
   if (!NUMBER.test(text)) return stop('bad_value', `${shown(text)} isn't a number.`);
   const n = Number(text.replaceAll('_', ''));
@@ -518,8 +528,23 @@ function entryOf(of: Value, index: Value): Value {
   return of.get(textOf(index)) ?? null;
 }
 
+/** The nodes of a line, one for each part of a row of pipes. */
+function rowOf(node: Node): Node[] {
+  const row = [node];
+  while (row[0].pipe) row.unshift(row[0].pipe.after);
+  return row;
+}
+/** A function whose values are kept while it runs. */
+type Watch = { fn: Fn; text: string; nodes: Set<Node>; values: Map<Node, Value>; /** It's in one of the lines. */ isIn: boolean };
+
 /** Works out a value. `yours` are your own functions, and `now` is the same all the way through. */
-export function valueOf(node: Node, yours: Map<string, Fn>, now: number, names: Scope = new Map()): Value {
+export function valueOf(
+  node: Node,
+  yours: Map<string, Fn>,
+  now: number,
+  names: Scope = new Map(),
+  watch?: Watch,
+): Value {
   steps = 0;
   let deep = 0;
   const inside = <T>(run: () => T): T => {
@@ -541,9 +566,13 @@ export function valueOf(node: Node, yours: Map<string, Fn>, now: number, names: 
     lambda.scope = new Map(lambda.scope).set(name, { lambda });
     return scope.set(name, { lambda });
   };
-  const run = ({ params, lines }: Fn, args: Value[]) => {
+  const run = (fn: Fn, args: Value[]) => {
+    const { params, lines } = fn;
+    // the last time it's called counts, and nothing stays of the one before
+    if (fn === watch?.fn) watch.values.clear();
     const scope: Scope = new Map(params.map((p) => [p.name, undefined]));
     params.forEach((p, i) => scope.set(p.name, i < args.length ? args[i] : p.start ? visit(p.start, scope) : null));
+    if (fn === watch?.fn) watch.isIn = true;
     let last: Value = null;
     for (const { name, value, ends } of lines) {
       const found = visit(value, scope);
@@ -551,6 +580,7 @@ export function valueOf(node: Node, yours: Map<string, Fn>, now: number, names: 
       last = name ? null : found;
       if (ends) break;
     }
+    if (fn === watch?.fn) watch.isIn = false;
     return last;
   };
   /** What to do with each kind of node. They're apart, so that calls deep in each other take less room. */
@@ -607,7 +637,9 @@ export function valueOf(node: Node, yours: Map<string, Fn>, now: number, names: 
   };
   const visit = (node: Node, scope: Scope): Value => {
     spend(1);
-    return (visits[node.kind] as (node: Node, scope: Scope) => Value)(node, scope);
+    const found = (visits[node.kind] as (node: Node, scope: Scope) => Value)(node, scope);
+    if (watch?.nodes.has(node)) watch.values.set(node, found);
+    return found;
   };
   const built = (name: string, args: Value[]) => {
     const found = BUILT[NAMES.get(name)!];
@@ -623,28 +655,149 @@ export function valueOf(node: Node, yours: Map<string, Fn>, now: number, names: 
     return visit(node, names);
   } catch (e) {
     // large functions fill the browser's room before that
-    if (e instanceof RangeError) return stop('limit_depth', 'This is too deep in itself for this example.');
+    if (e instanceof RangeError) return stop('limit_depth', TOO_DEEP);
     throw e;
   }
 }
+const TOO_DEEP = 'This is too deep in itself for this example.';
 
-/** Works out a value and says what came of it. */
-export function outcomeOf(node: Node, yours: Map<string, Fn>, now: number): Outcome {
+/** The beginning of a value, however large it is and whatever is in it. The page has no room for more. */
+const FEW = 12;
+const LETTERS = 200;
+/** For all steps together, and for one of them. */
+const ROOM = 100_000;
+const MOST_ROOM = 1000;
+const LEAST_ROOM = 60;
+function glimpse(v: Value, lengths: Map<string, number>, most: number): Pick<Step, 'gives' | 'long'> {
+  let room = most;
+  /** Whether the last one it wrote is shorter than it was. The whole value comes last. */
+  let isShort = false;
+  const cut = (text: string) => {
+    let start = '';
+    let letters = Math.min(LETTERS, most);
+    isShort = false;
+    for (const letter of text) {
+      // the way it's written, a new line takes two
+      letters -= [...quoted(letter)].length - 2;
+      isShort = letters < 0;
+      if (isShort) break;
+      start += letter;
+    }
+    return isShort ? `${quoted(start).slice(0, -1)}..."` : quoted(start);
+  };
+  const word = (key: string) => {
+    const start = cut(key);
+    return isShort ? start : keyText(key);
+  };
+  /** The first few of these, as long as there's room. */
+  const few = <T>(all: Iterable<T>, size: number, read: (one: T) => string) => {
+    const texts: string[] = [];
+    for (const one of all) {
+      if (texts.length === FEW || room <= 0) break;
+      texts.push(read(one));
+    }
+    isShort = texts.length < size;
+    return [...texts, ...(isShort ? ['...'] : [])].join(', ');
+  };
+  const start = (v: Value): string => {
+    // the brackets count on the way in, so one that's deep in itself ends too
+    room -= 2;
+    if (Array.isArray(v)) return `[${few(v, v.length, start)}]`;
+    // sorting a large one takes too long to do it for every step, and by code point takes steps
+    if (v instanceof Map) return `{${few(v.size > 1000 ? v.keys() : [...v.keys()].sort(), v.size, (k) => entry(word(k), v.get(k)!))}}`;
+    const text = typeof v === 'string' ? cut(v) : shown(v);
+    room -= text.length;
+    return text;
+  };
+  const entry = (key: string, v: Value) => {
+    room -= key.length;
+    return `${key}: ${start(v)}`;
+  };
+  steps = 0;
+  const gives = start(v);
+  if (!isShort) return { gives };
+  if (typeof v !== 'string') return { gives, long: Array.isArray(v) ? v.length : (v as Map<string, Value>).size };
+  // the same long text can come by in every step
+  if (!lengths.has(v)) lengths.set(v, [...v].length);
+  return { gives, long: lengths.get(v) };
+}
+/** Whether two values are the same, and nothing when they're too large or too deep to tell. */
+function tell(a: Value, b: Value, exactly = false) {
   try {
-    const value = valueOf(node, yours, now);
-    return { value: shown(value), type: typeOf(value) };
+    // 0.0 and -0.0 are equal, and written differently
+    return Object.is(a, b) || same(a, b, exactly);
+  } catch {
+    return undefined;
+  }
+}
+/** What each part of a function made of the value, as far as it got. */
+function stepsOf({ fn, text, values, isIn }: Watch): Step[] {
+  /** The lambdas it gives a name. */
+  const own = new Set<string>();
+  const lengths = new Map<string, number>();
+  const rows = fn.lines.map(({ value }) => rowOf(value));
+  const room = Math.max(LEAST_ROOM, Math.min(MOST_ROOM, ROOM / rows.flat().length));
+  const all = fn.lines.flatMap(({ name, value, whole }, n) => {
+    const row = rows[n].map((node, i, row) => {
+      const { at, length } = node.pipe ?? row[1]?.pipe!.before ?? whole;
+      const found = values.get(node);
+      return {
+        was: node.pipe && values.get(node.pipe.after),
+        found,
+        step: {
+          text: text.slice(at, at + length).replace(/\n\s*/g, '\n'),
+          ...(name && i === row.length - 1 && { name: name.word }),
+          ...(node.pipe && node.kind === 'call' && !own.has(node.name) && { by: node.name }),
+          ...(found !== undefined && glimpse(found, lengths, room)),
+        } as Step,
+      };
+    });
+    if (name && isLambda(values.get(value) ?? null)) own.add(name.word);
+    return row;
+  });
+  const first = isIn ? all.findIndex(({ found }) => found === undefined) : -1;
+  // comparing them counts for all steps together, or a long function would hold up the page
+  return all.map(({ was, found, step }, i) => {
+    const isSame = was !== undefined && found !== undefined ? tell(was, found, true) : undefined;
+    const { gives, long } = all[i - 1]?.step ?? {};
+    return {
+      ...step,
+      ...(isSame && { stays: true }),
+      ...(isSame === false && gives === step.gives && long === step.long && { further: true }),
+      ...(i === first && { stopped: true }),
+    };
+  });
+}
+/** What came of a call, with the value itself if there is one. */
+type Result = { outcome: Outcome; is?: Value };
+/** Works out a value and says what came of it. With `seen`, and when it calls that function, also how that got there. */
+export function resultOf(node: Node, yours: Map<string, Fn>, now: number, seen?: { fn: Fn; text: string }): Result {
+  const nodes = new Set(seen?.fn.lines.flatMap((l) => rowOf(l.value)));
+  const watch: Watch | undefined = seen && { ...seen, nodes, values: new Map(), isIn: false };
+  const result = found(node, yours, now, watch);
+  return watch && (watch.isIn || watch.values.size) ? { ...result, outcome: { ...result.outcome, steps: stepsOf(watch) } } : result;
+}
+function found(node: Node, yours: Map<string, Fn>, now: number, watch?: Watch): Result {
+  try {
+    const is = valueOf(node, yours, now, undefined, watch);
+    return { is, outcome: { value: shown(is), type: typeOf(is) } };
   } catch (e) {
-    if (e instanceof Later) return { why: `This example can't run ${e.message}. ${LATER_ON}`, kind: 'later' };
-    if (e instanceof Stopped) return { why: e.message, kind: 'stopped' };
+    if (e instanceof Later) return { outcome: { why: `This example can't run ${e.message}. ${LATER_ON}`, kind: 'later' } };
+    if (e instanceof Stopped) return { outcome: { why: e.message, kind: 'stopped' } };
+    // it was made, and there's no way to write it down
+    if (e instanceof RangeError) return { outcome: { why: TOO_DEEP, kind: 'stopped' } };
     throw e;
   }
+}
+/** as_float("nan") is only written the same. */
+export function agree(a: Result, b: Result) {
+  if (a.is === undefined || b.is === undefined) return false;
+  steps = 0;
+  return tell(a.is, b.is) || a.outcome.value === b.outcome.value;
 }
 /** Whether a call gives what it should, and what it gave. */
 export function checkOf(call: Node, gives: Node, yours: Map<string, Fn>, now: number): Checked {
-  const gave = outcomeOf(call, yours, now);
-  const should = outcomeOf(gives, yours, now);
-  if (should.why !== undefined) return { right: false, gave: should };
-  // 8 and 8.0 are equal, and as_float("nan") is only written the same
-  const { value } = outcomeOf({ kind: 'two', op: '==', left: call, right: gives, at: 0, length: 0 }, yours, now);
-  return { right: value === 'true' || gave.value === should.value, gave };
+  const [gave, should] = [resultOf(call, yours, now), resultOf(gives, yours, now)];
+  if (should.is === undefined) return { right: false, gave: should.outcome };
+  return { right: agree(gave, should), gave: gave.outcome };
 }

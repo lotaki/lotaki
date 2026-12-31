@@ -1,6 +1,8 @@
-import { num, plural } from '@lotaki/studio';
+import { cleaned, num, plural } from '@lotaki/studio';
 import {
   about,
+  asksToSave,
+  asksWhenFull,
   CHANGES,
   DIRECT,
   GUARDS,
@@ -12,7 +14,13 @@ import {
   TOGETHER,
   tokensOf,
   WHEN_LONG,
+  draftOf,
   FINDERS,
+  MEMORIES,
+  MEMORY_IDS,
+  startName,
+  toolsOf,
+  writableOf,
   type Agent,
   type Kit,
   type MaySee,
@@ -52,7 +60,8 @@ export function schema(kit: Kit, a: Agent): SchemaLine[] {
   add('tools', 'tools', namesOf(kit, a.tools));
   if (a.start) {
     const { on, table, column, value } = a.start;
-    add('start', 'start', `on ${on} ${table} where ${column} == "${value}"`);
+    // the language can only start one on a new row so far
+    if (on === 'insert') add('start', 'start', `on insert ${table} where ${column} == "${value}"`);
     add('start', 'sender', a.sender);
   }
   add('changes', 'changes', CHANGES[a.change].word);
@@ -108,23 +117,31 @@ export const schemaText = (kit: Kit, a: Agent) =>
     .join('\n\n');
 
 /** The settings the schema language has no word for yet, in plain words. */
-export function noWord(a: Agent): { part: PartId; words: string }[] {
-  const { minutes, name: grouped } = TOGETHER[a.together];
+export function noWord(kit: Kit, a: Agent): { part: PartId; words: string }[] {
+  const { start } = a;
+  const trusted = a.trusted.filter((place) => a.reads.includes(place.split('.')[0]));
+  const shut = a.reads.filter((id) => tableOf(kit, id) && !readable(kit, a, id).length);
   const all: [PartId, string | false][] = [
     ['purpose', a.instructions.trim() ? `Instructions, about ${num(tokensOf(a.instructions))} tokens` : 'Instructions, not written yet'],
     ['purpose', a.skills.length > 0 && `${plural(a.skills.length, 'skill')}: ${a.skills.join(', ')}`],
     ['start', `Who may ask it: ${a.askers}`],
-    ['start', !!a.start && `${num(a.hourly)} runs an hour, ${num(a.hourlyEach)} for each sender or row`],
-    ['start', !!a.start && minutes > 0 && grouped],
-    ['start', !!a.start && `${num(a.queue)} runs may wait to start`],
+    ['start', start?.on === 'update' && `Starts when a row of ${start.table} is changed and its ${start.column} is "${start.value}"`],
+    ['start', !!start && `${num(a.hourly)} runs an hour, ${num(a.hourlyEach)} for each sender or row`],
+    ['start', !!start && TOGETHER[a.together].name],
+    ['start', !!start && `${num(a.queue)} runs may wait to start`],
     ['brain', !HARNESSES[a.harness].word && HARNESSES[a.harness].name],
     ['brain', `Longest answer, ${num(a.answer)} tokens`],
-    ['brain', `Prompt, ${num(a.context * 1000)} tokens. ${WHEN_LONG[a.whenLong]} when it gets long`],
+    ['brain', `Prompt, ${num(a.context * 1000)} tokens. ${asksWhenFull(a) ? `Stops and asks ${a.approver}` : WHEN_LONG[a.whenLong]} when it gets long`],
     ['brain', `In and out: ${GUARDS[a.guard].toLowerCase()}`],
-    ['knowledge', a.trusted.length > 0 && `Trusted: ${a.trusted.join(', ')}`],
-    ['knowledge', a.find.length > 0 && `Finds things by ${a.find.map((f) => FINDERS[f].toLowerCase()).join(', ')}`],
+    ['knowledge', trusted.length > 0 && `Trusted: ${trusted.join(', ')}`],
+    ['knowledge', shut.length > 0 && `Every column is closed in ${shut.join(', ')}`],
+    ['knowledge', a.find.length ? `Finds things by ${a.find.map((f) => FINDERS[f].toLowerCase()).join(', ')}` : 'Has nothing to find things by'],
+    ['memory', a.memories.length > 0 && `Remembers: ${a.memories.map((m) => MEMORIES[m].name.toLowerCase()).join(', ')}`],
     ['memory', a.memories.length > 0 && `Only remembers what it's ${a.sure}% sure of`],
-    ['changes', a.change !== DIRECT && `${a.approver} approves its private copy`],
+    [
+      'changes',
+      asksToSave(a) && (a.change === DIRECT ? `${a.approver} approves what it can't save after a stranger's text` : `${a.approver} approves its private copy`),
+    ],
     ['limits', `Waits ${plural(a.waitDays, 'day')} for a person at most, with ${num(a.waitMany)} runs at a time`],
     ['versions', `Who may see its runs: ${a.seers}`],
   ];
@@ -135,12 +152,13 @@ export function noWord(a: Agent): { part: PartId; words: string }[] {
 const RUST_WORDS = new Set(
   `abstract as async await become box break const continue crate do dyn else enum extern false final fn for
   gen if impl in let loop macro match mod move mut override priv pub ref return self static struct super trait
-  true try type typeof union unsafe unsized use virtual where while yield acme mika run`.split(/\s+/),
+  true try type typeof union unsafe unsized use virtual where while yield person run`.split(/\s+/),
 );
 
 /** `ask` is what the sample asks it. */
-export function rust(kit: Kit, a: Agent, ask: string) {
-  const variable = RUST_WORDS.has(a.name) ? `${a.name}_agent` : a.name;
+export function rust(kit: Kit, a: Agent, ask: string, tenant: string) {
+  const place = cleaned(tenant, 30);
+  const variable = RUST_WORDS.has(a.name) || a.name === place ? `${a.name}_agent` : a.name;
   const [first, ...rest] = a.models;
   const model = first ? `Model::first("${first}")${rest.map((m) => `.or("${m}")`).join('')}` : '/* none yet */';
   return [
@@ -152,7 +170,7 @@ export function rust(kit: Kit, a: Agent, ask: string) {
     ...a.tools.filter((t) => t !== 'recall').map((t) => `    .tool(${kit.tools[t].name})`),
     `    .limit(Limit::steps(${a.limits.steps}).tokens(${a.limits.tokens}_000));`,
     '',
-    'let run = acme.as_person(mika.id)',
+    `let run = ${place}.as_person(person.id)`,
     `    .agent("${a.name}")`,
     `    .start("${ask}").await?;`,
   ].join('\n');
@@ -161,22 +179,102 @@ export function rust(kit: Kit, a: Agent, ask: string) {
 /* ---------- what changed between two versions ---------- */
 
 export type Difference = { title: string; lines: { sign: '+' | '-'; text: string }[] };
-const compared = (title: string, from: string[], to: string[]): Difference[] => {
-  const lines = [
-    ...from.filter((l) => !to.includes(l)).map((text) => ({ sign: '-' as const, text })),
-    ...to.filter((l) => !from.includes(l)).map((text) => ({ sign: '+' as const, text })),
-  ];
+type Line = Difference['lines'][number];
+/** How many pairs of lines are worth looking at. */
+const MOST_PAIRS = 1e6;
+/** The lines that aren't in both, in the order they're in. */
+function changedLines(before: string[], after: string[]): Line[] {
+  // how it starts and how it ends is mostly the same
+  const least = Math.min(before.length, after.length);
+  let [start, end] = [0, 0];
+  while (start < least && before[start] === after[start]) start++;
+  while (end < least - start && before.at(-1 - end) === after.at(-1 - end)) end++;
+  const [from, to] = [before, after].map((all) => all.slice(start, all.length - end));
+  if (from.length * to.length > MOST_PAIRS) return inPieces(from, to);
+  // how many lines the rest of the two have in common, from every place in them
+  const same = Array.from({ length: from.length + 1 }, () => Array<number>(to.length + 1).fill(0));
+  for (let i = from.length - 1; i >= 0; i--)
+    for (let j = to.length - 1; j >= 0; j--)
+      same[i][j] = from[i] === to[j] ? same[i + 1][j + 1] + 1 : Math.max(same[i + 1][j], same[i][j + 1]);
+  const lines: Line[] = [];
+  for (let [i, j] = [0, 0]; i < from.length || j < to.length; )
+    if (i < from.length && from[i] === to[j]) [i, j] = [i + 1, j + 1];
+    else if (j === to.length || (i < from.length && same[i + 1][j] >= same[i][j + 1])) lines.push({ sign: '-', text: from[i++] });
+    else lines.push({ sign: '+', text: to[j++] });
+  return lines;
+}
+/** The same for long texts. The lines that each of them has exactly once cut both into pieces that belong together. */
+function inPieces(from: string[], to: string[]): Line[] {
+  const once = (all: string[]) => {
+    const places = Map.groupBy(all.keys(), (i) => all[i]);
+    return new Map([...places].flatMap(([text, at]) => (at.length === 1 ? [[text, at[0]] as const] : [])));
+  };
+  const there = once(to);
+  const pairs = [...once(from)].flatMap(([text, i]) => (there.has(text) ? [[i, there.get(text)!]] : []));
+  // the most of them that are in the same order in both: `ends` has the best last pair for every length
+  const ends: number[] = [];
+  const earlier = pairs.map(([, j], k) => {
+    const length = ends.findLastIndex((e) => pairs[e][1] < j);
+    ends[length + 1] = k;
+    return ends[length];
+  });
+  const cuts: number[][] = [];
+  for (let k = ends.at(-1); k !== undefined; k = earlier[k]) cuts.unshift(pairs[k]);
+  // nothing holds them together, so they're two texts
+  if (!cuts.length) return [...from.map((text): Line => ({ sign: '-', text })), ...to.map((text): Line => ({ sign: '+', text }))];
+  return [...cuts, [from.length, to.length]].flatMap(([i, j], n) => {
+    const [a, b] = n ? cuts[n - 1] : [-1, -1];
+    return changedLines(from.slice(a + 1, i), to.slice(b + 1, j));
+  });
+}
+function compared(title: string, before: string[], after: string[]): Difference[] {
+  const lines = changedLines(before, after);
   return lines.length ? [{ title, lines }] : [];
-};
+}
+/** With what it has always in the same order, because that makes no difference. Only the order of the models does. */
+function inOrder(kit: Kit, a: Agent): Agent {
+  const order = <T extends string>(all: string[], some: T[]) => some.toSorted((x, y) => all.indexOf(x) - all.indexOf(y) || x.localeCompare(y));
+  const writes = order(writableOf(kit), a.writes);
+  return {
+    ...a,
+    writes,
+    reads: order(kit.tables.map((t) => t.id), a.reads),
+    tools: order(toolsOf(kit), a.tools),
+    skills: order(Object.keys(kit.skills), a.skills),
+    memories: order(MEMORY_IDS, a.memories),
+    find: order(Object.keys(FINDERS), a.find),
+    trusted: a.trusted.toSorted(),
+    writesAfter: order(writes, a.writesAfter),
+  };
+}
+/** Everything about it that counts, line by line. */
+function linesOf(kit: Kit, one: Agent) {
+  const a = inOrder(kit, one);
+  return {
+    Instructions: a.instructions.trim().split('\n').map((line) => line.trimEnd() || 'An empty line'),
+    Schema: schema(kit, a).map(({ word, value }) => `${word.padEnd(8)} ${value}`),
+    'Not in the schema language yet': noWord(kit, a).flatMap(({ words }) => (words.startsWith('Instructions') ? [] : words)),
+  };
+}
 /** Line by line, what `to` has that `from` hasn't, and the other way round. */
 export function differences(kit: Kit, from: Agent, to: Agent): Difference[] {
-  const written = (a: Agent) => a.instructions.split('\n').filter((l) => l.trim());
-  const inSchemaOf = (a: Agent) => schema(kit, a).map(({ word, value }) => `${word.padEnd(8)} ${value}`);
-  const others = (a: Agent) =>
-    noWord(a).flatMap(({ words }) => (words.startsWith('Instructions') ? [] : words));
-  return [
-    ...compared('Instructions', written(from), written(to)),
-    ...compared('Schema', inSchemaOf(from), inSchemaOf(to)),
-    ...compared('Not in the schema language yet', others(from), others(to)),
-  ];
+  const after = linesOf(kit, to);
+  return Object.entries(linesOf(kit, from)).flatMap(([title, lines]) => compared(title, lines, after[title as keyof typeof after]));
 }
+/** Whether there's a draft: settings that differ from the version in use. A new name counts straight away. */
+export const hasChanges = (kit: Kit, a: Agent) =>
+  !!a.inUse && JSON.stringify(linesOf(kit, a.inUse)) !== JSON.stringify(linesOf(kit, a));
+
+/** A few words about each part, for the list. */
+export const SUMMARIES: Record<PartId, (kit: Kit, a: Agent) => string> = {
+  purpose: (_, a) => (about(a) ? 'Written' : 'Not written yet'),
+  start: startName,
+  brain: (_, a) => (a.models.length ? plural(a.models.length, 'model') : 'No model'),
+  knowledge: (_, a) => (a.reads.length ? plural(a.reads.length, 'table') : 'Nothing'),
+  memory: (_, a) => (a.memories.length ? plural(a.memories.length, 'kind') : 'Nothing'),
+  tools: (_, a) => (a.tools.length ? plural(a.tools.length, 'tool') : 'None'),
+  changes: (_, a) => (a.change === DIRECT ? 'Directly' : 'In a copy'),
+  limits: (_, a) => plural(a.limits.steps, 'step'),
+  test: () => 'On a copy',
+  versions: (kit, a) => (hasChanges(kit, a) || !a.version ? `Draft ${draftOf(a)}` : `Version ${a.version}`),
+};

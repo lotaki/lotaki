@@ -226,7 +226,8 @@ export function studios(...editions) {
       page.setDefaultTimeout(15000);
       const ui = {
         page,
-        heading: page.locator('h1'),
+        // the one of the page itself. While it's on its way its name is there already
+        heading: page.locator('h1:not(.wait h1)'),
         menu: page.getByRole('navigation', { name: 'Studio' }),
         said: page.locator('.said'),
         button: (words) => page.getByRole('button', { name: words }),

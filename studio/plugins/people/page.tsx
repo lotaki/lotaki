@@ -5,11 +5,11 @@ import {
   Find,
   IconGo,
   Nothing,
-  num,
   type PickItem,
   Segmented,
   Split,
   Title,
+  num,
   useAsk,
   useFind,
   useGoTo,
@@ -30,10 +30,10 @@ export default function PeoplePage() {
   const people = useAsk('people', (s) => s.list());
   return (
     <>
-      <Title name="People." lead="Who has which role, and why.">
+      <Title name="People.">
         <IconGo of="add" label="New role" className="btn go" page="people" rest={['role', NEW]} />
       </Title>
-      <Answer of={people}>{(all) => <Lists all={all} />}</Answer>
+      <Answer of={people} shape="choice">{(all) => <Lists all={all} />}</Answer>
     </>
   );
 }

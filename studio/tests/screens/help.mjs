@@ -62,8 +62,13 @@ function patch(page) {
   );
 }
 
+/** The apps, whose pages have two words in their address. */
+const APPS = ['signing-in'];
 const addressOf = (route, scope) => {
-  const [page, ...rest] = route.split('/');
+  const [first, second, ...more] = route.split('/');
+  const inApp = APPS.includes(first) && second;
+  const page = inApp ? `${first}/${second}` : first;
+  const rest = inApp || second === undefined ? more : [second, ...more];
   return `/${page}/#${[scope, ...rest].join('/')}`;
 };
 /** Goes to a place such as 'tables/ticket/1042' in the tenant and the branch you're in, the way a link does. */
@@ -82,7 +87,7 @@ export async function go(page, route) {
 /** Where you are, without the tenant and the branch: 'tables/ticket/1042'. */
 export const at = (page) => {
   const { pathname, hash } = new URL(page.url());
-  return [pathname.split('/')[1], ...hash.split('/').slice(1)].join('/');
+  return [pathname.split('/').filter(Boolean).join('/'), ...hash.split('/').slice(1)].join('/');
 };
 
 /**
@@ -101,6 +106,25 @@ export const failNext = (page, method, key) =>
     },
     [method, key],
   );
+
+/** What you change in an agent isn't saved until you let it: `await (await holdSaves(page))()`. With `no` the server refuses it. */
+export async function holdSaves(page) {
+  await page.evaluate(() => {
+    const { then } = Promise.prototype;
+    const { promise, resolve } = Promise.withResolvers();
+    window.letItSave = resolve;
+    // the example's server answers at once, so what waits is the line of changes in front of it
+    Promise.prototype.then = function (next, ...rest) {
+      if (!/\.change\(/.test(next)) return then.call(this, next, ...rest);
+      return then.call(then.call(promise, () => this), next, ...rest);
+    };
+  });
+  return async (no) => {
+    // saving starts with a look for the agent
+    if (no) await failNext(page, 'find', 'reads');
+    await page.evaluate(() => window.letItSave());
+  };
+}
 
 /** Call it once in a file. It starts a server and a browser for the tests in it. */
 export function screens(edition = 'standard') {
@@ -179,6 +203,11 @@ export async function choose(button, value) {
   await option.click();
 }
 /** What Studio said last, in the corner. */
+/** Clicks twice before the server has answered. The second one says it's part of a double click, as a browser does. */
+export const twice = (button) =>
+  button.evaluate((e) => {
+    for (const detail of [1, 2]) e.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
+  });
 export const said = (page) => page.locator('.said').innerText();
 
 /** A small copy of the first visible canvas in `selector`, to compare with another. */

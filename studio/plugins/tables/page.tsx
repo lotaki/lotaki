@@ -5,13 +5,12 @@ import {
   Divider,
   Editor,
   IconGo,
+  Title,
   names,
   plural,
-  Title,
   useAct,
   useAsk,
   useGoTo,
-  useHasPage,
   useKeptSize,
   useMotion,
   useRest,
@@ -36,7 +35,7 @@ export default function TablesPage() {
   const { tenant } = useStudio();
   const tables = useAsk('tables', (s) => s.list());
   return (
-    <Answer of={tables}>
+    <Answer of={tables} shape="page">
       {(all) =>
         all.length ? (
           <Tables tables={all} />
@@ -57,7 +56,6 @@ const ROW = { start: 440, range: [340, 760] as [number, number], rest: 420 };
 function Tables({ tables }: { tables: Table[] }) {
   const { tenant, branch } = useStudio();
   const phone = useRoom() !== 'both';
-  const hasSchema = useHasPage('schema');
   const goTo = useGoTo();
   const [, row] = useRest();
   const { tabs, open, close } = useTabs({
@@ -98,10 +96,7 @@ function Tables({ tables }: { tables: Table[] }) {
       isChanged
       state={table?.changed ? changed : undefined}
       actions={
-        table &&
-        hasSchema && (
-          <IconGo of="schema" label="See the schema" className="btn" page="schema" rest={[table.id]} />
-        )
+        table && <IconGo of="schema" label="See the schema" className="btn" page="schema" rest={[table.id]} />
       }
       foot={<div className="gf" ref={setFoot} />}
       keys={[
@@ -206,7 +201,7 @@ function Contents({
         style={{ '--row-width': `${width}px` } as CSSProperties}
         ref={box}
       >
-        <Answer of={moment}>
+        <Answer of={moment} shape="grid">
           {() => (
             <TablesContext value={context!}>
               <Grid

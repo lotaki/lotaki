@@ -4,7 +4,7 @@ import { Go, IconButton, names, Scroll, Sign, Table as Grid, useStudio } from '@
 import { KeyTags } from '@lotaki/studio/plugins/tables/pieces';
 import { fieldIcon, keysOf, MERGES, type Column, type Db, type Table } from '@lotaki/studio/plugins/tables/share';
 import type { ReactNode } from 'react';
-import { columnsIn, editsOf, hasEdit, isIndexed, isKey, type SchemaEdit, type SchemaView } from './share';
+import { columnsIn, editOn, editsOf, isFor, isIndexed, isKey, type SchemaEdit, type SchemaView } from './share';
 import { typeOf } from './types';
 
 const HEAD = ['Column', 'What it is', 'Keys', 'Two edits at once', 'Who writes it', 'Used by'];
@@ -36,11 +36,12 @@ export function Columns({
 }) {
   const { id: table } = shape;
   const { branch } = useStudio();
-  const isUnique = (id: string) => hasEdit(edits, table, 'unique', id);
-  const isChanged = (id: string) =>
-    editsOf(own, table, 'add').some((e) => e.field.id === id) ||
-    hasEdit(own, table, 'seal', id) ||
-    hasEdit(own, table, 'unique', id);
+  const isChanged = (column: Column) =>
+    editsOf(own, table, 'add').some((e) => e.field.id === column.id) ||
+    !!editOn(own, table, 'seal', column) ||
+    !!editOn(own, table, 'unique', column);
+  // one that was for another column with the same name did nothing
+  const dropped = editsOf(own, table, 'drop').filter((e) => shape.gone!.some((c) => c.id === e.id && isFor(e, c)));
   const cut = <T,>(cells: T[]) => (few ? cells.slice(0, FEW) : cells);
   const nameOf = (sign: ReactNode, id: string) => (
     <span className="scn">
@@ -56,11 +57,12 @@ export function Columns({
         rows={[
           ...columnsIn(shape).map((column) => {
             const { id, merge, sealed, outside, to } = column;
+            const isUnique = !!editOn(edits, table, 'unique', column);
             const hasIndex = isIndexed(shape, column) && !isKey(shape, id);
             return {
               key: id,
               line: {
-                className: names(isChanged(id) && 'new', at === id && 'hot'),
+                className: names(isChanged(column) && 'new', at === id && 'hot'),
                 onPointerEnter: () => onPoint?.(id),
                 onPointerLeave: () => onPoint?.(null),
               },
@@ -79,10 +81,10 @@ export function Columns({
                   )}
                   {sealed && ', personal'}
                 </>,
-                (hasIndex || isUnique(id) || keysOf(db, table, column).length > 0) && (
+                (hasIndex || isUnique || keysOf(db, table, column).length > 0) && (
                   <span className="sct">
                     <KeyTags db={db} table={table} column={column} />
-                    {isUnique(id) && <span className="pfk">unique</span>}
+                    {isUnique && <span className="pfk">unique</span>}
                     {hasIndex && (
                       <span className="pfk" data-tip="Looking it up is quick">
                         index
@@ -96,7 +98,7 @@ export function Columns({
               ]),
             };
           }),
-          ...editsOf(own, table, 'drop').map((e) => ({
+          ...dropped.map((e) => ({
             key: `drop ${e.id}`,
             off: true,
             line: { className: 'gone' },

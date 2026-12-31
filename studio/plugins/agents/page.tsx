@@ -13,7 +13,7 @@ type Listed = { agents: Agent[]; templates: Template[]; kit: Kit };
 /** The address goes on with "new", or with the name of an agent and the part of it you're working on. */
 export default function AgentsPage() {
   const list = useAsk('agents', (s) => s.list());
-  return <Answer of={list}>{(listed) => <Agents {...listed} />}</Answer>;
+  return <Answer of={list} shape="page">{(listed) => <Agents {...listed} />}</Answer>;
 }
 
 function Agents({ agents, templates, kit }: Listed) {

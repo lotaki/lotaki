@@ -10,10 +10,11 @@ screen('a tenant with nothing in it', async ({ open, ok }) => {
   ok('no branches', /A branch is a copy of your tables, and Initech has none/.test(await main(page)));
   for (const [route, words] of [
     ['schema', /described, and Initech has none/],
-    ['jobs', /No code runs on a change here yet/],
+    ['jobs', /Nothing runs by itself yet/],
     ['backups', /There's no backup yet/],
     ['runs', /No agent has done anything in Initech yet/],
     ['tables', /Nothing in Initech yet/],
+    ['queries', /Write one, and save it when it says what you want/],
   ]) {
     await go(page, route);
     ok(route, words.test(await main(page)), await main(page));
@@ -46,14 +47,8 @@ screen('a branch that goes while you look', async ({ open, ok }) => {
   ok('and so do the tables', /try-shorter-replies isn't there any more\. It was thrown away/.test(await main(page)), await main(page));
 });
 
-screen('jobs, backups and the commands', async ({ open, ok }) => {
-  const page = await open('jobs', still);
-  await page.getByRole('button', { name: 'Pause sync_crm' }).click();
-  const row = page.locator('tr', { hasText: 'sync_crm' });
-  ok('a job pauses', /Paused/.test(await row.innerText()) && /sync_crm is paused\. It keeps its place/.test(await said(page)));
-  await page.getByRole('button', { name: 'Carry on sync_crm' }).click();
-  ok('and carries on', /Running/.test(await row.innerText()) && /carries on from where it was/.test(await said(page)));
-  await go(page, 'backups');
+screen('backups and the commands', async ({ open, ok }) => {
+  const page = await open('backups', still);
   await page.getByRole('button', { name: 'Restore a copy of everything' }).click();
   ok('a copy of everything', /A copy as of Today 14:05/.test(await main(page)), await main(page));
   const command = async (words) => {
@@ -174,7 +169,7 @@ screen('losing data, and thinking again', async ({ open, ok }) => {
   await page.getByRole('button', { name: 'Change subject', exact: true }).click();
   await page.getByRole('menu').getByText(/^Drop/).click();
   const sure = page.getByLabel(/I know this loses data/);
-  for (const route of ['schema/ticket', 'branches/try-shorter-replies']) {
+  for (const route of ['schema/ticket', 'branches/try-shorter-replies/schema']) {
     await go(page, route);
     await sure.check();
     ok(`you say yes on ${route}`, /You know it loses data/.test(await said(page)));

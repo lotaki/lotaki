@@ -17,22 +17,8 @@
   .fcs {
     border-bottom: 1px solid var(--line);
   }
-  .fcs > div {
-    display: grid;
-    grid-template-columns: 172px minmax(0, 1fr);
-    gap: 4px 18px;
-    align-items: center;
-    min-height: calc(var(--h) + 9px);
-    padding: 10px 22px;
-    font-size: 14.5px;
-    --lh: 1.45em;
-  }
-  .fcs > div + div,
   .dos + .fcs {
     border-top: 1px solid var(--line);
-  }
-  .fcs dt {
-    color: var(--mute);
   }
   .fcs b {
     font-weight: 400;
@@ -104,10 +90,6 @@
     .end,
     .fix,
     .pst {
-      padding-inline: 16px;
-    }
-    .fcs > div {
-      grid-template-columns: minmax(0, 1fr);
       padding-inline: 16px;
     }
   }

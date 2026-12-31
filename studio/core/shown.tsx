@@ -11,9 +11,9 @@ import {
 } from 'react';
 import type { Placed } from './assemble';
 import { StudioContext } from './context';
-import { LOADING } from './data';
 import { Sign } from './icon';
 import { Refused, type Panel, type Points } from './index';
+import { Shimmer } from './shimmer';
 
 // React's own type for what lazy() takes
 type Load = Parameters<typeof lazy>[0];
@@ -59,7 +59,7 @@ export function Shown<Props extends object>({
   item,
   props,
   broken,
-  waiting = broken ?? LOADING,
+  waiting = broken ?? <Shimmer />,
   onCrash,
 }: {
   item: Placed<Panel<Props>>;

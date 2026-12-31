@@ -33,7 +33,8 @@ look('a page is only fetched when you open it', 'standard', '/tables/#Acme', asy
       performance.getEntriesByType('resource').filter((r) => /\.js$/.test(r.name)).map((r) => fetch(r.name).then((f) => f.text())),
     ),
   );
-  const words = 'What can connect to this tenant';
+  // these are only in the page. Its name and the words after it are there from the start
+  const words = 'Nothing can connect yet.';
   assert.equal(loaded.some((code) => code.includes(words)), false);
   got.length = 0;
   await ui.link('Keys').click();

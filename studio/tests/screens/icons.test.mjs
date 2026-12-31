@@ -67,25 +67,28 @@ screen('icons say what is going on', async ({ open, ok }) => {
   ok('and the icon itself shakes', (await said.evaluate((e) => getComputedStyle(e).animationName)) === 'shake');
 });
 
-/** Looks at the icon while the answer is on its way. */
+/** Looks at an icon that says something is on its way. */
 const whileLoading = (name, does, options) =>
-  look(name, '@studio-test/outside', '/slow/#Acme', async (ui) => {
-    // the core has an icon of its own until the page is there
-    await ui.page.locator('#place').waitFor();
-    await does(await lines(ui.page.locator('.wait svg').first()), await named(ui.page, '--water'));
-    await ui.page.evaluate(() => window.letGo());
-    await ui.says(ui.page.locator('#answer'), 'Hello from Acme');
-    assert.equal(await ui.page.locator('.wait').count(), 0);
-    assert.equal((await lines(ui.page.locator('.emp svg').first())).moves, 'shake');
-  }, { first: (ui) => ui.page.addInitScript(holdBack), ...options });
+  look(name, '@studio-test/outside', '/boxes/#Acme', async (ui) => {
+    does(await lines(ui.page.locator('#icons svg').nth(3)), await named(ui.page, '--water'));
+  }, { expected: /Crashed on purpose/, ...options });
 
-whileLoading('an answer on its way, and one that failed', (icon, good) => {
+whileLoading('something on its way', (icon, good) => {
   assert.deepEqual([icon.moves, icon.runs, icon.color], ['run', 'run', good]);
   assert.match(icon.dashes, /^0\.\d+/);
 });
 whileLoading('the same without motion', (icon) => {
   assert.deepEqual([icon.runs, icon.dashes, icon.shown], ['none', 'none', true]);
 }, { reducedMotion: 'reduce' });
+
+look('an answer that failed', '@studio-test/outside', '/slow/#Acme', async (ui) => {
+  await ui.page.locator('#place').waitFor();
+  assert.equal(await ui.page.locator('.emp.wait .shb').count(), 3);
+  await ui.page.evaluate(() => window.letGo());
+  await ui.says(ui.page.locator('#answer'), 'Hello from Acme');
+  assert.equal(await ui.page.locator('.wait').count(), 0);
+  assert.equal((await lines(ui.page.locator('.emp svg').first())).moves, 'shake');
+}, { first: (ui) => ui.page.addInitScript(holdBack) });
 
 screen('icons that keep still', async ({ open, ok }) => {
   const page = await open('tables');

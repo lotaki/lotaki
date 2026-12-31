@@ -153,11 +153,11 @@ function Opened({
         </Note>
       )}
       {mine.length > 0 && (
-        // they all come in one answer, so the first one says if it's there
-        <Answer of={values.of(mine[0])}>
-          {() => (
-            <div className="win">
-              {mine.map((s) => (
+        <div className="win">
+          {/* they all come in one answer, so the first one says if it's there */}
+          <Answer of={values.of(mine[0])} shape="form">
+            {() =>
+              mine.map((s) => (
                 <Answer key={s.id} of={values.of(s)}>
                   {(value) => (
                     <Row
@@ -169,10 +169,10 @@ function Opened({
                     />
                   )}
                 </Answer>
-              ))}
-            </div>
-          )}
-        </Answer>
+              ))
+            }
+          </Answer>
+        </div>
       )}
       {section.load && (
         <div className="win">

@@ -20,7 +20,7 @@ import { rulesOf } from './rules';
 type Roles = Pick<Access, 'whos' | 'roles' | 'entries'>;
 
 /** What somebody has, with what comes from their teams. */
-const heldBy = ({ whos, entries }: Roles, id: string): Who['held'] => {
+export const heldBy = ({ whos, entries }: Roles, id: string): Who['held'] => {
   const { teams } = whos.find((w) => w.id === id)!;
   return [id, ...teams].flatMap((who) =>
     entries
@@ -29,17 +29,20 @@ const heldBy = ({ whos, entries }: Roles, id: string): Who['held'] => {
   );
 };
 
+/** Who has which role, for whoever may see that. */
+export function openAccess({ world, tenant, need }: Pick<Host, 'world' | 'tenant' | 'need'>) {
+  need('access');
+  const now = world.access;
+  // you can take the role away from yourself
+  if (!now.entries.some((e) => e.who === 'you' && e.role === 'administrator'))
+    throw new Refused(`You aren't an administrator of ${tenant} any more, so you can't see who may do what.`);
+  return now;
+}
+
 /** Who may do what in the example. It goes through the roles for every question, the slow and simple way. */
 export const people = ({ world, tenant, need, changed }: Host): Services['people'] => {
   const { tables } = world.space.base;
-  const access = () => {
-    need('access');
-    const now = world.access;
-    // you can take the role away from yourself
-    if (!now.entries.some((e) => e.who === 'you' && e.role === 'administrator'))
-      throw new Refused(`You aren't an administrator of ${tenant} any more, so you can't see who may do what.`);
-    return now;
-  };
+  const access = () => openAccess({ world, tenant, need });
   const save = (next: Partial<Access>) => {
     world.access = { ...world.access, ...next };
     changed();

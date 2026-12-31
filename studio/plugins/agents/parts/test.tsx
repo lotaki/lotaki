@@ -20,7 +20,7 @@ import {
   useSize,
   useStudio,
 } from '@lotaki/studio/ui';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useBuilding } from '../edit';
 import { Choose, Row } from '../fields';
 import type { PartProps } from '../points';
@@ -32,6 +32,7 @@ import {
   overLimit,
   passed,
   price,
+  settingsOf,
   shouldWords,
   spread,
   type Agent,
@@ -54,13 +55,18 @@ const NOTES = [
 export default function Test({ agent }: PartProps) {
   const [view, setView] = useState(0);
   const cases = useAsk('agents', (s) => s.cases(agent.uid), [agent.uid]);
+  const { tries, tried } = useBuilding();
+  // Run again on top is about one case, whatever you're looking at
+  useEffect(() => {
+    if (tried.current !== tries) setView(0);
+  }, [tries]);
   return (
     <Pane label="Test" className="whl" views={VIEWS} value={view} onPick={setView} note={NOTES[view]}>
       {view === 2 ? (
         <Week agent={agent} />
       ) : (
         <Answer of={cases}>
-          {(all) => (view ? <Compare agent={agent} cases={all.cases} /> : <OneCase agent={agent} {...all} />)}
+          {(all) => (view ? <Compare agent={agent} {...all} /> : <OneCase agent={agent} {...all} />)}
         </Answer>
       )}
     </Pane>
@@ -77,11 +83,13 @@ const Mark = ({ of: { ok, words } }: { of: Verdict }) => (
 /* ---------- one case ---------- */
 
 const NEW_CASE = 'new';
+const CANT = "Can't be tried";
+const canTry = (items: TestItem[]) => (c: Case) => items.some((i) => i.id === c.item);
 /** How long a step takes to come in, so you can follow it. */
 const PACE = 260;
 
 function OneCase({ agent, cases, items }: { agent: Agent; cases: Case[]; items: TestItem[] }) {
-  const { tries, tried } = useBuilding();
+  const { tries, tried, saved } = useBuilding();
   const service = useService('agents');
   const act = useAct();
   const { say } = useStudio();
@@ -96,13 +104,20 @@ function OneCase({ agent, cases, items }: { agent: Agent; cases: Case[]; items: 
   const [run, setRun] = useState<{ of: TestRun; answers: Answers; shown: number } | null>(null);
   /** The step you're looking at. Until you pick one it's the last. */
   const [at, setAt] = useState<string | null>(null);
+  // a verdict is only worth something for what was tried, and with the settings it was tried with
   const [verdicts, setVerdicts] = useState<Record<string, Verdict>>({});
+  const keyOf = (c: Case) => JSON.stringify([c.id, c.item, c.should, settingsOf(agent)]);
+  const can = canTry(items);
+  /** Goes up with everything you ask for, so a run that comes back after you went on to something else isn't shown. */
+  const asked = useRef(0);
 
   const start = async (test: Case, answers: Answers = {}, shown = 0) => {
+    const mine = ++asked.current;
     let of: TestRun | undefined;
-    if (!(await act(async () => void (of = await service.test(agent.uid, test.item, answers)), ''))) return;
+    await act(async () => void (of = await saved(() => service.test(agent.uid, test.item, answers))), '');
+    if (!of || mine !== asked.current) return;
     setAt(null);
-    setRun({ of: of!, answers, shown: motion ? shown : of!.steps.length });
+    setRun({ of, answers, shown: motion ? shown : of.steps.length });
   };
   const steps = run ? run.of.steps.slice(0, run.shown) : [];
   const last = steps.at(-1);
@@ -118,19 +133,23 @@ function OneCase({ agent, cases, items }: { agent: Agent; cases: Case[]; items: 
     return () => clearTimeout(timer);
   }, [run, going]);
   useEffect(() => {
-    if (waits) say(last!.ask!.who ? `It asks ${last!.ask!.who}.` : 'It has to ask, and nobody is named.', 'warning');
+    if (waits) say(`It asks ${last!.ask!.who}.`, 'warning');
     if (!verdict) return;
-    setVerdicts((now) => ({ ...now, [picked]: verdict }));
+    setVerdicts((now) => ({ ...now, [keyOf(one!)]: verdict }));
     say(run!.of.stopped ?? 'The run is over.');
-  }, [waits, ended]);
+  }, [waits || ended ? run : null]);
   // the button on top of the editor, which may have brought you here
   useEffect(() => {
     if (tried.current === tries) return;
     tried.current = tries;
-    if (one) start(one);
+    const it = one ?? all[0];
+    if (!it) return;
+    pick(it.id);
+    if (can(it)) start(it);
   }, [tries]);
 
   const pick = (id: string) => {
+    asked.current++;
     setPicked(id);
     setChanging(false);
     setRun(null);
@@ -143,11 +162,12 @@ function OneCase({ agent, cases, items }: { agent: Agent; cases: Case[]; items: 
       agent={agent}
       items={items}
       of={cases.find((c) => c.id === picked)}
-      onDone={(id) => pick(id ?? all[0]?.id ?? NEW_CASE)}
+      onDone={(id) => pick(id ?? all[0].id)}
       ids={cases.map((c) => c.id)}
     />
   );
   if (!items.length) return <Empty />;
+  const marked = all.map((c) => ({ ...c, words: can(c) ? shouldWords(c.should) : CANT, verdict: verdicts[keyOf(c)] }));
   return (
     <div className="t3">
       {phone ? (
@@ -155,24 +175,24 @@ function OneCase({ agent, cases, items }: { agent: Agent; cases: Case[]; items: 
           <Choose
             label="Case"
             value={picked}
-            options={[...all.map((c) => ({ value: c.id, name: c.name })), { value: NEW_CASE, name: 'Add a case' }]}
+            options={[...marked.map((c) => ({ value: c.id, name: c.name, note: can(c) ? undefined : CANT })), { value: NEW_CASE, name: 'Add a case' }]}
             onPick={pick}
           />
         </div>
       ) : (
         <Scroll className="c1" role="group" aria-label="Cases">
           <ul className="css">
-            {all.map((c) => (
+            {marked.map((c) => (
               <li key={c.id} className={names(c.id === picked && 'on')}>
                 <button type="button" aria-pressed={c.id === picked} onClick={() => pick(c.id)}>
                   <span>
                     {c.name}
-                    <small>{shouldWords(c.should)}</small>
+                    <small>{c.words}</small>
                   </span>
-                  {verdicts[c.id] && (
-                    <em className={verdicts[c.id].ok ? 'ok' : 'stop'}>
-                      <Sign of={verdicts[c.id].ok ? 'yes' : 'close'} />
-                      <span className="sr">{verdicts[c.id].words}</span>
+                  {c.verdict && (
+                    <em className={c.verdict.ok ? 'ok' : 'stop'}>
+                      <Sign of={c.verdict.ok ? 'yes' : 'close'} />
+                      <span className="sr">{c.verdict.words}</span>
                     </em>
                   )}
                 </button>
@@ -189,7 +209,7 @@ function OneCase({ agent, cases, items }: { agent: Agent; cases: Case[]; items: 
       )}
       {form || (
         <>
-          <Scroll className="c2" role="group" aria-label="Steps">
+          <Scroll className="c2" role="group" aria-label="Steps" data-near>
             <div className="thd">
               <div>
                 <h3>{one!.name}</h3>
@@ -199,7 +219,10 @@ function OneCase({ agent, cases, items }: { agent: Agent; cases: Case[]; items: 
                 <IconButton
                   of="change"
                   label="Change what should happen"
-                  onClick={() => setChanging(true)}
+                  onClick={() => {
+                    asked.current++;
+                    setChanging(true);
+                  }}
                 />
               )}
             </div>
@@ -214,6 +237,15 @@ function OneCase({ agent, cases, items }: { agent: Agent; cases: Case[]; items: 
                   </div>
                 )}
               </>
+            ) : !can(one!) ? (
+              <div className="nth">
+                <Sign of="warn" />
+                <h2>{CANT}</h2>
+                <p>
+                  With these settings it never works on what this case is about. Try the case on something else, or
+                  look at what it reads and what starts it.
+                </p>
+              </div>
             ) : (
               <div className="nth">
                 <Sign of="test" />
@@ -274,6 +306,9 @@ function CaseForm({
   const [name, setName] = useState(of?.name ?? '');
   const change = (parts: Case['should']) => setShould({ ...should, ...parts });
   const subject = items.find((i) => i.id === item)!;
+  const asks = agent.tools.flatMap((t) => (kit.tools[t].leaves ? { value: kit.tools[t].name, name: kit.tools[t].name } : []));
+  // it may not have the tool any more
+  const gone = should.asks && !asks.some((t) => t.value === should.asks) ? [{ value: should.asks, name: should.asks, note: "It doesn't have this one" }] : [];
   const save = async () => {
     // the same thing can be in two cases
     let id = of?.id ?? item;
@@ -282,7 +317,7 @@ function CaseForm({
     if (await act(() => service.saveCase(agent.uid, made), 'Saved.')) onDone(id);
   };
   return (
-    <Scroll className="c4" role="group" aria-label={of ? 'Change a case' : 'A new case'}>
+    <Scroll className="c4" role="group" aria-label={of ? 'Change a case' : 'A new case'} data-near>
       <form
         className="se"
         onSubmit={(e) => {
@@ -325,10 +360,8 @@ function CaseForm({
             label="It asks before"
             value={should.asks ?? ''}
             options={[
-              { value: '', name: 'Nothing has to be asked' },
-              ...agent.tools.filter((t) => kit.tools[t].leaves).map((t) => ({ value: kit.tools[t].name, name: kit.tools[t].name })),
-            ]}
-            onPick={(asks) => change({ asks })}
+              { value: '', name: "Doesn't matter" }, ...asks, ...gone]}
+            onPick={(tool) => change({ asks: tool })}
           />
         </Row>
         <Row id="case-never" label="It never says">
@@ -366,44 +399,50 @@ function CaseForm({
 
 /* ---------- every case ---------- */
 
-function Compare({ agent, cases }: { agent: Agent; cases: Case[] }) {
+function Compare({ agent, cases, items }: { agent: Agent; cases: Case[]; items: TestItem[] }) {
+  const { kit, saved } = useBuilding();
   const service = useService('agents');
   const act = useAct();
   const [all, setAll] = useState<Compared>();
-  const [going, setGoing] = useState(false);
+  const going = useRef(false);
   const run = async () => {
-    setGoing(true);
-    await act(async () => setAll(await service.compare(agent.uid)), '');
-    setGoing(false);
+    if (going.current) return;
+    going.current = true;
+    await act(() => saved(async () => setAll(await service.compare(agent.uid))), '');
+    going.current = false;
   };
   const button = (words: string) => (
-    <IconButton of={all ? 'again' : 'run'} label={words} className="btn go" disabled={going} onClick={run} />
+    <IconButton of={all ? 'again' : 'run'} label={words} className="btn go" onClick={run} />
   );
+  const many = cases.filter(canTry(items)).length;
+  const without = (left: number) =>
+    `${plural(left, 'case')} can't be tried, because with these settings it never works on what ${left === 1 ? "it's" : "they're"} about.`;
   if (!all)
     return (
       <div className="nth">
         <Sign of="test" />
-        <h2>{cases.length ? `Try all ${cases.length} cases` : 'No cases yet'}</h2>
+        <h2>{many ? `Try ${many === 1 ? 'your case' : `all ${many} cases`}` : cases.length ? 'Nothing to compare' : 'No cases yet'}</h2>
         <p>
-          {cases.length
-            ? agent.version && hasChanges(agent)
+          {many
+            ? hasChanges(kit, agent)
               ? 'With the version that runs, and with your draft. You see which one does what it should.'
               : 'You see which ones do what they should.'
-            : 'A case is something to try it on, and what should happen. Add one under One case.'}
+            : !cases.length && 'A case is something to try it on, and what should happen. Add one under One case.'}
+          {many < cases.length && ` ${without(cases.length - many)}`}
         </p>
-        {cases.length > 0 && button('Run all')}
+        {many > 0 && button('Run all')}
       </div>
     );
   const { before, after } = all;
   const sides = before ? [before, after] : [after];
-  const lost = before ? all.cases.filter((_, i) => before.verdicts[i].ok && !after.verdicts[i].ok) : [];
+  const lost = before ? all.cases.filter((_, i) => before.verdicts[i]?.ok && !after.verdicts[i]!.ok) : [];
   const sums: [string, (side: Side) => string][] = [
-    ['Pass', (s) => `${passed(s)} of ${s.verdicts.length}`],
+    ['Pass', (s) => `${passed(s)} of ${s.verdicts.filter(Boolean).length}`],
     ['Cost', (s) => price(s.dollars)],
     ['Steps, on average', (s) => s.steps.toFixed(1)],
   ];
   return (
-    <Scroll className="grow">
+    <Scroll className="grow" role="group" aria-label="Every case" data-near>
       <table className="cmp">
         <thead>
           <tr>
@@ -421,9 +460,9 @@ function Compare({ agent, cases }: { agent: Agent; cases: Case[] }) {
             <tr key={c.id}>
               <th scope="row">{c.name}</th>
               <td className="mu">{shouldWords(c.should)}</td>
-              {sides.map((s) => (
-                <td key={s.name} data-head={s.name}>
-                  <Mark of={s.verdicts[i]} />
+              {sides.map(({ name, verdicts }) => (
+                <td key={name} data-head={name}>
+                  {verdicts[i] ? <Mark of={verdicts[i]} /> : <span className="mu">{CANT}</span>}
                 </td>
               ))}
             </tr>
@@ -449,6 +488,7 @@ function Compare({ agent, cases }: { agent: Agent; cases: Case[] }) {
             {lost.map((c) => c.name).join(', ')} went well before, and doesn&apos;t with your draft.
           </Note>
         )}
+        {all.left > 0 && <p className="mu">{without(all.left)}</p>}
         <p className="row">{button('Run all again')}</p>
       </div>
     </Scroll>
@@ -471,6 +511,7 @@ function Week({ agent }: { agent: Agent }) {
             </div>
           );
         const over = overLimit(week, agent);
+        const isDraft = hasChanges(kit, agent);
         const { steps, tokens, minutes, dollars: money } = agent.limits;
         const fits = week.runs.filter(
           (r) => r.steps <= steps && r.tokens <= tokens * 1000 && r.seconds <= minutes * 60 && r.dollars <= money,
@@ -494,7 +535,9 @@ function Week({ agent }: { agent: Agent }) {
               </li>
               <li className="ln ok">
                 <Sign of="yes" />
-                <span>{num(fits)} stay inside the limits of your draft</span>
+                <span>
+                  {num(fits)} stay inside {isDraft ? 'the limits of your draft' : 'its limits'}
+                </span>
               </li>
               {fits < week.runs.length && (
                 <li className="ln look">

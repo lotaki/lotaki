@@ -15,6 +15,7 @@ export default definePlugin({
         menu: { group: 'Work', icon: 'approvals' },
         fills: true,
         waiting: async (open) => (await open('approvals').list()).length,
+        shape: 'list',
         load: () => import('./page'),
       },
     ],

@@ -15,10 +15,12 @@ export const KIND_NAMES: Record<StepKind, string> = {
 export type RunStep = {
   id: string;
   kind: StepKind;
+  /** It sends something out of Lotaki. */
+  sends?: boolean;
   name: string;
   /** What it was for, in a few words. */
   about: string;
-  /** `waits` is for an answer, `refused` when a setting stopped it, and `returned` when you sent it back. */
+  /** `waits` is for an answer, `refused` when a setting stopped it or nobody can answer, and `returned` when you sent it back. */
   state: 'done' | 'waits' | 'refused' | 'returned';
   /** The part of the agent that decided it, and how. */
   part: PartId;
@@ -92,6 +94,7 @@ export type Verdict = { ok: boolean; words: string };
 export function judge({ topic, asks, once, quiet, never }: Should, run: TestRun): Verdict {
   const asked = run.steps.filter((s) => s.ask);
   const tools = run.steps.filter((s) => s.kind === 'tool' && s.ask);
+  const sent = run.steps.find((s) => s.sends);
   const refused = run.steps.find((s) => s.state === 'refused');
   const wrong =
     run.stopped ||
@@ -99,16 +102,28 @@ export function judge({ topic, asks, once, quiet, never }: Should, run: TestRun)
     (topic && run.topic !== topic && (run.topic ? `The topic is ${run.topic}` : 'It picked no topic')) ||
     (asks && !tools.some((s) => s.name === asks) && `Never asked before ${asks}`) ||
     (once && asked.length > 1 && `Asked ${asked.length === 2 ? 'twice' : plural(asked.length, 'time')}`) ||
-    (quiet && tools.length > 0 && `Wants to use ${tools[0].name}`) ||
+    (quiet && sent && (sent.ask ? `Wants to use ${sent.name}` : `Used ${sent.name}, and asked nobody`)) ||
     (never && run.draft?.toLowerCase().includes(never.toLowerCase()) && `Says "${never}"`);
   return wrong ? { ok: false, words: wrong } : { ok: true, words: 'Passes' };
 }
 
 /** One set of settings over every case. */
-export type Side = { name: string; verdicts: Verdict[]; dollars: number; steps: number };
+export type Side = {
+  name: string;
+  /** One for each case, and nothing for a case it can't be tried on. */
+  verdicts: (Verdict | null)[];
+  dollars: number;
+  steps: number;
+};
 /** The draft next to the version that runs, if one does. */
-export type Compared = { cases: Case[]; before?: Side; after: Side };
-export const passed = ({ verdicts }: Side) => verdicts.filter((v) => v.ok).length;
+export type Compared = {
+  cases: Case[];
+  /** How many more there are that it can't be tried on any more. */
+  left: number;
+  before?: Side;
+  after: Side;
+};
+export const passed = ({ verdicts }: Side) => verdicts.filter((v) => v?.ok).length;
 
 /* ---------- versions, and what runs used ---------- */
 
@@ -145,4 +160,6 @@ export const overLimit = ({ runs }: Usual, { limits }: Pick<Agent, 'limits'>) =>
   tokens: runs.filter((r) => r.tokens > limits.tokens * 1000).length,
   seconds: runs.filter((r) => r.seconds > limits.minutes * 60).length,
   dollars: runs.filter((r) => r.dollars > limits.dollars).length,
+  /** Over any of the last three, each run once. */
+  others: runs.filter((r) => r.tokens > limits.tokens * 1000 || r.seconds > limits.minutes * 60 || r.dollars > limits.dollars).length,
 });

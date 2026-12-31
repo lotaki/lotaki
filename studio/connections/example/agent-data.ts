@@ -121,7 +121,7 @@ const SKILLS: Kit['skills'] = {
   refund_questions: '1 page of instructions, 2 manual pages',
   tone_of_voice: '1 page of instructions',
 };
-const PEOPLE: Kit['groups'] = { support: 9, support_lead: 4, finance: 2, legal: 0 };
+const PEOPLE: Kit['groups'] = { support: 9, support_lead: 4, finance: 1, legal: 0 };
 
 const WRITABLE = {
   'ticket.topic': 'Topic',
@@ -158,7 +158,7 @@ const FACTS: Fact[] = [
   { what: 'Northwind wants refunds to their bank', from: 'ticket 1042', sure: 91, since: 3 },
 ];
 
-const SORTS = `You sort support tickets for Acme and draft the first reply.
+const SORTS = `You sort support tickets and draft the first reply.
 
 1. Read the ticket and the customer.
 2. Set the topic: billing, access, exports or other.
@@ -193,7 +193,6 @@ export const TEMPLATES: Template[] = [
       reads: ['ticket', 'customer', 'manual'],
       closed: ['ticket.customer', 'ticket.topic', 'ticket.arrived', 'ticket.draft', 'customer.joined'],
       memories: ['facts', 'fixes'],
-      facts: FACTS,
       tools: ['search_manuals', 'send_reply'],
       asks: { send_reply: 'support_lead' },
       writes: ['ticket.topic', 'ticket.draft'],
@@ -264,6 +263,7 @@ export const FIRST_AGENTS: Agent[] = [
     0,
     {
       version: 3,
+      facts: FACTS,
       instructions: `${SORTS}\n${OBEYS}`,
       change: DIRECT,
       writesAfter: ['ticket.topic', 'ticket.draft'],

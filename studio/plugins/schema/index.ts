@@ -16,6 +16,7 @@ export default definePlugin({
         menu: { group: 'Data', icon: 'schema' },
         follows: true,
         fills: true,
+        shape: 'map',
         load: () => import('./page'),
       },
     ],

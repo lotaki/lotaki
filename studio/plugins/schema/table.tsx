@@ -17,11 +17,12 @@ import { Columns } from './columns';
 import { Facets, PLAN } from './facets';
 import {
   columnsIn,
+  editOn,
   editsOf,
-  hasEdit,
   isKey,
   sameEdit,
   whyTaken,
+  withoutColumn,
   type SchemaEdit,
   type SchemaView,
 } from './share';
@@ -74,18 +75,18 @@ export function TableSchema({
       edit.kind === 'limit',
     );
   /** Everything else this branch does. */
-  const without = (id: string) =>
-    own.filter((e) => e.table !== table || e.kind === 'limit' || (e.kind === 'add' ? e.field.id : e.id) !== id);
-  const menuOf = ({ id, name, sealed }: Column): MenuPart[] => {
+  const without = (column: Column) => withoutColumn(own, table, column);
+  const menuOf = (column: Column): MenuPart[] => {
+    const { id, name, sealed } = column;
     if (editsOf(own, table, 'add').some((e) => e.field.id === id))
       return [
         {
           title: name,
-          items: [{ of: 'remove', name: 'Take it out again', do: () => void set(without(id)) }],
+          items: [{ of: 'remove', name: 'Take it out again', do: () => void set(without(column)) }],
         },
       ];
     const ticks = [
-      { edit: { table, kind: 'unique', id }, name: 'Unique', has: hasEdit(edits, table, 'unique', id) },
+      { edit: { table, kind: 'unique', id }, name: 'Unique', has: !!editOn(edits, table, 'unique', column) },
       { edit: { table, kind: 'seal', id }, name: 'Personal', has: !!sealed },
     ] as const;
     return [
@@ -93,8 +94,8 @@ export function TableSchema({
         title: name,
         // what the branch started with stays
         items: ticks.flatMap(({ edit, name, has }) => {
-          const on = hasEdit(own, table, edit.kind, id);
-          return on || !has ? [{ name, on, do: () => void change(edit) }] : [];
+          const mine = editOn(own, table, edit.kind, column);
+          return mine || !has ? [{ name, on: !!mine, do: () => void change(mine ?? edit) }] : [];
         }),
       },
       {
@@ -103,7 +104,7 @@ export function TableSchema({
             of: 'remove',
             name: 'Drop it',
             // nothing else you changed about the column counts after that
-            do: () => void set([...without(id), { table, kind: 'drop', id }]),
+            do: () => void set([...without(column), { table, kind: 'drop', id }]),
           },
         ],
       },

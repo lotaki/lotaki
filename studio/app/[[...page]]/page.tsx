@@ -6,11 +6,11 @@ export const dynamicParams = false;
 /** The top address, and one for each page in the edition. */
 export const generateStaticParams = () => [
   { page: [] },
-  ...facts.pages.map(({ id }) => ({ page: [id] })),
+  ...facts.pages.map(({ id }) => ({ page: id.split('/') })),
 ];
 
 export async function generateMetadata({ params }: Props) {
-  const { page: [id] = [facts.home] } = await params;
+  const id = (await params).page?.join('/') ?? facts.home;
   return { title: facts.pages.find((p) => p.id === id)!.title };
 }
 

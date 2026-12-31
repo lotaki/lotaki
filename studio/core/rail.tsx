@@ -1,11 +1,12 @@
 'use client';
 
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Placed } from './assemble';
+import { appOf, type Placed } from './assemble';
 import { StudioContext } from './context';
 import { useOpen } from './data';
 import { Icon, Mark, Sign, TenantMark } from './icon';
-import type { Open, Page } from './index';
+import { MENU_FOLDED } from './first';
+import type { App, Page } from './index';
 import { kept } from './kept';
 import { toggleMotion, useMotion } from './motion';
 import { IconButton, useDetails } from './pieces';
@@ -20,7 +21,7 @@ const GROUPS = ['Work', 'Data', 'Access', 'Running it'];
 /** How far you pull the handle before the menu follows. */
 const PULL = 24;
 
-const folded = kept('lotaki-studio-slim');
+const folded = kept(MENU_FOLDED);
 /** Whether you folded the menu to its icons. It only counts where there's room to choose. */
 export const useFolded = () => !!folded.use();
 /** How many pages are in the bar at the bottom of a phone. The menu has them all. */
@@ -33,9 +34,11 @@ type Props = {
   open: boolean;
   setOpen: (open: boolean) => void;
   onFind: () => void;
+  /** The page at the top address. */
+  home?: Placed<Page>;
 };
-export function Rail({ size, slim, open, setOpen, onFind }: Props) {
-  const { brand, connection, items, pages, page, session, tenant, branch } =
+export function Rail({ size, slim, open, setOpen, onFind, home }: Props) {
+  const { app, brand, connection, items, pages, page, session, tenant, branch } =
     useContext(StudioContext);
   const travel = useTravel();
   const place = usePlace();
@@ -53,15 +56,21 @@ export function Rail({ size, slim, open, setOpen, onFind }: Props) {
     if (!open && inside.current!.contains(document.activeElement)) menu.current?.focus();
   }, [open]);
 
-  const groups = [...new Set([...GROUPS, ...pages.map((p) => p.menu.group)])]
-    .map((name) => ({ name, pages: pages.filter((p) => p.menu.group === name) }))
+  // an app has the menu for itself, and in the one of Studio it's one line
+  const plain = pages.filter((p) => !appOf(p.id));
+  const listed: Listed[] = app
+    ? pages.filter((p) => appOf(p.id) === app.id).map(alone)
+    : [...plain.map(alone), ...items('app').flatMap((a) => asOne(a, pages))].sort((a, b) => a.order! - b.order!);
+  const groups = [...new Set([...(app ? [] : GROUPS), ...listed.map((p) => p.menu.group)])]
+    .map((name) => ({ name, pages: listed.filter((p) => p.menu.group === name) }))
     .filter((g) => g.pages.length);
+  const back = useWayBack(home && !appOf(home.id) ? home : plain[0]);
   const fold = slim ? 'Widen the menu' : 'Fold the menu';
   const other = theme === 'light' ? 'Dark theme' : 'Light theme';
   const pause = motion ? 'Pause motion' : 'Play motion';
   const now = session.tenants.some((t) => t.name === tenant);
   const flip = () => (size === 'middle' ? setOpen(slim) : folded.write(slim ? '' : 'slim'));
-  const docked = groups.flatMap((g) => g.pages).slice(0, DOCKED);
+  const docked = groups.flatMap((g) => g.pages).slice(0, app && back ? DOCKED - 1 : DOCKED);
 
   const others = now ? items('scope') : [];
   const scopes = (
@@ -184,7 +193,21 @@ export function Rail({ size, slim, open, setOpen, onFind }: Props) {
           <span>Go to</span>
           <kbd>Ctrl K</kbd>
         </button>
-        <nav aria-label="Studio" ref={nav}>
+        {app && (
+          <div className="apn">
+            {back && (
+              <Go page={back.page.id} rest={back.rest} data-tip={slim ? back.name : undefined}>
+                <Sign of="back" />
+                <span>{back.name}</span>
+              </Go>
+            )}
+            <p>
+              <Icon name={app.menu.icon} />
+              <span>{app.title}</span>
+            </p>
+          </div>
+        )}
+        <nav aria-label={app?.title ?? 'Studio'} ref={nav}>
           {groups.map(({ name, pages }) => (
             <section key={name}>
               <h2>
@@ -230,6 +253,12 @@ export function Rail({ size, slim, open, setOpen, onFind }: Props) {
       </div>
       {size === 'phone' && (
         <nav className="dock" aria-label="First pages">
+          {app && back && (
+            <Go page={back.page.id} rest={back.rest} aria-label={back.name}>
+              <Sign of="back" />
+              <span>Back</span>
+            </Go>
+          )}
           {docked.map((p) => (
             <Entry key={p.id} page={p} slim={false} current={!open && p.id === page?.id} />
           ))}
@@ -282,21 +311,49 @@ function Grip({ slim, tip, flip }: { slim: boolean; tip: string; flip: () => voi
   );
 }
 
+/** A line in the menu: a page, or an app as if it were one. */
+type Listed = Pick<Placed<Page>, 'id' | 'title' | 'menu' | 'order' | 'follows'> & {
+  /** What waits in any of these waits in it. */
+  holds: Placed<Page>[];
+  opens?: true;
+};
+const alone = (page: Placed<Page>): Listed => ({ ...page, holds: [page] });
+/** An app as a line in the menu of Studio, if you may see any page of it. */
+const asOne = (app: Placed<App>, pages: Placed<Page>[]): Listed[] => {
+  const holds = pages.filter((p) => appOf(p.id) === app.id);
+  return holds.length ? [{ ...app, holds, opens: true }] : [];
+};
+
+/** Where you were before you opened an app, or `first` if you came straight to it. */
+function useWayBack(first?: Placed<Page>) {
+  const { app, page, pages, rest, tenant, branch } = useContext(StudioContext);
+  const [last, setLast] = useState<{ id: string; rest: string[]; scope: string }>();
+  const scope = JSON.stringify([tenant, branch]);
+  const inside = JSON.stringify(rest);
+  useEffect(() => {
+    if (!app && page) setLast({ id: page.id, rest: JSON.parse(inside), scope });
+  }, [app, page, inside, scope]);
+  const before = pages.find((p) => p.id === last?.id);
+  const to = before ?? first;
+  // what you had open is in another tenant or branch, and may not be in this one
+  return to && { page: to, name: `Back to ${to.title}`, rest: before && last!.scope === scope ? last!.rest : [] };
+}
+
 /** A page in the menu, with how many things are in it and how many of them wait for you. */
 function Entry({
-  page: { id, title, menu, count, waiting },
+  page: { id, title, menu, holds, opens },
   slim,
   current,
 }: {
-  page: Placed<Page>;
+  page: Listed;
   slim: boolean;
   current: boolean;
 }) {
-  const all = useNumber(count);
-  const now = useNumber(waiting);
+  const all = useNumber(opens ? [] : holds, 'count');
+  const now = useNumber(holds, 'waiting');
   return (
     <Go
-      page={id}
+      page={opens ? holds[0].id : id}
       aria-current={current ? 'page' : undefined}
       data-tip={slim ? (now ? `${title}, ${now} waiting` : title) : undefined}
     >
@@ -309,25 +366,32 @@ function Entry({
         </em>
       )}
       {!!all && <small>{all}</small>}
+      {opens && <Sign of="next" />}
     </Go>
   );
 }
 
-/** Asks for a number again whenever something may have changed. One that can't be worked out isn't shown. */
-function useNumber(of?: (open: Open) => Promise<number>) {
+/**
+ * Adds up a number of these pages, and asks again whenever something may have changed. One that can't be
+ * worked out isn't counted.
+ */
+function useNumber(pages: Placed<Page>[], what: 'count' | 'waiting') {
   const { tick } = useContext(StudioContext);
   const open = useOpen();
-  const [number, setNumber] = useState<number>();
+  const [number, setNumber] = useState(0);
+  const asked = pages.filter((p) => p[what]);
+  // the list is a new one each time the menu is drawn, and what's in it hardly ever is
+  const same = asked.map((p) => `${p.from.id} ${p.id}`).join();
+  const now = useRef(asked);
+  now.current = asked;
   useEffect(() => {
-    if (!of) return;
     let current = true;
-    const settle = (n?: number) => current && setNumber(n);
-    Promise.resolve(open)
-      .then(of)
-      .then(settle, () => settle());
+    Promise.allSettled(now.current.map(async (p) => p[what]!(open))).then((each) => {
+      if (current) setNumber(each.reduce((sum, one) => sum + (one.status === 'fulfilled' ? one.value : 0), 0));
+    });
     return () => {
       current = false;
     };
-  }, [of, open, tick]);
+  }, [same, what, open, tick]);
   return number;
 }

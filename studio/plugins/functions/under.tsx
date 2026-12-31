@@ -1,19 +1,22 @@
 'use client';
 
-import { Coloured, IconButton, names, Note, Pane, plural, Scroll, Sign, Go } from '@lotaki/studio/ui';
+import { Coloured, Go, IconButton, names, Note, Pane, Scroll, Sign } from '@lotaki/studio/ui';
 import { useState } from 'react';
 import { MARKS } from './marks';
-import type { Checked, Outcome } from './share';
-import { useOutcome, type OpenFunction } from './sheet';
+import type { Checked } from './share';
+import type { OpenFunction } from './sheet';
+import { Field, Short } from './try';
 
-/** Under the text: a call to try, its tests, what uses it, and what it was before. */
-export function Under({ f, stands }: { f: OpenFunction; stands?: string }) {
+/** Under it: its tests, what uses it, and what it was before. */
+export function Under({ f }: { f: OpenFunction }) {
   const { kept, tests, checked, view } = f;
   const wrong = checked.filter((c) => c && !c.right).length;
   const views = [
-    'Try it',
     <>
-      Tests<small className={names(wrong > 0 && 'fbd')}>{wrong ? `${wrong} of ${tests.length} wrong` : tests.length}</small>
+      Tests
+      <small className={names(wrong > 0 && 'fbd')} aria-busy={checked.some((c) => c?.isOld)}>
+        {wrong ? `${wrong} of ${tests.length} wrong` : tests.length}
+      </small>
     </>,
     // a new one has no past, and nobody calls it
     ...(f.isNew
@@ -31,113 +34,22 @@ export function Under({ f, stands }: { f: OpenFunction; stands?: string }) {
           </>,
         ]),
   ];
-  const Shown = [Try, Tests, UsedBy, Versions][view];
+  const Shown = [Tests, UsedBy, Versions][view];
+  const note =
+    view === 0 && tests.length > 0 && kept.from === 'here'
+      ? wrong
+        ? "You can't save it like this."
+        : 'They run while you type.'
+      : undefined;
   return (
-    <Pane label="About this function" className="fun" views={views} value={view} onPick={f.look} note={<code className="fsi">{f.signature}</code>}>
+    <Pane label="About this function" className="fun" views={views} value={view} onPick={f.look} note={note}>
       <Scroll className="fus">
-        <Shown f={f} stands={stands} />
+        <Shown f={f} />
       </Scroll>
     </Pane>
   );
 }
-type Shows = { f: OpenFunction; stands?: string };
-
-/** One line to write a call in, and what comes out. */
-export function CallLine({
-  call,
-  outcome,
-  isNow,
-  onCall,
-  onKeep,
-}: {
-  call: string;
-  outcome?: Outcome;
-  /** Whether that's the answer to this call, and not to the one before. */
-  isNow: boolean;
-  onCall: (call: string) => void;
-  /** Keeps it as a test, for one of yours. */
-  onKeep?: () => void;
-}) {
-  const has = outcome?.why === undefined && outcome;
-  const keeps = has && !has.loose;
-  return (
-    <div className="ftr">
-      <label htmlFor="function-call">Write a call. The answer comes by itself.</label>
-      <div>
-        <input
-          id="function-call"
-          value={call}
-          spellCheck={false}
-          autoComplete="off"
-          autoCapitalize="off"
-          autoCorrect="off"
-          onChange={(e) => onCall(e.target.value)}
-        />
-        {onKeep && (
-          <IconButton of="add" label="Keep as a test" disabled={!isNow || !keeps} onClick={onKeep} />
-        )}
-      </div>
-      <output htmlFor="function-call" aria-busy={!isNow}>
-        {outcome && <Gave outcome={outcome} />}
-        {onKeep && has && has.loose && <small>You can't keep it as a test, because it doesn't read back as the same.</small>}
-      </output>
-    </div>
-  );
-}
-/** So many characters of an answer are enough to see what it is, and the page stays quick. */
-const MOST = 5000;
-const Short = ({ text }: { text: string }) => (
-  <>
-    <code>{text.slice(0, MOST)}</code>
-    {text.length > MOST && <small>and {plural(text.length - MOST, 'more character')}</small>}
-  </>
-);
-/** What came out, or why nothing did. */
-const Gave = ({ outcome }: { outcome: Outcome }) =>
-  outcome.why === undefined ? (
-    <>
-      <Short text={outcome.value} />
-      <small>{outcome.type}</small>
-    </>
-  ) : (
-    <span className={names(outcome.kind !== 'later' && 'fbd')}>
-      <Sign of={outcome.kind === 'later' ? 'about' : 'warn'} />
-      {outcome.why}
-    </span>
-  );
-/** Why now() gives the same all the time. */
-export const Stands = ({ at }: { at?: string }) =>
-  at && <Note of="past">In this example it's always {at}, so an answer that uses the clock stays the same.</Note>;
-
-function Try({ f, stands }: Shows) {
-  const { kept, text, call, mark } = f;
-  const { outcome, isNow } = useOutcome(call, { name: kept.name, text });
-  const isKept = f.tests.some((t) => t.call === call);
-  return (
-    <>
-      <CallLine
-        call={call}
-        outcome={outcome}
-        isNow={isNow}
-        onCall={f.try}
-        onKeep={
-          kept.from === 'code' || isKept
-            ? undefined
-            : () => {
-                f.keepAsTest({ call, gives: outcome!.value! });
-                f.look(1);
-              }
-        }
-      />
-      {f.isRight && (
-        <p className="fmk">
-          <b>{MARKS[mark ?? 'stable'].name}.</b> {MARKS[mark ?? 'stable'].about}
-        </p>
-      )}
-      {mark === 'clock' && <Stands at={stands} />}
-    </>
-  );
-}
+type Shows = { f: OpenFunction };
 
 function Tests({ f }: Shows) {
   const { tests, checked, kept, edit } = f;
@@ -153,43 +65,42 @@ function Tests({ f }: Shows) {
               <th scope="col">This call</th>
               <th scope="col">Has to give</th>
               <th scope="col">How it went</th>
-              {!isFixed && (
-                <th scope="col">
-                  <span className="sr">Take it out</span>
-                </th>
-              )}
+              <th scope="col">
+                <span className="sr">What you can do with it</span>
+              </th>
             </tr>
           </thead>
           <tbody>
             {tests.map(({ call, gives }, i) => (
               <tr key={i}>
-                {isFixed ? (
-                  <>
-                    <td>
-                      <code>{call}</code>
-                    </td>
-                    <td>
-                      <code>{gives}</code>
-                    </td>
-                  </>
-                ) : (
-                  <>
-                    <td>
-                      <input aria-label={`Call ${i + 1}`} value={call} spellCheck={false} autoComplete="off" onChange={(e) => put(i, { call: e.target.value })} />
-                    </td>
-                    <td>
-                      <input aria-label={`What call ${i + 1} has to give`} value={gives} spellCheck={false} autoComplete="off" onChange={(e) => put(i, { gives: e.target.value })} />
-                    </td>
-                  </>
-                )}
+                <td>
+                  {isFixed ? (
+                    <code>{call}</code>
+                  ) : (
+                    <Field label={`Call ${i + 1}`} value={call} onChange={(call) => put(i, { call })} />
+                  )}
+                </td>
+                <td>
+                  {isFixed ? (
+                    <code>{gives}</code>
+                  ) : (
+                    <Field label={`What call ${i + 1} has to give`} value={gives} onChange={(gives) => put(i, { gives })} />
+                  )}
+                </td>
                 <td>
                   <Went of={checked[i]} />
                 </td>
-                {!isFixed && (
-                  <td>
-                    <IconButton of="remove" label={`Take out test ${i + 1}`} tip="Take it out" onClick={() => edit({ tests: tests.filter((_, n) => n !== i) })} />
-                  </td>
-                )}
+                <td>
+                  <IconButton of="run" label={`Try call ${i + 1}`} tip="Try this one" onClick={() => f.tries.show(call)} />
+                  {!isFixed && (
+                    <IconButton
+                      of="remove"
+                      label={`Take out test ${i + 1}`}
+                      tip="Take it out"
+                      onClick={() => edit({ tests: tests.filter((_, n) => n !== i) })}
+                    />
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -199,8 +110,7 @@ function Tests({ f }: Shows) {
       )}
       {!isFixed && (
         <div className="fta">
-          <IconButton of="add" label="Add a test" onClick={() => f.keepAsTest({ call: f.call, gives: '' })} />
-          <p>They run while you type. You can't save it while one gives something else.</p>
+          <IconButton of="add" label="Add a test" onClick={() => f.keepAsTest({ call: f.tries.call, gives: '' })} />
         </div>
       )}
     </>
@@ -245,6 +155,11 @@ function UsedBy({ f }: Shows) {
         </ul>
       ) : (
         <p className="emp">None of your other functions calls {name}.</p>
+      )}
+      {f.isRight && (
+        <p className="fmk">
+          <b>{MARKS[f.mark ?? 'stable'].name}.</b> {MARKS[f.mark ?? 'stable'].about}
+        </p>
       )}
       <Note of="about">
         It's planned that queries, columns, rules and agents show up here too. Who may run a function, and how Lotaki

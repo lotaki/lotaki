@@ -9,10 +9,10 @@ import {
   type EditorTab,
   IconButton,
   IconGo,
-  plural,
   Pop,
   Sign,
   Title,
+  plural,
   useAct,
   useAsk,
   useFind,
@@ -29,7 +29,7 @@ import { AgentSchema } from './agent';
 import { SchemaMap } from './map';
 import { PlanSteps } from './pieces';
 import './schema.css';
-import { sameEdit, type SchemaEdit, type SchemaView } from './share';
+import { takenBack, type SchemaEdit, type SchemaView } from './share';
 import { TableSchema } from './table';
 
 /** The map. It has an address of its own, because a phone shows the list where there's none. */
@@ -40,7 +40,7 @@ export default function SchemaPage() {
   const { tenant } = useStudio();
   const schema = useAsk('schema', (s) => s.read());
   return (
-    <Answer of={schema}>
+    <Answer of={schema} shape="page">
       {(view) =>
         view.tables.length ? (
           <Schema view={view} />
@@ -56,7 +56,7 @@ export default function SchemaPage() {
 }
 
 function Schema({ view }: { view: SchemaView }) {
-  const { tables, today, own, plan, agreed, agents, locked } = view;
+  const { tables, today, own, was, plan, agreed, agents, locked } = view;
   const { tenant, branch } = useStudio();
   const hasBranches = useHasPage('branches');
   const service = useService('schema');
@@ -90,7 +90,7 @@ function Schema({ view }: { view: SchemaView }) {
       steps={plan}
       agreed={agreed}
       onAgree={(yes, words) => act(() => service.agree(yes), words)}
-      onRemove={({ edit }) => change(own.filter((e) => !sameEdit(e, edit)))}
+      onRemove={({ edit }) => change(takenBack(own, edit, was!.tables))}
     />
   );
   const tabOf = (rest: string[]): EditorTab => {

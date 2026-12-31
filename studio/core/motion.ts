@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { MOTION } from './first';
 import { kept } from './kept';
 
 /*
@@ -9,7 +10,7 @@ import { kept } from './kept';
  */
 const listeners = new Set<() => void>();
 const changed = () => listeners.forEach((l) => l());
-const chosen = kept('lotaki-studio-motion');
+const chosen = kept(MOTION);
 /** What's kept, so a picture that moves doesn't ask the browser for it again and again. */
 let paused: boolean | undefined;
 const isPaused = () => (paused ??= !!chosen.read());
@@ -34,7 +35,7 @@ export function subscribeMotion(run: () => void) {
   listeners.add(run);
   return () => void listeners.delete(run);
 }
-export const useMotion = () => useSyncExternalStore(subscribeMotion, isPlaying);
+export const useMotion = () => useSyncExternalStore(subscribeMotion, isPlaying, () => true);
 
 /** Runs on a timer while motion is on and Studio is in front. */
 export function useEvery(ms: number, run: () => void, on = true) {

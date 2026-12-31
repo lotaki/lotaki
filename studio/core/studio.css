@@ -43,6 +43,16 @@
     transform: translateX(2px);
   }
 }
+/* the light over what's still on its way, from one side of the window to the other */
+@keyframes glint {
+  from {
+    background-position: -100vw 0;
+  }
+  75%,
+  to {
+    background-position: 100vw 0;
+  }
+}
 @keyframes tip {
   from {
     opacity: 0;
@@ -53,7 +63,9 @@ body {
 }
 .studio {
   & {
+    --sans: var(--font-instrument), system-ui, sans-serif;
     --mono: var(--font-jetbrains), ui-monospace, monospace;
+    --ease: ease-out;
     --side: clamp(16px, round(2.4vw, 1px), 36px);
     /* how tall a button or a field is: enough for a finger, and lower when there's a mouse */
     --h: 44px;
@@ -65,10 +77,7 @@ body {
      * are never between two. Say `--lh: 1.4em` where you would say `line-height: 1.4`.
      */
     --lh: 1.5em;
-    font:
-      17px/round(var(--lh), 1px) var(--font-instrument),
-      system-ui,
-      sans-serif;
+    font: 17px/round(var(--lh), 1px) var(--sans);
     -webkit-font-smoothing: antialiased;
   }
   @media (pointer: fine) {
@@ -684,6 +693,16 @@ body {
   .rail li a:hover {
     color: var(--ink);
   }
+  /* all of it fits in a window of a laptop */
+  @media (pointer: fine) {
+    :not(.slim) > .rail nav li a {
+      min-height: 34px;
+    }
+    /* and the same while it loads */
+    .opn:not(.slim) .rn nav .shi {
+      height: 34px;
+    }
+  }
   .rail li [aria-current] {
     background: var(--up);
     color: var(--ink);
@@ -729,6 +748,48 @@ body {
   }
   .rail li a > span + * {
     margin-left: auto;
+  }
+  /* an app has the menu for itself: the way back, and its name over its own pages */
+  .apn {
+    flex: none;
+    display: grid;
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
+  }
+  .apn > * {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-height: var(--h);
+    padding: 0 12px;
+  }
+  .apn a {
+    border-radius: 7px;
+    text-decoration: none;
+    color: var(--mute);
+    font-size: 14.5px;
+  }
+  .apn a:hover {
+    color: var(--ink);
+  }
+  .apn p {
+    margin-top: 6px;
+    font-size: 16.5px;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+  }
+  .apn .i {
+    width: 17px;
+    height: 17px;
+  }
+  .rail li a > .i:last-child {
+    width: 14px;
+    height: 14px;
+    opacity: 0.7;
+  }
+  .rail li em + .i {
+    margin-left: -3px;
   }
   .rf {
     margin-top: auto;
@@ -853,7 +914,7 @@ body {
       padding-inline: 12px;
     }
     /* a screen reader still gets the words */
-    .slim .rail :is(li a > span, li small, .fnd span, .mo span, .scp > summary > span, nav h2) {
+    .slim .rail :is(li a > span, li small, .apn span, .fnd span, .mo span, .scp > summary > span, nav h2) {
       position: absolute;
       width: 1px;
       height: 1px;
@@ -861,7 +922,7 @@ body {
       overflow: hidden;
       clip-path: inset(50%);
     }
-    .slim .rail :is(.rf p, .fnd kbd, .scp > summary > .i) {
+    .slim .rail :is(.rf p, .fnd kbd, .scp > summary > .i, li a > .i:last-child) {
       display: none;
     }
     .slim .scp:not([open], :hover) summary {
@@ -891,7 +952,7 @@ body {
       background: var(--ink);
       box-shadow: 0 0 0 2px var(--deep);
     }
-    .slim .rail :is(.fnd, li a) {
+    .slim .rail :is(.fnd, li a, .apn > *) {
       position: relative;
       justify-content: center;
       padding: 0;
@@ -1100,6 +1161,35 @@ body {
   }
   .lk:hover {
     text-decoration-color: currentColor;
+  }
+  /* one between other words that a finger can still hit */
+  .lk.tap {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--h);
+    min-height: var(--h);
+    margin-block: calc((22px - var(--h)) / 2);
+  }
+  /* facts about what's open, a line for each. --fw is the room for their names */
+  dl.fcs > div {
+    display: grid;
+    grid-template-columns: var(--fw, 172px) minmax(0, 1fr);
+    gap: 4px 18px;
+    align-items: baseline;
+    min-height: calc(var(--h) + 9px);
+    padding: 11px 22px;
+    font-size: 14.5px;
+    --lh: 1.5em;
+  }
+  dl.fcs > div + div {
+    border-top: 1px solid var(--line);
+  }
+  dl.fcs :is(dt, small) {
+    color: var(--mute);
+  }
+  dl.fcs small {
+    display: block;
+    font-size: 13.5px;
   }
   /* the way back to the list you came from */
   .bk {
@@ -1370,6 +1460,11 @@ body {
     width: 236px;
     max-height: min(400px, 60vh);
   }
+  /* the foot is at the bottom of the window, so it opens upwards */
+  .ft .cl > .sbx {
+    top: auto;
+    bottom: calc(100% + 5px);
+  }
   .cl .sw {
     min-height: calc(var(--h) + 2px);
     padding: 4px 9px;
@@ -1478,6 +1573,7 @@ body {
   }
   /* words that stay on one line, and end in dots when there's no room */
   .ln1,
+  .apn span,
   .mnu span,
   .pko > span,
   .slt > span,
@@ -1752,15 +1848,6 @@ body {
     height: 10px;
     background: var(--c);
   }
-  .tr li.nw {
-    transition:
-      opacity 0.45s var(--ease),
-      transform 0.45s var(--ease);
-    @starting-style {
-      opacity: 0;
-      transform: translateY(-8px);
-    }
-  }
   .tr li > span {
     overflow-wrap: anywhere;
   }
@@ -1835,6 +1922,9 @@ body {
     gap: 12px;
     min-height: 0;
   }
+  .spt > .sg {
+    flex: none;
+  }
   .spt > .bx {
     --fade: var(--pan);
     min-height: 0;
@@ -1851,6 +1941,12 @@ body {
   @media (pointer: fine) {
     .spt .sg button {
       min-height: calc(var(--h) - 2px);
+    }
+  }
+  /* a finger needs the whole height, and then there's the line around it */
+  @media not (pointer: fine) {
+    .spt > .shf + .shf {
+      height: calc(var(--h) + 2px);
     }
   }
   /* the parts of what's open */
@@ -2377,13 +2473,15 @@ body {
     padding-bottom: 12px;
   }
   /* the line of the menu is there already, so a folded list has none of its own */
-  [data-folded] .edb {
-    grid-template-columns: 0 0 minmax(0, 1fr);
-  }
-  [data-folded] .tls {
-    visibility: hidden;
-    padding: 0;
-    overflow: hidden;
+  @media (min-width: 761px) {
+    [data-folded] .edb {
+      grid-template-columns: 0 0 minmax(0, 1fr);
+    }
+    [data-folded] .tls {
+      visibility: hidden;
+      padding: 0;
+      overflow: hidden;
+    }
   }
   .edm {
     --fade: var(--open);
@@ -2756,8 +2854,17 @@ body {
     margin: -8px 0;
     color: var(--ink);
   }
+  /* inside what's open it goes from edge to edge, like everything in there */
+  .dtl > .sbx > div > .bnt {
+    margin: 0;
+    padding: 12px 22px;
+    border-width: 0 0 1px;
+    border-radius: 0;
+  }
   .bnt.ask {
     color: var(--ink);
+  }
+  .bnt.ask:not(.dtl > .sbx > div > *) {
     border-color: color-mix(in srgb, var(--sand) 33%, transparent);
   }
   .bnt.ask .i {
@@ -2769,6 +2876,13 @@ body {
     }
     .bnt > span {
       flex-basis: 70%;
+    }
+    .dtl > .sbx > div > .bnt {
+      padding-inline: 16px;
+    }
+    dl.fcs > div {
+      grid-template-columns: minmax(0, 1fr);
+      padding-inline: 16px;
     }
   }
 
@@ -2836,6 +2950,17 @@ body {
     .ft .row .btn {
       flex: 1;
     }
+    /* as wide as the buttons, whichever of them opens it */
+    .ft .row {
+      position: relative;
+    }
+    .ft .row .cl {
+      position: static;
+    }
+    .ft .row .cl > .sbx {
+      left: 0;
+      width: auto;
+    }
     .spl {
       grid-template: none / minmax(0, 1fr);
     }
@@ -2895,6 +3020,244 @@ body {
     .said {
       left: var(--side);
       bottom: 16px;
+    }
+  }
+  /*
+   * What's still on its way: a shape for each of the words, inside the boxes and lines of the page itself.
+   * The light is as wide as the window and belongs to all of them, so it goes over the page in one piece.
+   */
+  .shb {
+    display: block;
+    flex: none;
+    height: 9px;
+    max-width: 100%;
+    border-radius: 3px;
+    background: var(--hold) linear-gradient(105deg, transparent 38%, var(--glint) 50%, transparent 62%) -100vw 0 /
+      100vw 100vh no-repeat fixed;
+    animation:
+      glint 2.2s ease-in-out infinite,
+      tip 0.25s 0.12s backwards;
+  }
+  .now .shb {
+    animation: glint 2.2s ease-in-out infinite;
+  }
+  .shz {
+    display: contents;
+  }
+  .emp.wait {
+    display: grid;
+    gap: 12px;
+  }
+  /* the button next to a name */
+  .shq {
+    width: var(--h);
+    height: var(--h);
+    border-radius: 7px;
+    background: var(--hold);
+  }
+  :is(h1, h2) .shb {
+    display: inline-block;
+    vertical-align: middle;
+  }
+  /* where the list goes on, nobody knows how far yet */
+  .shd {
+    overflow: hidden;
+    mask-image: linear-gradient(var(--ink) 25%, transparent 92%);
+  }
+  /* a field, a line of a list, and one with more in it */
+  .shf {
+    display: flex;
+    flex: none;
+    align-items: center;
+    height: var(--h);
+    padding: 0 12px;
+    border: 1px solid var(--line2);
+    border-radius: 7px;
+  }
+  .shi {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    height: var(--h);
+    padding: 0 12px 0 10px;
+  }
+  .shl {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    min-height: 62px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--line);
+  }
+  .shl > span:not(.shb) {
+    flex: 0 1 320px;
+  }
+  .shl .shb + .shb {
+    margin-top: 11px;
+    opacity: 0.6;
+  }
+  .shx {
+    display: grid;
+    grid-template-columns: 1fr 2fr 1.2fr 1fr 0.8fr;
+    align-items: center;
+    gap: 28px;
+    height: 57px;
+    padding: 0 22px;
+    border-bottom: 1px solid var(--line);
+  }
+  .win > .shx:first-child {
+    height: 42px;
+  }
+  .win > :is(.shx, .shl):last-child {
+    border-bottom: 0;
+  }
+  .shg {
+    background: var(--pan);
+  }
+  .shg .shx {
+    height: 45px;
+    padding: 0 var(--in, 18px);
+  }
+  .shg .shx:first-child {
+    background: var(--code);
+  }
+  /* what an editor has open */
+  .shp {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .shp > .shi {
+    flex: none;
+    height: 49px;
+    border-bottom: 1px solid var(--line2);
+  }
+  .shp > .shl {
+    min-height: 92px;
+  }
+  .shc {
+    display: grid;
+    flex: none;
+    gap: 14px;
+    align-content: start;
+    height: 238px;
+    padding: 20px var(--in, 18px);
+    border-bottom: 1px solid var(--line2);
+  }
+  .shc .shb {
+    max-width: 52%;
+  }
+  .shm {
+    display: grid;
+    grid-template-columns: repeat(3, 168px);
+    align-items: center;
+    justify-content: space-between;
+    padding: 40px 24px;
+  }
+  .shm > div {
+    display: grid;
+    gap: 10px;
+  }
+  .sht {
+    display: flex;
+    align-items: center;
+    padding: 0 18px;
+    border-right: 1px solid var(--line2);
+  }
+  .shv {
+    background: var(--line2);
+  }
+  .shk {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 12px 24px;
+  }
+  .shk > .shf {
+    grid-column: 1 / -1;
+    max-width: 400px;
+  }
+  .shk > .win {
+    display: grid;
+    grid-template-rows: 196px;
+    align-content: start;
+    gap: 13px;
+    height: 380px;
+    padding: 0 22px;
+    background: linear-gradient(var(--deep) 196px, var(--line) 196px, var(--line) 197px, transparent 197px) var(--pan);
+  }
+  /* the paper of an agent */
+  .shk > .win > .shb:first-child {
+    place-self: center;
+    margin-bottom: 10px;
+    border-radius: 50%;
+  }
+  /* the menu has the boxes of the real one, so it's as high and as wide */
+  .opn .rn :is(.shf, .shi) {
+    justify-content: start;
+    gap: 12px;
+  }
+  .opn .rn .shi {
+    flex: none;
+    padding: 0 12px;
+  }
+  .opn .rn .shf {
+    padding: 0 9px;
+  }
+  .opn .logo {
+    display: flex;
+    min-height: var(--w, var(--h));
+  }
+  /* it isn't known yet which shape fits */
+  .opn[data-asks] .wait {
+    visibility: hidden;
+  }
+  @media (scripting: none) {
+    .wait,
+    .opn .rn {
+      display: none;
+    }
+  }
+  /* an editor on a wide screen has its name in its own line */
+  @media (min-width: 761px) {
+    .shn {
+      display: none;
+    }
+    .opn.slim .rail :is(.logo > span, .shi > :last-child, .shf > :last-child) {
+      display: none;
+    }
+    .opn.slim .rn :is(.shf, .shi) {
+      justify-content: center;
+      padding: 0;
+    }
+    .opn.slim .logo svg {
+      width: 25px;
+      height: 25px;
+    }
+    .opn.slim .rn .shf {
+      height: var(--w);
+      border-color: transparent;
+    }
+  }
+  @media (max-width: 760px) {
+    .shz :is(.edh, .sts, .edm, .shv, .spl > .win, .sdk > .win),
+    .opn .rn {
+      display: none;
+    }
+    .opn .rh {
+      min-height: 56px;
+    }
+    .shn {
+      padding-inline: var(--side);
+    }
+    .shx {
+      grid-template-columns: 1fr 1.4fr;
+    }
+    .shx > :nth-child(n + 3) {
+      display: none;
     }
   }
   /* motion is off: you paused it, or your computer asks for less */

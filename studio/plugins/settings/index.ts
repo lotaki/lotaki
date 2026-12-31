@@ -17,6 +17,7 @@ export default definePlugin({
         title: 'Settings',
         order: 100,
         menu: { group: 'Running it', icon: 'list-checks' },
+        shape: 'deck',
         load: () => import('./page'),
       },
     ],

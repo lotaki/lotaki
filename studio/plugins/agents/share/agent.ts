@@ -1,4 +1,4 @@
-import { cleaned, plural } from '@lotaki/studio';
+import { cleaned } from '@lotaki/studio';
 import type { Sheet } from '@lotaki/studio/paper';
 import { inSchema, type Column, type Table } from '@lotaki/studio/plugins/tables/share';
 
@@ -85,6 +85,7 @@ export const HARNESSES: { word?: string; name: string; what: string }[] = [
   },
 ];
 export const PLANS_FIRST = 1;
+export const FIXED_STEPS = 2;
 
 export const FINDERS = { words: 'Words', meaning: 'Meaning', links: 'Relationships' };
 export type FinderId = keyof typeof FINDERS;
@@ -130,6 +131,8 @@ export const TOGETHER: { name: string; minutes: number; most: number }[] = [
   { name: 'Wait 10 minutes, up to 20 changes', minutes: 10, most: 20 },
 ];
 export const WHEN_LONG = ['Sum up the oldest steps', 'Drop the oldest steps', 'Stop and ask a person'];
+export const SUMS_UP = 0;
+export const ASKS_WHEN_LONG = 2;
 export const GUARDS = ['Nothing', 'Hide card numbers', 'Hide card numbers and addresses'];
 
 /** `until` is the day something newer replaced it. */
@@ -193,7 +196,7 @@ export type Agent = {
   /** What it may still write after reading something a stranger wrote. OWN is its memory. */
   writesAfter: string[];
   change: number;
-  /** The group that approves its private copy. */
+  /** The group that approves its private copy, and that's asked when its prompt is full. */
   approver: string;
   /** How long a run may wait for a person, in days, and how many runs may do that. */
   waitDays: number;
@@ -272,21 +275,6 @@ export function settingsOf(a: Agent): Settings {
   const { uid, name, formerly, yours, facts, version, running, inUse, lately, cost, seed, ...settings } = a;
   return settings;
 }
-/** Whether it's set up differently from the version in use. A new name counts straight away. Only the order of the models matters. */
-export function hasChanges(a: Agent) {
-  const words = (x: Agent) => {
-    const { about: _, asks, writesAfter, models, ...rest } = settingsOf(x);
-    return JSON.stringify([
-      about(x),
-      models,
-      ...Object.values(rest).map((v) => (Array.isArray(v) ? v.toSorted() : v)),
-      // what you said about something it doesn't have makes no difference
-      x.tools.toSorted().map((t) => asks[t]),
-      writesAfter.filter((w) => (w === OWN ? x.memories.length : x.writes.includes(w))).toSorted(),
-    ]);
-  };
-  return !!a.inUse && words(a) !== words(a.inUse);
-}
 /** The number the settings you're changing would get. */
 export const draftOf = (a: Agent) => a.version + 1;
 
@@ -307,6 +295,96 @@ export function fromTemplate(kit: Kit, { agent: base }: Template, others: Agent[
   return { ...base, ...TIGHT, uid, name, reads, writes, start, sender, facts: [], seed: 70 + others.length * 3 };
 }
 
+export type Range = [least: number, most: number, step: number];
+/** Every setting that's a number, with the least and the most it can be. */
+export const RANGES = {
+  hourly: [1, 10000, 1],
+  hourlyEach: [1, 1000, 1],
+  queue: [1, 100000, 1],
+  answer: [100, 8000, 100],
+  context: [2, 64, 1],
+  sure: [50, 95, 5],
+  waitDays: [1, 90, 1],
+  waitMany: [1, 10000, 1],
+  steps: [1, 100, 1],
+  tokens: [1, 500, 1],
+  minutes: [1, 60, 1],
+  dollars: [0.01, 20, 0.01],
+  together: [0, TOGETHER.length - 1, 1],
+  harness: [0, HARNESSES.length - 1, 1],
+  whenLong: [0, WHEN_LONG.length - 1, 1],
+  guard: [0, GUARDS.length - 1, 1],
+  change: [PROPOSE, DIRECT, 1],
+} satisfies Record<string, Range>;
+
+const kindOf = (value: unknown) => (Array.isArray(value) ? 'list' : value === null ? 'nothing' : typeof value);
+/** Whether a setting looks the way `was` does: the same kind, with the same names in it, and only words in a list. */
+function isLike(value: unknown, was: unknown): boolean {
+  if (kindOf(value) !== kindOf(was)) return false;
+  if (Array.isArray(value)) return value.every((x) => typeof x === 'string') && new Set(value).size === value.length;
+  if (kindOf(value) !== 'object') return true;
+  const [now, had] = [value, was] as Record<string, unknown>[];
+  return Object.keys(now).length === Object.keys(had).length && Object.keys(had).every((name) => isLike(now[name], had[name]));
+}
+/** What a start is made of. */
+const A_START = { table: '', on: '', column: '', value: '' };
+
+/** Why a server can't take these settings, or nothing when it can. What the agent has already may be gone by now. */
+export function settingsProblem(kit: Kit, a: Agent, settings: Partial<Settings>) {
+  const known = settingsOf(a);
+  const strange = Object.keys(settings).find((name) => !Object.hasOwn(known, name));
+  if (strange) return `${strange} isn't a setting you can change.`;
+  const wrong = Object.entries(settings).find(([name, value]) => {
+    // these two don't always have the same in them
+    if (name === 'start') return value !== null && !isLike(value, A_START);
+    if (name === 'asks') return kindOf(value) !== 'object' || !Object.values(value as object).every((group) => typeof group === 'string');
+    return !isLike(value, known[name as keyof Settings]);
+  });
+  if (wrong) return `${upper(wrong[0])} can't be set to that.`;
+  if (!a.yours && (settings.change || settings.writesAfter?.length || settings.trusted?.length))
+    return 'Only the schema you wrote can loosen that.';
+  const numbers = { ...settings, ...settings.limits } as Record<string, number | undefined>;
+  for (const [name, [low, high, step]] of Object.entries(RANGES)) {
+    const n = numbers[name];
+    if (n === undefined) continue;
+    if (!(n >= low && n <= high) || (step === 1 && !Number.isInteger(n)))
+      return `${upper(name)} has to be from ${low} to ${high}.`;
+  }
+  const { start } = settings;
+  const places = kit.tables.flatMap((t) => t.columns.map((c) => `${t.id}.${c.id}`));
+  const startsWith = (at: Start | null | undefined) => (at ? [`${at.table}.${at.column} == "${at.value}"`] : []);
+  const lists: [string[] | null | undefined, string[], string[]][] = [
+    [settings.reads, a.reads, kit.tables.map((t) => t.id)],
+    [settings.writes, a.writes, writableOf(kit)],
+    [settings.tools, a.tools, toolsOf(kit)],
+    [settings.models, a.models, modelsOf(kit)],
+    [settings.skills, a.skills, Object.keys(kit.skills)],
+    [settings.memories, a.memories, MEMORY_IDS],
+    [settings.find, a.find, Object.keys(FINDERS)],
+    [
+      [settings.askers, settings.seers, settings.approver].flatMap((group) => group ?? []),
+      [a.askers, a.seers, a.approver],
+      Object.keys(kit.groups),
+    ],
+    // a tool can ask nobody yet, and then a check stops it
+    [Object.values(settings.asks ?? {}), ['', ...Object.values(a.asks)], Object.keys(kit.groups)],
+    [Object.keys(settings.asks ?? {}), Object.keys(a.asks), toolsOf(kit)],
+    [start && [start.on], [], ['insert', 'update']],
+    [
+      startsWith(start),
+      startsWith(a.start),
+      kit.tables.flatMap((t) => startsOn(t).flatMap((c) => valuesOf(c).flatMap(({ value }) => startsWith({ table: t.id, on: 'insert', column: c.id, value })))),
+    ],
+    [settings.sender ? [settings.sender] : [], [a.sender], places],
+    [settings.closed, a.closed, places],
+    [settings.opened, a.opened, places],
+    [settings.trusted, a.trusted, places],
+    [settings.writesAfter, a.writesAfter, [OWN, ...writableOf(kit)]],
+  ];
+  const gone = lists.flatMap(([now, had, all]) => (now ?? []).filter((x) => !had.includes(x) && !all.includes(x)));
+  return gone.length ? `There's nothing called ${gone[0] || 'nothing'} for an agent to use.` : '';
+}
+
 export const about = (a: Agent) => a.about.replace(/\s+/g, ' ').trim();
 /** An agent reads only what every model it uses may see. */
 export const onlyLocal = (kit: Kit, a: Agent) =>
@@ -324,18 +402,54 @@ export const openColumns = (kit: Kit, a: Agent) =>
     const table = tableOf(kit, id);
     return table ? columnsOf(table).flatMap((c) => (isSealed(kit, a, id, c.id) ? [] : { ...c, table: id })) : [];
   });
+/** The kinds that can't hold words. A kind that a plugin brings counts as text, and so does a link, because keys are text. */
+const NO_WORDS = ['choice', 'money', 'date', 'count', 'rows'];
 /** Whether a stranger's words can be in a column. When nobody watches it, that's every column with text. */
-export const isOutside = (a: Agent, { kind, outside }: Column) => !!outside || (!!a.start && kind === 'text');
+export const isOutside = (a: Agent, { kind, outside }: Column) => !!outside || (!!a.start && !NO_WORDS.includes(kind));
+/** Where a stranger's words can be in what it reads, as "table.column". A row's key goes along by itself, and it's text. */
+export const strangersIn = (kit: Kit, a: Agent) => [
+  ...openColumns(kit, a).flatMap((c) => (isOutside(a, c) ? `${c.table}.${c.id}` : [])),
+  ...(a.start ? a.reads.flatMap((id) => (tableOf(kit, id) ? `${id}.key` : [])) : []),
+];
 /** Whether it reads something that limits it, so a person has to approve what it sends and saves. */
-export const isLimited = (kit: Kit, a: Agent) =>
-  openColumns(kit, a).some((c) => isOutside(a, c) && !a.trusted.includes(`${c.table}.${c.id}`));
+export const isLimited = (kit: Kit, a: Agent) => strangersIn(kit, a).some((place) => !a.trusted.includes(place));
 /** Whether a model or a tool may be sent a column. */
 export const maySee = (sees: MaySee, table: string, { id, sealed }: Column) => {
   const own = Object.hasOwn(sees, table) && sees[table];
   return own === true ? !sealed : !!own && own.includes(id);
 };
+/** The columns it reads that a tool isn't on the list for, as "table.column". */
+export const notFor = (kit: Kit, a: Agent, tool: string) => {
+  const { sees = {} } = kit.tools[tool];
+  return openColumns(kit, a).flatMap((c) => (maySee(sees, c.table, c) ? [] : `${c.table}.${c.id}`));
+};
+/** Why a person has to say yes before it uses a tool, or nothing when it can go ahead by itself. */
+export function whyAsked(kit: Kit, a: Agent, tool: string) {
+  const { name, leaves } = kit.tools[tool];
+  if (!leaves) return '';
+  if (isLimited(kit, a)) return "it read a stranger's text";
+  if (a.change !== DIRECT) return "its changes wait in a private copy, and a call outside can't";
+  const places = notFor(kit, a, tool);
+  return places.length ? `it reads ${some(places)}, which ${name} may not be sent` : '';
+}
+/** Whether it asks its approver once its prompt is full. */
+export const asksWhenFull = (a: Agent) => a.whenLong === ASKS_WHEN_LONG;
+/** Whether a person approves some of what it saves: its private copy, or what it can't save after a stranger's text. */
+export const asksToSave = (a: Agent) =>
+  a.change !== DIRECT ||
+  a.writes.some((w) => !a.writesAfter.includes(w)) ||
+  (a.memories.length > 0 && !a.writesAfter.includes(OWN));
 /** About how many tokens a text is. Four letters are one, more or less. */
 export const tokensOf = (text: string) => Math.ceil(text.trim().length / 4);
+/** About what its prompt has in it before the first step, in tokens. The first two are always in there. */
+export const promptOf = (a: Agent) => ({
+  instructions: tokensOf(a.instructions),
+  tools: a.tools.length * 90,
+  memory: a.memories.length * 150,
+  rows: a.reads.length * 180,
+});
+/** What has to fit in its prompt, whatever gets shortened. */
+export const leastPrompt = (a: Agent) => promptOf(a).instructions + promptOf(a).tools;
 /** What it reads and a model may not see. */
 export const unseenBy = (kit: Kit, a: Agent, model: string) => {
   const { local, sees } = kit.models[model];
@@ -352,6 +466,9 @@ export const price = (n: number) => (n ? `$${n < 0.01 ? n.toFixed(3) : n.toFixed
 export const upper = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 /** "a, b and c". */
 export const listed = (all: string[]) => [all.slice(0, -1).join(', '), ...all.slice(-1)].filter(Boolean).join(' and ');
+/** The first few, and how many more there are. */
+export const some = (all: string[]) =>
+  all.length > 3 ? `${all.slice(0, 2).join(', ')} and ${all.length - 2} more` : listed(all);
 /** What starts it, in a few words. */
 export const startName = (kit: Kit, { start }: Agent) =>
   start ? `A ${start.on === 'insert' ? 'new' : 'changed'} ${(tableOf(kit, start.table)?.one ?? start.table).toLowerCase()}` : 'Someone asks it';
@@ -593,26 +710,12 @@ export function sheetWords(kit: Kit, a: Agent, sheet: SheetId): string {
       if (!has) return `${name}. It doesn't know about this one.`;
       if (!leaves) return `${name}. It can use this.`;
       if (a.asks[thing]) return `${name}. It asks ${a.asks[thing]} before it uses this.`;
-      return isLimited(kit, a) ? `${name}. It has to ask first, and nobody is named.` : `${name}. It can use this without asking.`;
+      return whyAsked(kit, a, thing) ? `${name}. It has to ask first, and nobody is named.` : `${name}. It can use this without asking.`;
     }
     case 'limits':
       return `Its fence. ${a.limits.steps} steps and ${dollars(a.limits.dollars)} at the most.`;
   }
 }
-
-/** A few words about each part, for the list. */
-export const SUMMARIES: Record<PartId, (kit: Kit, a: Agent) => string> = {
-  purpose: (_, a) => (about(a) ? 'Written' : 'Not written yet'),
-  start: startName,
-  brain: (_, a) => (a.models.length ? plural(a.models.length, 'model') : 'No model'),
-  knowledge: (_, a) => (a.reads.length ? plural(a.reads.length, 'table') : 'Nothing'),
-  memory: (_, a) => (a.memories.length ? plural(a.memories.length, 'kind') : 'Nothing'),
-  tools: (_, a) => (a.tools.length ? plural(a.tools.length, 'tool') : 'None'),
-  changes: (_, a) => (a.change === DIRECT ? 'Directly' : 'Private copy'),
-  limits: (_, a) => plural(a.limits.steps, 'step'),
-  test: () => 'On a copy',
-  versions: (_, a) => (hasChanges(a) || !a.version ? `Draft ${draftOf(a)}` : `Version ${a.version}`),
-};
 
 /** A table for the schema. Without column names it means every column its models may see. */
 export function readable(kit: Kit, a: Agent, table: string) {

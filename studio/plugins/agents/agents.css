@@ -392,6 +392,10 @@
   .pts a > .o {
     background: none;
   }
+  /* the two silver ones, which are close to the color of the row that's open */
+  .pts :is([data-part='purpose'], [data-part='start']) > i {
+    border-color: var(--mute);
+  }
   .pts b {
     display: flex;
     flex: none;
@@ -761,6 +765,7 @@
     white-space: nowrap;
   }
   .nmd small .i {
+    display: inline;
     width: 13px;
     height: 13px;
     margin-right: 5px;

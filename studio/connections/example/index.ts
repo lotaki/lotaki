@@ -2,6 +2,7 @@ import { Refused, type Connection, type Services, type Session } from '@lotaki/s
 import { OPERATOR } from '@lotaki/studio/plugins/settings/share';
 import { agents } from './agents';
 import { approvals } from './approvals';
+import { auth } from './auth';
 import { backups } from './backups';
 import { branches } from './branches';
 import { functions } from './functions';
@@ -52,6 +53,7 @@ export type Makers = { [K in keyof Services]?: (host: Host) => Services[K] };
  */
 export function exampleConnection(more: Makers = {}, { operator = true } = {}): Connection {
   const session: Session = { tenants: TENANTS, rights: operator ? [OPERATOR] : [] };
+  const engine = enginePlugins();
   const makers: Makers = {
     agents,
     approvals,
@@ -65,7 +67,8 @@ export function exampleConnection(more: Makers = {}, { operator = true } = {}): 
     backups,
     keys,
     people,
-    plugins: enginePlugins(),
+    auth: auth(engine),
+    plugins: engine,
     settings,
     ...more,
   };

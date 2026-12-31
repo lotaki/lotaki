@@ -24,7 +24,7 @@ import type { Approval } from './share';
 /** The address can go on with the id of one that waits, or with the run or the branch it's about. */
 export default function ApprovalsPage() {
   const list = useAsk('approvals', (s) => s.list());
-  return <Answer of={list}>{(approvals) => <Approvals approvals={approvals} />}</Answer>;
+  return <Answer of={list} shape="page">{(approvals) => <Approvals approvals={approvals} />}</Answer>;
 }
 
 function Approvals({ approvals }: { approvals: Approval[] }) {

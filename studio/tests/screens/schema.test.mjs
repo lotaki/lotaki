@@ -9,7 +9,7 @@ const inBranch = async (page, name) => {
   await settle(page);
 };
 
-const detail = (page) => page.locator('.bdt');
+const detail = (page) => page.locator('.dtl');
 
 const merge = async (page) => {
   await page.locator('.cfm summary').click();
@@ -18,7 +18,7 @@ const merge = async (page) => {
 
 const newBranch = async (page, name, from) => {
   await go(page, 'branches/new');
-  if (from) await choose(page.locator('.nbr .slt').first(), from);
+  if (from) await choose(page.getByRole('button', { name: /^Starts as/ }), from);
   await page.getByLabel('Name').fill(name);
   await page.getByRole('button', { name: 'Make it' }).click();
   await settle(page);
@@ -71,7 +71,7 @@ screen('the schema and what uses it', async ({ open, ok }) => {
   ok('not unique, and says which', /In there more than once: .*31 January/.test(await plan.innerText()), await plan.innerText());
   await drop(page, 'ends');
   ok('dropped, so nothing else about it', (await plan.locator('li').count()) === 1, await plan.innerText());
-  await go(page, 'branches/later');
+  await go(page, 'branches/later/rows');
   ok('what you wrote in it still has its name', /Ends/.test(await text(page, '.dfr')), await text(page, '.dfr'));
   await go(page, 'tables/discount/1');
   ok('in the row too', /set Ends|Ends/.test(await page.locator('.rvl ol').innerText()), await page.locator('.rvl ol').innerText());
@@ -100,9 +100,29 @@ screen('the schema and what uses it', async ({ open, ok }) => {
   ok('a limit from before', (await page.locator('.srl li').count()) > 0 && !(await page.getByRole('button', { name: /^Take off/ }).count()));
 
   await inBranch(page, 'later');
-  await go(page, 'branches/later');
+  await go(page, 'branches/later/schema');
   await page.getByRole('button', { name: /^Take back: Make ticket/ }).click();
   await go(page, 'schema/note');
+  await page.getByRole('button', { name: 'Add a column' }).click();
+  await page.locator('#column-name').fill('mood');
+  await page.getByRole('button', { name: 'Add it' }).click();
+  // a branch of this one makes it personal, and then it can still be taken back
+  await newBranch(page, 'sealing', 'later');
+  await go(page, 'schema/note');
+  await page.getByRole('button', { name: 'Change mood', exact: true }).click();
+  await page.getByRole('menu').getByText('Personal', { exact: true }).click();
+  await settle(page);
+  await go(page, 'branches/sealing');
+  await merge(page);
+  await page.getByRole('button', { name: 'Merge it' }).click();
+  await settle(page);
+  await inBranch(page, 'later');
+  await go(page, 'schema/note');
+  await look(page, 'What it would do');
+  ok('it came in', /Mark note\.mood as personal/.test(await text(page, '.stage')), await text(page, '.stage'));
+  await page.getByRole('button', { name: 'Take back: Add note.mood' }).click();
+  await settle(page);
+  ok('with what was done to it', !/mood/.test(await text(page, '.stage')), await text(page, '.stage'));
   await page.getByRole('button', { name: 'Add a column' }).click();
   await page.locator('#column-name').fill('mood');
   await page.getByRole('button', { name: 'Add it' }).click();
@@ -110,10 +130,11 @@ screen('the schema and what uses it', async ({ open, ok }) => {
   await writes(page, 'update note | where id == "88" | set mood = "Good"');
   await inBranch(page, 'later');
   await writes(page, 'update note | where id == "71" | set mood = "Bad"');
-  await go(page, 'branches/later');
+  await go(page, 'branches/later/rows');
   ok('written in a new column', /Mood[^]*Bad/.test(await detail(page).innerText()));
+  await go(page, 'branches/later/schema');
   await page.getByRole('button', { name: 'Take back: Add note.mood' }).click();
-  await settle(page);
+  await go(page, 'branches/later/rows');
   ok('it goes with the column', !/Bad/.test(await detail(page).innerText()), await detail(page).innerText());
   await go(page, 'branches/moody');
   await newBranch(page, 'both', 'new-pricing');
@@ -124,7 +145,7 @@ screen('the schema and what uses it', async ({ open, ok }) => {
   await go(page, 'branches/both');
   await merge(page);
   await page.getByRole('button', { name: 'Merge it' }).click();
-  await go(page, 'branches/new-pricing');
+  await go(page, 'branches/new-pricing/schema');
   ok('one schema on top of the other', /Add discount\.ends[^]*Add note\.kind/.test(await text(page, '.pln')), await text(page, '.pln'));
   await inBranch(page, 'try-shorter-replies');
   await newBranch(page, 'drafts');
@@ -133,7 +154,7 @@ screen('the schema and what uses it', async ({ open, ok }) => {
   await page.getByRole('menu').getByText('Unique', { exact: true }).click();
   await page.keyboard.press('Escape');
   ok('empty ones are not the same value', !/more than once: ,/.test(await plan.innerText()));
-  await go(page, 'branches/moody');
+  await go(page, 'branches/moody/rows');
   ok('a branch made from it keeps what it wrote', /mood[^]*Good/.test(await detail(page).innerText()), await detail(page).innerText());
 
   await inBranch(page, 'main');
@@ -141,6 +162,70 @@ screen('the schema and what uses it', async ({ open, ok }) => {
   await page.locator('.smc').first().focus();
   await page.locator('#schema-filter').focus();
   ok('leaving the map lights all of it', !(await page.locator('.smc.dim').count()));
+});
+
+screen('another column with the name of one that is gone', async ({ open, ok }) => {
+  const page = await open('schema', still);
+  const plan = group(page, 'What the schema change would do');
+  /** What the menu of the column says is on. */
+  const ticks = async (click) => {
+    await page.getByRole('button', { name: 'Change ends', exact: true }).click();
+    const menu = page.getByRole('menu');
+    const on = await menu.locator('[aria-checked="true"]').allInnerTexts();
+    if (click) await menu.getByText(click, { exact: true }).click();
+    else await page.keyboard.press('Escape');
+    await settle(page);
+    return on.map((name) => name.trim()).join(', ');
+  };
+  const line = () => page.getByRole('group', { name: 'The columns of Discounts' }).getByRole('row').filter({ hasText: 'ends' });
+  await newBranch(page, 'under', 'new-pricing');
+  await writes(page, 'update discount | where id == 2 | set ends = "2027-01-31"');
+  await go(page, 'schema/discount');
+  await ticks('Unique');
+  await ticks('Personal');
+  ok('marked as changed', /new/.test(await line().first().getAttribute('class')));
+  ok('both are on', (await ticks()) === 'Unique, Personal', await ticks());
+  await ticks('Unique');
+  ok('and one is off again', (await ticks('Unique')) === 'Personal' && (await plan.locator('li').count()) === 2, await plan.innerText());
+
+  await inBranch(page, 'new-pricing');
+  await go(page, 'branches/new-pricing/schema');
+  await page.getByRole('button', { name: /^Take back: .*ends/ }).click();
+  await go(page, 'schema/discount');
+  await page.getByRole('button', { name: 'Add a column' }).click();
+  await page.locator('#column-name').fill('ends');
+  await page.getByRole('button', { name: 'Add it' }).click();
+  await settle(page);
+
+  await inBranch(page, 'under');
+  await go(page, 'schema/discount');
+  ok('the new one is only what it is', (await ticks()) === '' && !/unique|personal/.test(await line().first().innerText()), await line().first().innerText());
+  ok('and this branch did nothing to it', !/new/.test(await line().first().getAttribute('class')), await line().first().getAttribute('class'));
+  await look(page, 'What it would do');
+  ok('and says why', (await plan.innerText()).split('new-pricing has another discount.ends now, and this was for the one before it. Take this back.').length === 3, await plan.innerText());
+  await go(page, 'branches/under/rows');
+  ok('what was written stays behind', /not kept, new-pricing doesn't have this column any more/.test(await detail(page).innerText()), await detail(page).innerText());
+  await go(page, 'branches/under/schema');
+  for (const name of [/^Take back: Make/, /^Take back: Mark/]) await page.getByRole('button', { name }).click();
+  await settle(page);
+  ok('nothing is left of it', !(await page.getByRole('button', { name: /^Take back/ }).count()));
+
+  // dropping the old one doesn't say the new one is dropped
+  await go(page, 'schema/discount');
+  await ticks('Drop it');
+  ok('dropped', (await page.getByRole('button', { name: 'Keep ends' }).count()) === 1);
+  await inBranch(page, 'new-pricing');
+  await go(page, 'branches/new-pricing/schema');
+  await page.getByRole('button', { name: /^Take back: .*ends/ }).click();
+  await go(page, 'schema/discount');
+  await page.getByRole('button', { name: 'Add a column' }).click();
+  await page.locator('#column-name').fill('ends');
+  await choose(page.getByRole('button', { name: /^Kind/ }), 'date');
+  await page.getByRole('button', { name: 'Add it' }).click();
+  await settle(page);
+  await inBranch(page, 'under');
+  await go(page, 'schema/discount');
+  ok('the new one is still there', !(await page.getByRole('button', { name: 'Keep ends' }).count()) && (await page.getByRole('button', { name: 'Change ends', exact: true }).count()) === 1);
 });
 
 screen('the map of the tables', async ({ open, ok }) => {
@@ -275,7 +360,7 @@ screen('changing the schema in a branch', async ({ open, ok }) => {
   await change('plan', 'Drop it');
   await go(page, 'tables/customer');
   ok('the table has the columns', (await page.locator('th[data-column="how_it_goes"]').count()) === 1 && !(await page.locator('th[data-column="plan"]').count()));
-  await go(page, 'branches/shape');
+  await go(page, 'branches/shape/schema');
   ok('it asks first', /loses data/.test(await merge(page)));
   await page.keyboard.press('Escape');
   await page.getByLabel(/I know this loses data/).check();

@@ -9,8 +9,21 @@ export type Assembled = {
   off: Map<string, string>;
 };
 
-const CORE_POINTS = ['page', 'command', 'commands', 'scope', 'bar'];
+const CORE_POINTS = ['page', 'app', 'command', 'commands', 'scope', 'bar'];
 const ADDRESS = /^[a-z][a-z0-9-]*$/;
+/** What an id has to look like when it's an address. A page can be in an app. */
+const ADDRESSES: Record<string, RegExp> = { app: ADDRESS, page: /^[a-z][a-z0-9-]*(\/[a-z][a-z0-9-]*)?$/ };
+
+/** What the server keeps for itself at the top of the address they share. */
+const RESERVED = ['api', 'auth', 'mcp', 'live', 'health'];
+
+/** The id of the app a page is in, or '' when it's in none. */
+export const appOf = (page: string) => page.split('/').slice(0, -1).join('/');
+/** Whether an address leads to this page. The one of an app leads to all of its pages, and opens the first. */
+export const isAt =
+  (address: string) =>
+  ({ id }: { id: string }) =>
+    id === address || (!!address && appOf(id) === address);
 
 type Entry = { item: Item; from: Plugin; place: number };
 
@@ -27,6 +40,8 @@ function entries(plugins: Plugin[]) {
   return points;
 }
 
+/** The plugins they come from. */
+const named = (list: Entry[]) => list.map((e) => `"${e.from.id}"`).join(' and ');
 const byId = (list: Entry[]) => Map.groupBy(list, (e) => e.item.id);
 
 /** Follows the replacements from the original to the last one. The original keeps its place in the order. */
@@ -71,7 +86,7 @@ export function assemble({ plugins }: Pick<Edition, 'plugins'>, turnedOff: strin
       [...byId(list).values()]
         .flatMap((same) => winner(same) ?? [])
         .sort((a, b) => a.order - b.order || a.place - b.place)
-        .map(({ item, from }) => ({ ...item, from })),
+        .map(({ item, from, order }) => ({ ...item, order, from })),
     ]),
   );
   return {
@@ -112,11 +127,13 @@ export function problems({ plugins, home }: Pick<Edition, 'plugins' | 'home'>) {
     }
     for (const [id, same] of byId(list)) {
       const what = `${point} "${id}"`;
-      if (point === 'page' && !ADDRESS.test(id))
-        found.push(`The page "${id}" can't be an address. Use small letters, digits and dashes.`);
+      if (ADDRESSES[point]?.test(id) === false)
+        found.push(`The ${what} can't be an address. Use small letters, digits and dashes.`);
+      if (ADDRESSES[point] && RESERVED.includes(id.split('/')[0]))
+        found.push(`The ${what} from ${named(same)} can't have that address, because the server keeps /${id.split('/')[0]}/ for itself.`);
       // an item takes the place of the one from the plugin it names, so each plugin can be named once
       for (const [target, rivals] of Map.groupBy(same, (e) => e.item.replaces)) {
-        const who = rivals.map((e) => `"${e.from.id}"`).join(' and ');
+        const who = named(rivals);
         if (rivals.length > 1)
           found.push(
             target
@@ -133,7 +150,29 @@ export function problems({ plugins, home }: Pick<Edition, 'plugins' | 'home'>) {
         found.push(`The ${what} is only ever replaced, and no plugin adds it.`);
     }
   }
-  if (!(entries(plugins).get('page') ?? []).some((e) => e.item.id === home))
+  const pages = entries(plugins).get('page') ?? [];
+  if (!pages.some((e) => e.item.id === home))
     found.push(`The home page "${home}" isn't in this edition.`);
+  return [...found, ...appProblems(pages, entries(plugins).get('app') ?? [])];
+}
+
+/** A page in an app has to go when the app does, and an app and its pages share an address. */
+function appProblems(pages: Entry[], apps: Entry[]) {
+  const found: string[] = [];
+  for (const [app, same] of byId(apps)) {
+    const there = pages.filter((e) => e.item.id === app);
+    if (there.length)
+      found.push(`${named(there)} adds the page "${app}" and ${named(same)} the app "${app}", so they'd have the same address.`);
+    if (!pages.some((e) => appOf(e.item.id) === app)) found.push(`The app "${app}" from ${named(same)} has no page.`);
+    const owner = same.find((e) => !e.item.replaces)?.from.id;
+    for (const { item, from } of pages)
+      if (owner && appOf(item.id) === app && from.id !== owner && !from.needs?.includes(owner))
+        found.push(`"${from.id}" adds the page "${item.id}" to the app of "${owner}", so it has to need it.`);
+  }
+  for (const { item, from } of pages) {
+    const app = appOf(item.id);
+    if (app && !apps.some((e) => e.item.id === app))
+      found.push(`"${from.id}" adds the page "${item.id}", and no plugin in this edition adds the app "${app}".`);
+  }
   return found;
 }

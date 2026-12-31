@@ -1,6 +1,7 @@
 'use client';
 
 import { useContext, useEffect, useRef, useState } from 'react';
+import { appOf } from './assemble';
 import { StudioContext } from './context';
 import { useOpen, wordsFor } from './data';
 import { useGoTo } from './route';
@@ -28,8 +29,14 @@ export function Commands({ open, setOpen }: { open: boolean; setOpen: (open: boo
     setTyped('');
   }, [open]);
 
+  const apps = items('app');
   const all = [
-    ...pages.map((p) => ({ key: `page ${p.id}`, title: p.title, from: 'Page', run: () => goTo(p.id) })),
+    ...pages.map((p) => {
+      const app = apps.find((a) => a.id === appOf(p.id))?.title;
+      // the name of an app finds all of its pages
+      const words = app && `${app} ${p.title}`;
+      return { key: `page ${p.id}`, title: p.title, words, from: app ?? 'Page', run: () => goTo(p.id) };
+    }),
     ...[
       ...items('command'),
       ...items('commands').flatMap(({ from, list }) => list(items).map((c) => ({ ...c, from }))),
@@ -38,11 +45,12 @@ export function Commands({ open, setOpen }: { open: boolean; setOpen: (open: boo
       .map((c) => ({
         key: `command ${c.from.id} ${c.id}`,
         title: c.title,
+        words: undefined,
         from: c.from.name,
         run: () => c.run({ open: openService, say, goTo }),
       })),
   ];
-  const found = all.filter((c) => c.title.toLowerCase().includes(typed.trim().toLowerCase()));
+  const found = all.filter((c) => (c.words ?? c.title).toLowerCase().includes(typed.trim().toLowerCase()));
 
   const run = async (command: (typeof all)[number]) => {
     setOpen(false);

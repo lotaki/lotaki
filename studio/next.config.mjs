@@ -1,17 +1,22 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { PHASE_DEVELOPMENT_SERVER } from 'next/constants.js';
 import { checkNode } from './scripts/node.mjs';
-import { assemble, folderOf, isFolder, readEdition, ROOT } from './scripts/read-edition.mjs';
+import { appOf, assemble, folderOf, isFolder, readEdition, ROOT } from './scripts/read-edition.mjs';
 
 checkNode();
 
 const name = process.env.STUDIO_EDITION ?? 'standard';
 const edition = await readEdition(name);
+const { items } = assemble(edition);
+const apps = items('app');
+/** The title of a page in the browser's tab. One in an app has the name of the app too. */
+const titleOf = ({ id, title }) => [title, ...apps.filter((a) => a.id === appOf(id)).map((a) => a.title)].join(' | ');
 const facts = {
   brand: edition.brand,
   home: edition.home,
   fixed: edition.fixed ?? {},
-  pages: assemble(edition).items('page').map(({ id, title }) => ({ id, title })),
+  // the address of an app is a page as well: it shows the app's first one
+  pages: [...items('page'), ...apps].map((p) => ({ id: p.id, title: titleOf(p) })),
 };
 
 const names = (folder) => readdirSync(new URL(`./${folder}/`, import.meta.url));
@@ -50,8 +55,9 @@ export default (phase) => ({
   reactStrictMode: true,
   // its badge would cover the bar at the bottom of a phone. Errors still show without it
   devIndicators: false,
-  // plain files, for the engine's binary to hand out
-  output: 'export',
+  // plain files, for the engine's binary to hand out. In development Next.js would answer an address that isn't
+  // there with an error instead of a 404
+  output: phase === PHASE_DEVELOPMENT_SERVER ? undefined : 'export',
   trailingSlash: true,
   distDir: `${phase === PHASE_DEVELOPMENT_SERVER ? '.dev' : covering ? '.cover' : 'out'}/${folderOf(name)}`,
   ...(covering && readable),

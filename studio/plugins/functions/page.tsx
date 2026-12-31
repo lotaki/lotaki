@@ -25,13 +25,14 @@ import './functions.css';
 import { MARKS } from './marks';
 import { BuiltInPage } from './reference';
 import { aboutOf, BUILT_IN, FAMILIES, suggest, type Functions as All, type Kept, type Mistake } from './share';
-import { useSheet, type OpenFunction } from './sheet';
+import { useOutcome, useSheet, type OpenFunction } from './sheet';
+import { Stands, Try } from './try';
 import { Under } from './under';
 
 /** The address goes on with the name of a function, yours or one that comes with DTL, or with "new". */
 export default function FunctionsPage() {
   const list = useAsk('functions', (s) => s.list());
-  return <Answer of={list}>{(all) => <Functions {...all} />}</Answer>;
+  return <Answer of={list} shape="page">{(all) => <Functions {...all} />}</Answer>;
 }
 
 /** With a button for the name you probably meant, which says it all, so the sentence can go. */
@@ -41,7 +42,7 @@ const offered = ({ hint, ...mistake }: Mistake) => {
 };
 
 /** How high the text is, and what the rest needs under it. */
-const TEXT = { start: 212, range: [84, 640] as [number, number], rest: 200 };
+const TEXT = { start: 540, range: [120, 900] as [number, number], rest: 200 };
 const BLANK: Kept = { name: '', text: '', tests: [], from: 'here', usedBy: [], versions: [] };
 /** What a new one starts with. */
 const START = `-- What it's for.\nfn name_it(value: string) -> string:\n  value | trim`;
@@ -72,7 +73,6 @@ function Functions({ functions, runs, stands }: All) {
   return (
     <Editor
       name="Functions"
-      lead="Write one in DTL, or look up one that comes with it."
       add={{ name: 'New function', rest: [NEW] }}
       back="All functions"
       list={
@@ -111,21 +111,24 @@ function Functions({ functions, runs, stands }: All) {
       ]}
     >
       {mine ? (
-        <div className="fnn" style={{ '--high': `${high}px` } as CSSProperties}>
-          <CodeText
-            key={open}
-            label="The function"
-            text={f.text}
-            language="dtl"
-            suggest={(text, at) => suggest(text, at, f.known)}
-            indents
-            mistake={f.mistake && offered(f.mistake)}
-            isFixed={isFixed}
-            onChange={(text) => f.edit({ text })}
-            onCaret={(...to) => setCaret(to)}
-          />
-          {!phone && <Divider label="Height of the text" across {...TEXT} value={high} onChange={setHigh} />}
-          <Under key={`under ${open}`} f={f} stands={stands} />
+        <div className="fnw">
+          <div className="fnn" style={{ '--high': `${high}px` } as CSSProperties}>
+            <CodeText
+              key={open}
+              label="The function"
+              text={f.text}
+              language="dtl"
+              suggest={(text, at) => suggest(text, at, f.known)}
+              indents
+              mistake={f.mistake && offered(f.mistake)}
+              isFixed={isFixed}
+              onChange={(text) => f.edit({ text })}
+              onCaret={(...to) => setCaret(to)}
+            />
+            <TryMine key={`try ${open}`} f={f} mine={functions.map((f) => f.name)} stands={stands} />
+            {!phone && <Divider label="Height of the text" across {...TEXT} value={high} onChange={setHigh} />}
+            <Under key={`under ${open}`} f={f} />
+          </div>
         </div>
       ) : builtIn ? (
         <BuiltInPage key={open} of={builtIn} canRun={runs.includes(builtIn.name)} stands={stands} />
@@ -133,6 +136,32 @@ function Functions({ functions, runs, stands }: All) {
         <p className="emp">{first ? `There's no function called ${first}.` : 'Open one from the list, or write a new one.'}</p>
       )}
     </Editor>
+  );
+}
+
+/** Try it, by the text you're writing. */
+function TryMine({ f, mine, stands }: { f: OpenFunction; mine: string[]; stands?: string }) {
+  const { kept, text, tests, tries, mark } = f;
+  const { call } = tries;
+  const { outcome, isNow } = useOutcome(tries, { name: kept.name, text });
+  const canKeep = kept.from === 'here' && !tests.some((t) => t.call === call);
+  return (
+    <Try
+      tries={tries}
+      outcome={outcome}
+      isNow={isNow}
+      mine={mine}
+      onKeep={
+        canKeep
+          ? () => {
+              f.keepAsTest({ call, gives: outcome!.value! });
+              f.look(0);
+            }
+          : undefined
+      }
+    >
+      {mark === 'clock' && <Stands at={stands} />}
+    </Try>
   );
 }
 
@@ -196,7 +225,8 @@ function List({
       {at === NEW && (
         <ul>
           <DeckLink page="functions" rest={[NEW]} on>
-            <Item name="New function" about="Not saved yet" />
+            <Item name="New function" />
+            <Badge words="Not saved yet" />
           </DeckLink>
         </ul>
       )}
@@ -209,7 +239,7 @@ function List({
                 at={at}
                 of={of.map((f) => ({
                   name: f.name,
-                  about: aboutOf(f.text),
+                  about: typed && aboutOf(f.text),
                   badge: drafts[f.name] && <Badge words="Not saved yet" />,
                 }))}
               />
@@ -239,7 +269,7 @@ function List({
                 at={at}
                 of={of.map(({ name, about, mark }) => ({
                   name,
-                  about,
+                  about: typed && about,
                   badge: mark && <Badge of={mark === 'clock' ? 'past' : 'again'} words={MARKS[mark].name} />,
                 }))}
               />
@@ -261,7 +291,8 @@ const Links = ({ of, at }: { of: { name: string; about: string; badge?: ReactNod
     ))}
   </ul>
 );
-const Item = ({ name, about }: { name: string; about: string }) => (
+/** What it does only shows while you look for something, because that's what you find it by. */
+const Item = ({ name, about }: { name: string; about?: string }) => (
   <span>
     <b>
       {/* a long one goes on after its :: */}
@@ -272,6 +303,6 @@ const Item = ({ name, about }: { name: string; about: string }) => (
         </Fragment>
       ))}
     </b>
-    <small>{about}</small>
+    {about && <small>{about}</small>}
   </span>
 );

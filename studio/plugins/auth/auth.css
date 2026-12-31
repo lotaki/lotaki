@@ -1,0 +1,157 @@
+[data-plugin='auth'] {
+  /* the parts of what's open, one under the other */
+  .dtl section {
+    padding: 18px 22px 22px;
+    border-top: 1px solid var(--line);
+  }
+  .dtl section > .prt {
+    margin-top: 0;
+  }
+  .dtl section > .fg {
+    margin: 0 -22px -22px;
+    border-bottom: 0;
+  }
+  .dtl section > .tr {
+    padding: 0;
+  }
+  /* rows of their own, so the last one ends on a whole pixel */
+  .ses table {
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  /* the field to find one is over the table, in the same window */
+  .ses > .fl {
+    margin: 14px 22px;
+  }
+  .ses > :is(.fg, .emp) {
+    border-top: 1px solid var(--line);
+  }
+  .dtl .fg :is(th, td) {
+    height: calc(var(--h) + 5px);
+    padding-block: 0;
+    font-size: 14.5px;
+  }
+  .dtl .end {
+    padding: 16px 22px;
+    border-top: 1px solid var(--line);
+    font-size: 14px;
+    color: var(--mute);
+  }
+  .a {
+    color: var(--sand);
+  }
+  em {
+    font-style: normal;
+  }
+  em.n {
+    color: var(--clay);
+  }
+  em.mu {
+    color: var(--mute);
+  }
+
+  /* a device, with a mark for what's special about its session */
+  .dvs td {
+    white-space: nowrap;
+  }
+  .dvc {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  /* fields under each other, in what's open */
+  .frm {
+    display: grid;
+    gap: 16px;
+    max-width: 560px;
+    padding: 20px 22px 24px;
+  }
+  .frm .slt {
+    border: 1px solid var(--line2);
+    border-radius: 7px;
+    background: var(--well);
+  }
+  .hlp .fl {
+    flex: 1 1 260px;
+  }
+
+  /* ways to sign in, and the second factor next to them */
+  .two {
+    display: grid;
+    grid-template-columns: round(55%, 1px) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+  .two .prt {
+    margin: 0;
+    padding: 18px 22px 12px;
+  }
+  .two .lim {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+  .wys li {
+    position: relative;
+  }
+  .wys .sw b {
+    display: block;
+    margin-top: 4px;
+    font-weight: 400;
+    color: var(--ink);
+  }
+  .wys li:has(.cl) .sw {
+    padding-right: 68px;
+  }
+  .wys .cl {
+    position: absolute;
+    inset: 12px 16px auto auto;
+  }
+  .fct {
+    display: grid;
+    gap: 14px;
+    justify-items: start;
+    padding: 4px 22px 22px;
+    font-size: 14.5px;
+    color: var(--mute);
+  }
+
+  .alw .sw {
+    border-top: 0;
+  }
+  .hlps {
+    margin-top: 16px;
+  }
+  .hlps > .bdh {
+    flex-wrap: wrap;
+  }
+  @media (max-width: 980px) {
+    .two {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 760px) {
+    .dtl section,
+    .dtl .end,
+    .frm {
+      padding-inline: 16px;
+    }
+    .dtl section > .fg {
+      margin-inline: -16px;
+    }
+    .two .prt,
+    .fct {
+      padding-inline: 16px;
+    }
+    .ses > .fl {
+      margin: 12px 16px;
+    }
+    /* in the middle of where the button of the others is */
+    .act .mu {
+      display: inline-flex;
+      align-items: center;
+      min-height: var(--h);
+      padding-right: 6px;
+    }
+  }
+}

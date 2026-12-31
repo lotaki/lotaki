@@ -26,8 +26,8 @@ A plugin imports `@lotaki/studio` (types and `definePlugin`), `@lotaki/studio/ui
 
 | Part | Why a plugin can't have it |
 |---|---|
-| The frame, the menu and phone layout (`core/small.css`) | There's one of each, and every plugin counts on it being there. On a phone the first four pages of the menu are in a bar at the bottom, so the order of an edition's plugins decides which |
-| Addresses | Two plugins mustn't fight over one. A plugin names a page, and the core gives it `/that-name/` |
+| The frame, the menu and phone layout (`core/small.css`) | There's one of each, and every plugin counts on it being there. On a phone the first four pages of the menu are in a bar at the bottom, so the order of an edition's plugins decides which. In an app it's the way back and its first three |
+| Addresses | Two plugins mustn't fight over one. A plugin names a page, and the core gives it `/that-name/`, or `/app/that-name/` in an app |
 | The session, the tenant, the branch and the connection | A plugin is handed a connection that's already tied to one tenant and one branch, so it can't ask for another tenant's rows by mistake |
 | Whether things move | One button pauses everything, and it's off when your computer asks for less |
 | What you're told when the server refuses | It should read the same everywhere |
@@ -38,11 +38,12 @@ A plugin imports `@lotaki/studio` (types and `definePlugin`), `@lotaki/studio/ui
 
 ## What you can plug into
 
-The core has five points of its own: `page`, `command`, `commands`, `scope` and `bar`. A plugin can open more points, and other plugins fill those. Order, replacing, switching off and crash handling work the same way for all of them, because there's one mechanism.
+The core has six points of its own: `page`, `app`, `command`, `commands`, `scope` and `bar`. A plugin can open more points, and other plugins fill those. Order, replacing, switching off and crash handling work the same way for all of them, because there's one mechanism.
 
 | Point | Opened by | What you give it |
 |---|---|---|
 | `page` | core | An address, a title, a place in the menu, the right it needs, the screen, and two numbers for the menu: how many there are and how many wait for you |
+| `app` | core | A space with a menu of its own, for a plugin with many pages. You give it a title, one place in the menu of Studio and the right it needs |
 | `command` | core | A title and what it does |
 | `commands` | core | A function that makes commands from what's in another point, such as one for each setting |
 | `scope` | core | Something to choose next to the tenant, such as a branch. It's drawn twice: a line in the switcher, and a list in its popover |
@@ -55,6 +56,16 @@ The core has five points of its own: `page`, `command`, `commands`, `scope` and 
 | `settings/kept` | the settings plugin | What a name in the browser's storage is for, in words |
 
 When a plugin opens a point it says in TypeScript what goes in there, so a panel for the wrong screen doesn't compile.
+
+### A page, or an app
+
+Most plugins add a page to the menu of Studio, and that's still the usual way. A subject with many pages, such as signing in, would fill that menu for everybody who isn't busy with it. So a plugin can add an `app`. It's one line in the menu, and when you open it the menu shows its pages and a way back.
+
+- **The address decides what's in it.** The pages of the app `signing-in` are `signing-in/accounts`, `signing-in/sessions` and so on. There's no second list that could say something else, and a link shows where it goes. One slash is all there is: an app has pages and no apps in it. The server keeps `api`, `auth`, `mcp`, `live` and `health` for itself at the same address, so a page or an app can't have one of those names, and the plugin `auth` brings the app `signing-in`.
+- **It's the same frame.** The core draws the menu, the bar on a phone, the tenant, the branch and the command list. An app brings pages and groups, so it can't look or behave like a different product, and nothing in a page has to know that it's in one.
+- **Out is where you were.** The way back goes to the page you came from, with what you had open. If you came straight to an address in the app, it goes to the first page of the edition. After switching to another tenant or branch it's only the page, since what you had open may not be there.
+- **The right of the app is asked with the one of the page.** Without either, the page says that you can't open it, as with any other.
+- **Other plugins can add pages.** They have to need the plugin of the app, so their pages go off with it.
 
 The agent builder is made of `agents/part`. Purpose, start, brain, knowledge, memory, tools, changes, limits, test and versions are ten entries in it, and a plugin can add more or replace one. The first eight are settings, with the picture of the agent on the right and the checks and the schema under them. The last two have `whole`, so they get all of that room:
 
@@ -81,6 +92,8 @@ type AgentPart = Panel<{ agent: Agent; edit: (settings: Partial<Settings>) => vo
 
 Studio never makes up words of the schema language. A setting that has no word yet is listed in plain words next to the schema. An agent that's in your schema goes live with your code, so Studio keeps a draft of it and gives you the text to copy. Only an agent you made in Studio goes live from Studio.
 
+The checks in the builder are there for the person who builds. The server looks at the settings again before it keeps them and before a version goes live. What a plugin adds in `checks` runs only on screen, so a rule that has to hold belongs in the engine too.
+
 That's the interface half only. A new harness, tool or guard is a plugin for the engine, as [agents.md](../docs/agents.md) describes. Studio asks the engine which ones there are.
 
 ### Plugins that build on another one
@@ -94,7 +107,7 @@ Styles for the pieces go in the same folder as they do, inside `[data-share~='<i
 - **Menu items apart from pages.** Every item opens a page, so it's a field on the page.
 - **Themes from plugins.** Two plugins can't both choose the colours. The core has a light and a dark theme, and the edition picks the accent. You give the accent for dark, and Studio makes it dark enough to read on light.
 - **Data sources from plugins.** A plugin that could swap the data under every other plugin could also change what they show. The edition names one connection. New kinds of data come through an engine plugin, on the server.
-- **Login providers.** The server signs people in and has the sign-in page, as [plugins.md](../docs/plugins.md) says, and Studio is told who you are. The Studio half of `lotaki-auth` adds pages for people and sessions, and those are ordinary pages.
+- **Login providers.** The server signs people in and has the sign-in page, as [plugins.md](../docs/plugins.md) says, and Studio is told who you are. The Studio half of `lotaki-auth` is an app with ordinary pages, for accounts, sessions, invitations and the ways to sign in. It shows and changes what the server keeps, and signs nobody in.
 - **Hooks into another plugin's screen that it didn't open.** If you need one, ask for a point. Reaching into someone else's markup breaks on their next change.
 
 ## Editions
@@ -134,7 +147,9 @@ Nothing in this folder changes. `pnpm test` does exactly this with the throwaway
 - two plugins that both replace the same item
 - replacing something that isn't there, or needing a plugin that isn't there
 - filling a point nobody opened, or opening one under another plugin's name
-- a page name that can't be an address, or a home page that doesn't exist
+- a page or an app whose name can't be an address, or a home page that doesn't exist
+- an app without a page, a page in an app that nobody adds, or an app and a page with one address
+- a page in another plugin's app without needing that plugin
 
 Turning plugins off can only take things away, so there's nothing new to clash while Studio runs.
 
@@ -193,6 +208,8 @@ A private plugin brings its own service and its own answers, and its edition add
 
 A branch is a copy of a tenant's data to try things in. It's part of the scope, next to the tenant: `connection.open(service, tenant, branch)`, where an empty name is the main one. The core doesn't know which branches there are. It hands over the name from the address, and the connection refuses one it doesn't have. A service that lists the branches should answer from an unknown one too, or there's no way out of it. An edition without a plugin for branches shows no trace of them.
 
+What a branch does to a column belongs to that column and not to its name. The branch it came from can take the column back and add another one with the same name, and then nothing old may count for the new one: words don't end up in a column for dates, and it isn't personal because the one before it was. So the server keeps the column with every change to it, and with every value written in it, in `of`. A page never has to send that, and the server doesn't believe it when one does.
+
 Unknown until the engine is designed that far, and left open on purpose:
 
 - how Studio talks to the server, and what the calls look like. [crates.md](../docs/crates.md) has an admin API and a TypeScript client, and neither is specified
@@ -200,6 +217,9 @@ Unknown until the engine is designed that far, and left open on purpose:
 - the names of rights, how a session is kept, and who you're signed in as
 - how an engine plugin's own actions are called from its Studio half
 - paging and large results. The example has a handful of rows
+- jobs: how a schedule is written in the schema, whether it has a time zone and what happens when the clocks change, what becomes of turns that were missed while the server was off, how long past runs are kept, and whether you can make a schedule in Studio at all. The example has cron and intervals, a time zone for each schedule, and schedules made in Studio, so you can judge them
+- branches: whether saved queries belong to a branch the way rows and the schema do. The example treats them like that
+- signing in: which fields another service needs, and how long helping somebody from outside may last. The example says an hour
 
 ## How it reaches you
 
@@ -237,6 +257,7 @@ The plan has "adding Studio pages without building it again" for 1.2. This struc
 | When the plugin interface becomes a promise | We use it from the start and call it unstable. The login plugin (piece 5.28) is the first one from outside this folder, so promise it in 1.0, after that one has tried it |
 | Whether your theme and the other settings of yours follow you to another computer | Not yet. It needs an account to keep them with. [SETTINGS.md](SETTINGS.md) has the other decisions about settings |
 | Whether turning a plugin off is kept for each browser or for the tenant | For each browser until there's a server to keep it |
+| When a plugin should be an app | When it has more than about three pages of its own. Auth is the only one today |
 | The names `@lotaki/studio` and "standard" for the open edition | Keep both, unless you have better ones |
 
 What a company variant contains and what it costs isn't decided, and nothing here assumes anything about it. The `example` edition only shows that one can be made.

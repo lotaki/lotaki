@@ -1,9 +1,9 @@
 import { Refused, type Services } from '@lotaki/studio';
-import { BUILT_IN, knownWith, read, readCall, type Fn, type Mine } from '@lotaki/studio/plugins/functions/share';
+import { BUILT_IN, knownWith, markOfCall, read, readCall, type Fn, type Mine } from '@lotaki/studio/plugins/functions/share';
 import { FROM_CODE } from './function-data';
 import type { Host } from './index';
 import { TODAY } from './rows';
-import { checkOf, outcomeOf, RUNS } from './run-function';
+import { agree, checkOf, resultOf, RUNS } from './run-function';
 
 /** The clock stands still, or the days in the example would grow while you look at it. */
 const NOW = Date.parse(`${TODAY}T18:00:00Z`);
@@ -96,10 +96,14 @@ export const functions = (host: Host): Services['functions'] => {
       const { value, mistake: inCall } = readCall(call, known);
       const why = mistake ?? inCall;
       if (!value || why) return { why: why!.message, kind: 'mistake' };
-      const outcome = outcomeOf(value, yours, NOW);
+      const fn = mine && yours.get(read(mine.text, known).value!.fn.name)!;
+      const result = resultOf(value, yours, NOW, fn && { fn, text: mine.text });
+      const { outcome } = result;
       if (outcome.why !== undefined) return outcome;
-      const again = outcome.value.length > LONGEST ? undefined : readCall(outcome.value, known).value;
-      return again && checkOf(value, again, yours, NOW).right ? outcome : { ...outcome, loose: true };
+      if (markOfCall(value, known) === 'random') return { ...outcome, loose: 'random' };
+      if (outcome.value.length > LONGEST) return { ...outcome, loose: 'long' };
+      const again = readCall(outcome.value, known).value;
+      return again && agree(result, resultOf(again, yours, NOW)) ? outcome : { ...outcome, loose: 'other' };
     },
   };
 };

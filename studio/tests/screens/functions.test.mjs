@@ -4,7 +4,15 @@ import { at, failNext, focused, go, layoutProblems, said, screens, settle, still
 const screen = screens();
 
 const editor = (page) => page.getByLabel('The function');
-const callField = (page) => page.locator('#function-call');
+const callField = (page) => page.getByLabel('The call', { exact: true });
+const whole = (page) => page.getByRole('button', { name: 'Write the whole call' });
+/** Writes the call itself, and not what's in its fields. */
+const writeCall = async (page, call) => {
+  if (!(await callField(page).count())) await whole(page).click();
+  await callField(page).fill(call);
+};
+/** What's in the fields. */
+const fields = async (page) => (await page.locator('.ftr input').evaluateAll((all) => all.map((e) => e.value))).join(' ; ');
 const save = (page) => page.getByRole('button', { name: 'Save', exact: true });
 const view = (page, name) => page.locator('.fun .vws button', { hasText: name }).click();
 const list = (page) => page.locator('.fls');
@@ -21,8 +29,8 @@ async function until(read, fits) {
 const flat = async (page, selector) => (await page.locator(selector).first().innerText()).replace(/\s+/g, ' ').trim();
 /** What a call gives, once it's worked out. */
 const gives = async (page, fits, call) => {
-  if (call !== undefined) await callField(page).fill(call);
-  return until(() => flat(page, '.ftr output'), fits);
+  if (call !== undefined) await writeCall(page, call);
+  return until(() => flat(page, '.fgv'), fits);
 };
 const shows = (page, selector, fits) => until(() => flat(page, selector), fits);
 const mistake = (page, fits) => shows(page, '.qms', fits);
@@ -80,11 +88,15 @@ screen('one that comes with DTL', async ({ open, ok }) => {
   ok('one answer for all three', ...(await shows(page, '.fbi', /With nothing in it false for null, "" and \[\]/)));
   await go(page, 'functions/max');
   ok('two ways to call it', (await page.locator('.fbi h2 pre').count()) === 2);
+  ok('so there are no fields, and no way to them', (await callField(page).count()) === 1 && !(await whole(page).count()));
+  await go(page, 'functions/round');
+  ok('one you can leave out', /You can leave it out/.test(await text(page, '.ftr')), await text(page, '.ftr'));
   await go(page, 'functions/now');
   ok('one with the clock', ...(await gives(page, /^as_datetime\("2026-12-29T18:00:00Z"\)/)));
-  ok('and it stands still', /always 29 December 2026, 18:00/.test(await text(page, '.fbi')));
+  ok('and it stands still', /always 29 December 2026, 18:00/.test(await text(page, '.fty')));
+  ok('nothing goes in', /Nothing goes into this one/.test(await text(page, '.fty')));
   await go(page, 'functions/json::parse');
-  ok("one the example can't run", /This example can't run it\. It's part of DTL/.test(await text(page, '.fbi')) && !(await callField(page).count()));
+  ok("one the example can't run", /This example can't run it\. It's part of DTL/.test(await text(page, '.fty')) && !(await page.locator('.fty input').count()));
   ok('and its address', at(page).endsWith('/json::parse') || at(page).endsWith('/json%3A%3Aparse'), at(page));
 });
 
@@ -95,16 +107,16 @@ screen('one from your code', async ({ open, ok }) => {
   await page.keyboard.press('Enter');
   ok('no key changes it', (await editor(page).inputValue()).split('\n').length === 3);
   ok('it says where it changes', /It only changes in your code/.test(await page.locator('.sts').innerText()));
-  ok('the first test is what it tries', (await callField(page).inputValue()).startsWith('days_waiting("2026-12-21T09'));
+  ok('the first test is what it tries', (await fields(page)) === '"2026-12-21T09:00:00Z" ; null', await fields(page));
   ok('and works out', ...(await gives(page, '8 int')));
-  ok('it uses the clock', /Uses the clock\. Its answer changes[^]*always 29 December/.test(await text(page, '.fus')), await text(page, '.fus'));
-  await view(page, 'Tests');
+  ok('it uses the clock', /always 29 December/.test(await text(page, '.fty')), await text(page, '.fty'));
   ok('its tests', ...(await count(page, '.fwt.ok', 3)));
   ok('only to read', !(await page.locator('.fte input').count()));
   ok('nothing to add', !(await page.getByRole('button', { name: 'Add a test' }).count()));
   ok('no versions', !(await page.locator('.fun .vws button', { hasText: 'Versions' }).count()));
   await view(page, 'Used by');
   ok('what calls it', /is_overdue[^]*waiting_note/.test(await text(page, '.fub')) && /isn't settled yet/.test(await text(page, '.fus')));
+  ok('where it can go', /Uses the clock\. Its answer changes/.test(await text(page, '.fus')), await text(page, '.fus'));
   await page.locator('.fub a', { hasText: 'is_overdue' }).click();
   ok('goes there', at(page) === 'functions/is_overdue', at(page));
   await view(page, 'Used by');
@@ -114,9 +126,12 @@ screen('one from your code', async ({ open, ok }) => {
 screen('writing one', async ({ open, ok }) => {
   const page = await open('functions/new', still);
   ok('something to begin with', /^-- What it's for\.\nfn name_it/.test(await editor(page).inputValue()) && (await save(page).isDisabled()));
-  ok('and no past', (await page.locator('.fun .vws button').count()) === 2);
-  ok('a call that fits', (await callField(page).inputValue()) === 'name_it("some text")');
+  ok('and no past', (await page.locator('.fun .vws button').count()) === 1);
+  ok('something that fits', (await fields(page)) === '"some text"');
   ok('and what it gives', ...(await gives(page, '"some text" string')));
+  await write(page, 'fn wait(a: datetime) -> int:\n  1 +');
+  ok('a mistake with nothing to add', ...(await mistake(page, 'A value goes here.')));
+  ok('it keeps the fields it had', (await fields(page)) === '"some text"', await fields(page));
   await write(page, 'fn wait(a: datetime) -> int:\n  days_wating(a, null)');
   ok('a mistake', ...(await mistake(page, /^There's no function called days_wating\. Make it days_waiting$/)));
   const [box, room] = [await page.locator('.qms button').boundingBox(), page.viewportSize().width];
@@ -130,23 +145,20 @@ screen('writing one', async ({ open, ok }) => {
     // the second line, two characters in
     return Math.abs(u.left - left - parseFloat(paddingLeft) - 2 * (u.width / 11)) < 2 && Math.abs(u.top - top - parseFloat(paddingTop) - 23) < 8;
   }));
-  ok('it keeps the call it had', (await callField(page).inputValue()) === 'name_it("some text")', await callField(page).inputValue());
-  ok('and says nothing about where it can go', !(await page.locator('.fmk').count()));
+  ok('the first line is right, so the field goes by that', (await fields(page)) === '"2026-12-21"', await fields(page));
   await page.keyboard.press('Control+s');
   ok('not with keys either', at(page) === 'functions/new');
   await page.getByRole('button', { name: 'Make it days_waiting' }).click();
   ok('a click makes it right', ...(await mistake(page, '')));
   ok('and you can go on', /days_waiting\(a/.test(await editor(page).inputValue()) && (await focused(page, 'textarea')));
-  ok('another call fits now', ...(await gives(page, '8 int')));
+  ok('something else fits now', ...(await gives(page, '8 int')));
+  ok('in its field', (await fields(page)) === '"2026-12-21"', await fields(page));
   await write(page, DOUBLE);
-  await view(page, 'Tests');
   ok('no tests yet', /No tests yet/.test(await text(page, '.fus')));
-  await view(page, 'Try it');
   ok('it works while you write', ...(await gives(page, '8 int', 'double(4)')));
   await page.getByRole('button', { name: 'Keep as a test' }).click();
   ok('kept', (await page.getByLabel('Call 1', { exact: true }).inputValue()) === 'double(4)');
   ok('and right', ...(await count(page, '.fwt.ok', 1)));
-  await view(page, 'Try it');
   ok('once is enough', !(await page.getByRole('button', { name: 'Keep as a test' }).count()));
   await go(page, 'functions/upper');
   await go(page, 'functions/new');
@@ -180,9 +192,14 @@ screen('changing one', async ({ open, ok }) => {
   ok('one that stops', ...(await shows(page, '.fte', /You can't divide by zero/)));
   await page.getByRole('button', { name: 'Take out test 3' }).click();
   ok('back to where it was', !(await page.getByRole('button', { name: 'Undo changes' }).count()));
+  await page.getByRole('button', { name: 'Try call 2' }).click();
+  ok('one click tries a test', ...(await gives(page, '"Where is ..." string')));
+  ok('in the fields', (await fields(page)) === '"Where is my refund?" ; 12', await fields(page));
   await page.getByRole('button', { name: 'Take out test 2' }).click();
   await save(page).click();
   ok('fewer tests are saved', /Saved clean_subject/.test(await said(page)));
+  await view(page, 'Used by');
+  ok('where it can go', /Stable\./.test(await text(page, '.fus')), await text(page, '.fus'));
 
   await view(page, 'Versions');
   ok('that made no version', (await page.locator('.fvs li').count()) === 2 && /Version 2[^]*What you have now/.test(await text(page, '.fvs')));
@@ -296,36 +313,39 @@ screen('an old answer never passes for a new one', async ({ open, ok }) => {
   const page = await open('functions/clean_subject', still);
   const before = await editor(page).inputValue();
   ok('an answer', ...(await gives(page, '"a" string', 'clean_subject("a")')));
-  ok('that you can keep', !(await isOld(page, '.ftr output')) && (await keep(page).isEnabled()));
+  ok('that you can keep', !(await isOld(page, '.fgv')) && (await keep(page).isEnabled()));
   await stop(page);
-  await callField(page).fill('clean_subject("b")');
-  ok('another call: it says the answer is old', (await isOld(page, '.ftr output')) && (await keep(page).isDisabled()));
+  await writeCall(page, 'clean_subject("b")');
+  ok('another call: it says the answer is old', (await isOld(page, '.fgv')) && (await keep(page).isDisabled()));
   await later(page);
   ok('then comes the new one', ...(await gives(page, '"b" string')));
-  ok('and you can keep that', !(await isOld(page, '.ftr output')) && (await keep(page).isEnabled()));
+  ok('and you can keep that', !(await isOld(page, '.fgv')) && (await keep(page).isEnabled()));
   await write(page, before.replace('truncate(keep)', 'truncate(keep) | upper'));
-  ok('another text: old too', (await isOld(page, '.ftr output')) && (await keep(page).isDisabled()));
+  ok('another text: old too', (await isOld(page, '.fgv')) && (await keep(page).isDisabled()));
   await later(page);
   ok('and then new', ...(await gives(page, '"B" string')));
   await view(page, 'Tests');
   ok('its tests go wrong', ...(await count(page, '.fwt.fbd', 2)));
   ok('and are about this text', !(await isOld(page, '.fwt')));
   await write(page, before);
-  ok('back: how they went is old', await isOld(page, '.fwt'));
+  ok('back: how they went is old', (await isOld(page, '.fwt')) && (await isOld(page, '.fun .vws small')));
+  const looks = await page.locator('.fwt, .fgv, .fun .vws small').evaluateAll((all) => all.map((e) => `${e.getAttribute('aria-busy')} ${getComputedStyle(e).opacity}`));
+  ok('and looks it', looks.filter((l) => l === 'true 0.4').length === 4, looks);
   await later(page);
   ok('and right again', ...(await count(page, '.fwt.ok', 2)));
-  await view(page, 'Try it');
   await go(page, 'functions/waiting_note');
-  ok("another function doesn't show this one's", !/"[bB]"/.test(await text(page, '.ftr output')), await text(page, '.ftr output'));
+  ok("another function doesn't show this one's", !/"[bB]"/.test(await text(page, '.fgv')), await text(page, '.fgv'));
   await go(page, 'functions/upper');
-  ok('nor does a built-in one', !/waiting|"[bB]"/i.test(await text(page, '.ftr output')), await text(page, '.ftr output'));
+  ok('nor does a built-in one', !/waiting|"[bB]"/i.test(await text(page, '.fgv')), await text(page, '.fgv'));
 });
 
 screen('only what reads back as the same can be a test', async ({ open, ok }) => {
   const page = await open('functions/clean_subject', still);
   ok('the smallest whole number', ...(await gives(page, /can't keep it as a test, because it doesn't read back/, '-9223372036854775807 - 1')));
   ok('no button for it', await keep(page).isDisabled());
-  ok('a long one shows its beginning', ...(await gives(page, /and [\d,]+ more characters/, 'range(0, 5000)')));
+  ok('nor for luck', ...(await gives(page, /can't keep it as a test, because it can be something else the next time/, 'random_int(4, 4)')));
+  ok('and no button either', await keep(page).isDisabled());
+  ok('a long one shows its beginning', ...(await gives(page, /and [\d,]+ more characters.*because it's too long/, 'range(0, 5000)')));
   ok('and the next is fine', ...(await gives(page, '2 int', '1 + 1')));
   ok('with the button', await keep(page).isEnabled());
   await keep(page).click();
@@ -336,9 +356,9 @@ screen('only what reads back as the same can be a test', async ({ open, ok }) =>
 screen('the call you wrote stays with its function', async ({ open, ok }) => {
   const page = await open('functions/dt_add', still);
   const call = 'dt_add("2026-01-31", 1, "day")';
-  await callField(page).fill(call);
+  await writeCall(page, call);
   await go(page, 'functions/clean_subject');
-  await callField(page).fill('clean_subject("mine")');
+  await writeCall(page, 'clean_subject("mine")');
   await go(page, 'queries');
   await go(page, 'functions/clean_subject');
   ok('after another page', (await callField(page).inputValue()) === 'clean_subject("mine")', await callField(page).inputValue());
@@ -354,10 +374,10 @@ screen('every tenant has its own drafts', async ({ open, ok }) => {
       dispatchEvent(new HashChangeEvent('hashchange'));
     }, `#${scope}/${name}`);
   await write(page, DOUBLE);
-  await callField(page).fill('double(21)');
+  await writeCall(page, 'double(21)');
   await to('Globex', 'new');
   ok('not there in another one', ...(await until(() => editor(page).inputValue(), /name_it/)));
-  ok('nor its call', !/double/.test(await callField(page).inputValue()), await callField(page).inputValue());
+  ok('nor its call', (await fields(page)) === '"some text"', await fields(page));
   await to('Acme', 'new');
   ok('and still there in its own', ...(await until(() => editor(page).inputValue(), DOUBLE)));
   ok('with its call', (await callField(page).inputValue()) === 'double(21)', await callField(page).inputValue());
@@ -428,6 +448,16 @@ screen('the text field says to everybody what it shows', async ({ open, ok }) =>
   }
 });
 
+screen('a keyboard that puts words together', async ({ open, ok }) => {
+  const page = await open('functions/new', still);
+  await editor(page).focus();
+  const enter = (isComposing) =>
+    editor(page).evaluate((e, isComposing) => e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing })), isComposing);
+  ok('its Enter is left alone', await enter(true));
+  ok('and no line comes of it', (await editor(page).inputValue()).split('\n').length === 3);
+  ok('any other makes one', !(await enter(false)) && (await editor(page).inputValue()).split('\n').length === 4);
+});
+
 screen('two things at once', async ({ open, ok }) => {
   const page = await open('functions/new', still);
   await write(page, DOUBLE);
@@ -443,6 +473,266 @@ screen('two things at once', async ({ open, ok }) => {
   ok('what you wrote is kept until you save or undo', (await editor(page).inputValue()) === `${DOUBLE} + 1`);
 });
 
+screen('what goes in, and what each step makes of it', async ({ open, ok }) => {
+  const page = await open('functions/clean_subject', still);
+  const field = (name) => page.locator('.ftr').getByLabel(name, { exact: true });
+  const steps = (fits) => shows(page, '.fsp ol', fits);
+  await field('subject').fill('"b"');
+  ok('one field, and the other stays empty', (await fields(page)) === '"b" ; ', await fields(page));
+  await page.getByRole('button', { name: 'Try call 1' }).click();
+  ok('a field for each', (await fields(page)) === '"  Charged   twice " ; ' && /keep int 60 if you leave it out/.test((await text(page, '.ftr')).replace(/\s+/g, ' ')), await text(page, '.ftr'));
+  ok('its steps', ...(await steps('subject " Charged twice " normalize_space "Charged twice" truncate(keep) Stays the same')));
+  ok('nothing to keep, because it is a test already', !(await keep(page).count()));
+  await field('keep').fill('8');
+  ok('another answer', ...(await gives(page, '"Charg..." string')));
+  ok('and another last step', ...(await steps(/truncate\(keep\) "Charg\.\.\."$/)));
+  await field('keep').fill('9');
+  const looks = page.locator('.fsp').evaluate((e) => `${e.getAttribute('aria-busy')} ${getComputedStyle(e).opacity}`);
+  ok('until then the old ones say that they are', (await looks) === 'true 0.4', await looks);
+  ok('and then they are new', ...(await until(() => page.locator('.fsp').getAttribute('aria-busy'), 'false')));
+  await field('keep').fill('8');
+  await gives(page, '"Charg..." string');
+  await whole(page).click();
+  ok('the whole call', (await callField(page).inputValue()) === 'clean_subject("  Charged   twice ", 8)' && (await whole(page).getAttribute('aria-pressed')) === 'true');
+  await whole(page).click();
+  ok('and back', (await fields(page)) === '"  Charged   twice " ; 8', await fields(page));
+  await go(page, 'functions/waiting_note');
+  await go(page, 'functions/clean_subject');
+  await field('subject').fill('');
+  ok('an empty one is null', ...(await gives(page, '"" string')));
+  ok('and says so', (await field('subject').getAttribute('placeholder')) === 'null' && !(await field('keep').getAttribute('placeholder')));
+  await writeCall(page, 'clean_subject("a") + "b"');
+  ok('more than the fields can show', ...(await gives(page, '"ab" string')));
+  ok('so there is no way back to them', await whole(page).isDisabled());
+  await callField(page).fill('clean_subject("a", 1, 2)');
+  ok('nor with too much in it', await whole(page).isDisabled());
+  await callField(page).fill('');
+  ok('an empty call stays empty', (await callField(page).inputValue()) === '');
+  ok('and asks for one', ...(await gives(page, /Write a call/)));
+  await whole(page).click();
+  ok('back to empty fields', (await fields(page)) === ' ; ', await fields(page));
+
+  await go(page, 'functions/waiting_note');
+  ok('a line with a name', ...(await steps(/^days = days_waiting\(arrived, solved\) 8 if days == 0/)));
+
+  await go(page, 'functions/new');
+  await write(page, 'fn f(a: int) -> int:\n  let b = a | clean_subject | len\n  b / 0\n  b | abs');
+  await field('a').fill('123');
+  ok('where it stops', ...(await gives(page, /You can't divide by zero/)));
+  ok('and what never ran', ...(await steps(/b \/ 0 It stopped here b It didn't get here abs It didn't get here$/)));
+  await page.locator('.fsp a', { hasText: 'clean_subject' }).click();
+  ok('a step goes to its function', at(page) === 'functions/clean_subject', at(page));
+  await go(page, 'functions/new');
+  await write(page, 'fn f() -> int:\n  1');
+  ok('nothing goes in', ...(await shows(page, '.ftr', /Nothing goes into this one/)));
+  ok('one step is no list', ...(await count(page, '.fsp', 0)));
+});
+
+/** What the page calls a function with: the whole call, and then the fields again. */
+const callIn = async (page) => {
+  await whole(page).click();
+  const call = await callField(page).inputValue();
+  await whole(page).click();
+  return call;
+};
+screen('a field holds one value', async ({ open, ok }) => {
+  const page = await open('functions/new', still);
+  const field = (name) => page.locator('.ftr').getByLabel(name, { exact: true });
+  await write(page, 'fn g(a: any, b: int = a + 1, c: int = 7) -> any:\n  [a, b, c]');
+  await field('a').fill('1, 2');
+  ok('and not two', ...(await gives(page, "a: There's more here than one value.")));
+  await whole(page).click();
+  ok('the call is what it makes of them', (await callField(page).inputValue()) === 'g(1, 2)');
+  await whole(page).click();
+  ok('and the fields are as you left them', (await fields(page)) === '1, 2 ;  ; ', await fields(page));
+  ok('that field is marked', (await field('a').getAttribute('aria-invalid')) === 'true' && !(await field('b').getAttribute('aria-invalid')));
+  ok('and says what goes in', await field('b').evaluate((e) => /int\s*a \+ 1 if you leave it out/.test(document.getElementById(e.getAttribute('aria-describedby')).innerText)));
+  await field('a').fill('10 -- ten');
+  ok('a comment is no part of it', ...(await gives(page, '[10, 11, 7] array')));
+  await field('c').fill('9');
+  ok('one that needs the others has to be there', ...(await gives(page, /^Fill in b too\. It starts with a \+ 1/)));
+  await field('b').fill('3');
+  ok('and then it works', ...(await gives(page, '[10, 3, 9] array')));
+});
+
+screen('the fields never say something else than the call', async ({ open, ok }) => {
+  const page = await open('functions/new', still);
+  await write(page, 'fn g(a: any, b: any) -> any:\n  [a, b]');
+  await view(page, 'Tests');
+  await page.getByRole('button', { name: 'Add a test' }).click();
+  const test = page.locator('.fte input').first();
+  await test.fill('g(1)');
+  await page.getByRole('button', { name: 'Try call 1' }).click();
+  ok('one with too little in it stays a call', (await callField(page).inputValue()) === 'g(1)');
+  ok('and the answer says so', ...(await gives(page, /g takes 2/)));
+  await whole(page).click();
+  ok('unless you ask for the fields', (await fields(page)) === '1 ; ' && (await callIn(page)) === 'g(1, null)');
+  await test.fill('g(1,,2)');
+  await page.getByRole('button', { name: 'Try call 1' }).click();
+  ok('so does one with a hole in it', (await callField(page).inputValue()) === 'g(1,,2)');
+  await test.fill('g(,3)');
+  await page.getByRole('button', { name: 'Try call 1' }).click();
+  ok('also in front', (await callField(page).inputValue()) === 'g(,3)');
+  await test.fill('(1 + 2)');
+  await page.getByRole('button', { name: 'Try call 1' }).click();
+  ok('and one that calls something else', (await callField(page).inputValue()) === '(1 + 2)' && (await whole(page).isDisabled()));
+  await test.fill('g(1, 2) -- why');
+  await page.getByRole('button', { name: 'Try call 1' }).click();
+  ok('a comment is no hole', (await fields(page)) === '1 ; 2', await fields(page));
+  ok('and stays', (await callIn(page)) === 'g(1, 2) -- why');
+  await page.locator('.ftr input').first().fill('5');
+  await page.getByRole('button', { name: 'Try call 1' }).click();
+  ok('a test takes the place of what was in them', (await fields(page)) === '1 ; 2', await fields(page));
+});
+
+screen('what you filled in stays with its name', async ({ open, ok }) => {
+  const page = await open('functions/new', still);
+  const field = (name) => page.locator('.ftr').getByLabel(name, { exact: true });
+  const takes = (all) => write(page, `fn g(${all.split('').map((name) => `${name}: any`).join(', ')}) -> any:\n  1`);
+  await takes('ab');
+  await field('a').fill('"A"');
+  await field('b').fill('"B"');
+  await takes('xab');
+  ok('with one more in front', (await fields(page)) === ' ; "A" ; "B"', await fields(page));
+  await takes('ba');
+  ok('the other way round', (await fields(page)) === '"B" ; "A"', await fields(page));
+  await takes('a');
+  await field('a').fill('"C"');
+  await takes('ab');
+  ok('taken out and put back', (await fields(page)) === '"C" ; "B"', await fields(page));
+  await takes('ac');
+  ok('under a new name', (await fields(page)) === '"C" ; "B"', await fields(page));
+  await write(page, 'fn g(a: any, : any');
+  ok('while it has none', (await fields(page)) === '"C" ; "B"', await fields(page));
+  await takes('ad');
+  ok('and once it does', (await fields(page)) === '"C" ; "B"', await fields(page));
+  await editor(page).evaluate((e) => e.setSelectionRange(5, 5));
+  await page.keyboard.type('words: any, ');
+  ok('with one in front, letter by letter', (await editor(page).inputValue()).startsWith('fn g(words: any, a: any, d: any)') && (await fields(page)) === ' ; "C" ; "B"', await fields(page));
+});
+
+screen('a value stays in its field while you type another name', async ({ open, ok }) => {
+  const page = await open('functions/new', still);
+  const field = (name) => page.locator('.ftr').getByLabel(name, { exact: true });
+  /** Takes out this many letters before this place, and types there. */
+  const type = async (at, out, letters) => {
+    await editor(page).focus();
+    await editor(page).evaluate((e, to) => e.setSelectionRange(to, to), at);
+    for (let i = 0; i < out; i++) await page.keyboard.press('Backspace');
+    await page.keyboard.type(letters);
+  };
+  const first = async () => (await editor(page).inputValue()).split('\n')[0];
+  await write(page, 'fn g(days: any) -> any:\n  1');
+  await field('days').fill('30');
+  await type(5, 0, 'other_days: any, ');
+  ok('one that ends with it', (await first()) === 'fn g(other_days: any, days: any) -> any:' && (await fields(page)) === ' ; 30', await fields(page));
+  await write(page, 'fn h(id: any, a: any) -> any:\n  1');
+  await field('id').fill('"ID"');
+  await field('a').fill('"A"');
+  await type(7, 2, 'account');
+  ok('one that begins like another', (await first()) === 'fn h(account: any, a: any) -> any:' && (await fields(page)) === '"ID" ; "A"', await fields(page));
+});
+
+screen('undoing puts every value back in its field', async ({ open, ok }) => {
+  const page = await open('functions/clean_subject', still);
+  const field = (name) => page.locator('.ftr').getByLabel(name, { exact: true });
+  await field('subject').fill('"mine"');
+  await field('keep').fill('20');
+  const was = await editor(page).inputValue();
+  const most = was.replaceAll('keep', 'most');
+  await write(page, most);
+  await write(page, most.replaceAll(/(?<!_)subject/g, 'keep'));
+  ok('under other names', (await fields(page)) === '"mine" ; 20' && (await field('keep').inputValue()) === '"mine"', await fields(page));
+  await page.getByRole('button', { name: 'Undo changes' }).click();
+  ok('and as they were', (await editor(page).inputValue()) === was && (await field('subject').inputValue()) === '"mine"' && (await field('keep').inputValue()) === '20', await fields(page));
+  // it goes on from there
+  await write(page, was.replace('(subject', '(x: any, subject'));
+  await page.getByRole('button', { name: 'Undo changes' }).click();
+  await write(page, was.replaceAll(/(?<!_)subject/g, 'title'));
+  ok('also with the next change', (await fields(page)) === '"mine" ; 20', await fields(page));
+});
+
+screen('a mistake or a new name takes no fields away', async ({ open, ok }) => {
+  const page = await open('functions/clean_subject', still);
+  const field = page.locator('.ftr').getByLabel('subject', { exact: true });
+  await field.fill('"typed by me"');
+  const was = await editor(page).inputValue();
+  const other = was.replace('keep: int = 60', 'keep: int = 1 + 60');
+  await write(page, other);
+  await write(page, `${other} |`);
+  ok('a mistake', ...(await mistake(page, /./)));
+  ok('leaves them there', (await fields(page)) === '"typed by me" ; ' && /1 \+ 60 if you leave it out/.test(await text(page, '.ftr')), await text(page, '.ftr'));
+  await go(page, 'functions/upper');
+  await go(page, 'functions/clean_subject');
+  ok('also when you come back', (await fields(page)) === '"typed by me" ; ', await fields(page));
+  await write(page, was);
+  await page.getByRole('button', { name: 'Try call 2' }).click();
+  await write(page, was.replace('fn clean_subject', 'fn tidy'));
+  ok('a new name', (await fields(page)) === '"Where is my refund?" ; 12', await fields(page));
+  ok('is the one that is called', ...(await gives(page, '"Where is ..." string')));
+  ok('in the call as well', (await callIn(page)) === 'tidy("Where is my refund?", 12)');
+  await writeCall(page, 'tidy("a b", 3)');
+  await write(page, was.replace('fn clean_subject', 'fn neat'));
+  ok('a call you wrote stays', (await callField(page).inputValue()) === 'tidy("a b", 3)');
+  await whole(page).click();
+  ok('and has a way back', (await fields(page)) === '"a b" ; 3', await fields(page));
+  await page.getByRole('button', { name: 'Undo changes' }).click();
+  ok('undoing leaves them too', (await fields(page)) === '"a b" ; 3', await fields(page));
+  await field.fill('"kept"');
+  await view(page, 'Versions');
+  await keep(page).click();
+  ok('a test you keep is there to see', /This call/.test(await text(page, '.fus')) && (await page.locator('.fte input').evaluateAll((all) => all.some((e) => e.value === 'clean_subject("kept", 3)'))));
+});
+
+screen('a new function can get another name', async ({ open, ok }) => {
+  const page = await open('functions/new', still);
+  await write(page, 'fn g(a: any) -> any:\n  a');
+  await page.getByRole('button', { name: 'Add a test' }).click();
+  await page.locator('.fte input').first().fill('g(5)');
+  await page.getByRole('button', { name: 'Try call 1' }).click();
+  ok('it has a test', (await fields(page)) === '5');
+  await editor(page).focus();
+  await editor(page).evaluate((e) => e.setSelectionRange(4, 4));
+  // on the way it has the name of one that comes with DTL
+  for (const key of ['Backspace', 'l', 'e', 'n', 's']) await page.keyboard.press(key);
+  ok('the field stays', (await fields(page)) === '5' && /^fn lens\(/.test(await editor(page).inputValue()), await fields(page));
+  ok('and it goes by the new name', ...(await gives(page, '5 int')));
+  await page.locator('.fte input').first().fill('len([1, 2])');
+  await page.getByRole('button', { name: 'Try call 1' }).click();
+  ok('another function stays that one', (await callField(page).inputValue()) === 'len([1, 2])');
+  ok('and gives what it gives', ...(await gives(page, '2 int')));
+});
+
+screen('a step says how much there is', async ({ open, ok }) => {
+  const page = await open('functions/new', still);
+  await write(page, 'fn g(a: int) -> any:\n  range(0, a) | filter(x => x < 15) | join("0123456789") | upper');
+  await page.locator('.ftr input').first().fill('20');
+  ok('of a list and of a text', ...(await shows(page, '.fsp ol', /\.\.\.\] 20 values altogether filter.*\.\.\.\] 15 values altogether join/)));
+  await write(page, `fn g(a: int) -> any:\n  "${'x'.repeat(300)}" | (x => x)`);
+  ok('in characters', ...(await shows(page, '.fsp ol', /\.\.\." 300 characters altogether \(x => x\) Stays the same$/)));
+  await write(page, 'fn g(a: int) -> any:\n  [range(0, a)] | map(x => filter(x, y => y < 15))');
+  ok('and when it changed out of sight', ...(await shows(page, '.fsp ol', /It changed further in than you can see here$/)));
+});
+
+screen('the list says what each does while you look for one', async ({ open, ok }) => {
+  const page = await open('functions/clean_subject', still);
+  ok('only names', !/no longer than you say/.test(await text(page, '.fls')));
+  await page.locator('#function-filter').fill('clean');
+  ok('and then what it does', /clean_subject\s+One line, no longer than you say/.test(await text(page, '.fls')), await text(page, '.fls'));
+});
+
+screen('only the arrows turn', async ({ open, ok }) => {
+  const page = await open('functions/clean_subject', still);
+  const turned = (selector, fits) => until(() => page.locator(selector).first().evaluate((e) => getComputedStyle(e).rotate), fits);
+  ok('the button for the list stands upright', ...(await turned('.edc button[aria-expanded="true"] .i', 'none')));
+  await page.locator('.flf', { hasText: 'Dates' }).click();
+  ok('the arrow of an open family points down', ...(await turned('.flf[aria-expanded="true"] .i', '90deg')));
+  ok('and of a shut one to the side', ...(await turned('.flf[aria-expanded="false"] .i', 'none')));
+  await view(page, 'Versions');
+  await page.locator('.fvs button').first().click();
+  ok('so does the one of an open version', ...(await turned('.fvs button[aria-expanded="true"] .i', '90deg')));
+});
+
 screen('how high the text is, which Settings can forget', async ({ open, ok }) => {
   const page = await open('functions/clean_subject', still);
   const line = page.getByRole('separator', { name: 'Height of the text' });
@@ -456,7 +746,6 @@ screen('how high the text is, which Settings can forget', async ({ open, ok }) =
 
 screen('on a phone', async ({ open, ok }) => {
   const page = await open('functions/clean_subject', { ...still, width: 390, height: 844 });
-  await view(page, 'Tests');
   const { width } = await page.getByLabel('Call 1', { exact: true }).boundingBox();
   ok('a test has the whole width', width > 330, width);
   ok('no column to count', !/Line \d/.test(await page.locator('.sts').innerText()));

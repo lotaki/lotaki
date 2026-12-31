@@ -9,6 +9,6 @@ const read = () => (within(760) ? 'phone' : within(980) ? 'middle' : 'wide');
 
 /**
  * How much room there is. On a phone there's a bar under the page, in the middle the menu is only its
- * icons and opens over the page, and with more than that you choose. core/small.css has the same widths.
+ * icons and opens over the page, and with more than that you choose. core/small.css and core/first.ts have the same widths.
  */
-export const useSize = () => useSyncExternalStore(subscribe, read);
+export const useSize = () => useSyncExternalStore(subscribe, read, () => 'wide');

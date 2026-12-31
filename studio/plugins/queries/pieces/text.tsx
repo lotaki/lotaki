@@ -115,6 +115,8 @@ export function CodeText({
     if (isLast) setAt(null);
   };
   const onKey = (e: KeyboardEvent) => {
+    // Enter takes the word you're putting together on a Japanese or Chinese keyboard
+    if (e.nativeEvent.isComposing) return;
     // those are for the whole page
     if (e.ctrlKey || e.metaKey) return setAt(null);
     if (!words.length) {

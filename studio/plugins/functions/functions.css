@@ -3,10 +3,6 @@
   .fls li + li {
     margin-top: 2px;
   }
-  .edb .fls li > a:first-child {
-    min-height: 50px;
-    padding-block: 6px;
-  }
   .fls a > span:first-child {
     min-width: 0;
   }
@@ -55,14 +51,26 @@
     height: 14px;
     transition: rotate 0.15s;
   }
-  [aria-expanded='true'] > .i:first-child {
+  :is(.flf, .fvs button)[aria-expanded='true'] > .i:first-child {
     rotate: 90deg;
   }
-  /* ---- one of yours ---- */
+  /* ---- one of them: its text, trying it, and what's under both ---- */
+  .fnw {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    min-height: 0;
+    container: functions / inline-size;
+  }
   .fnn {
     display: grid;
-    grid-template: min(var(--high), 100% - 201px) 1px minmax(0, 1fr) / minmax(0, 1fr);
+    grid-template: min(var(--high), 100% - 201px) 1px minmax(0, 1fr) / minmax(0, 1fr) 372px;
     min-height: 0;
+  }
+  .fnn.one {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) 372px;
+  }
+  .fnn > :is(.dv, .fun) {
+    grid-column: 1 / -1;
   }
   .fco {
     margin: 0;
@@ -85,59 +93,173 @@
   .fus > div > .bnt {
     margin: 16px 10px 16px var(--in);
   }
+  /* ---- trying it ---- */
+  .fty {
+    border-left: 1px solid var(--line2);
+  }
+  .fty .pnh {
+    gap: 2px;
+    padding-left: var(--in);
+  }
+  .fty h2 {
+    flex: 1;
+    font-size: 14.5px;
+    font-weight: 500;
+  }
+  .fty > .sbx {
+    flex: 1;
+  }
   .ftr {
     display: grid;
-    gap: 9px;
-    padding: 16px 10px 0 var(--in);
+    gap: 14px;
+    padding: 14px var(--in) 16px;
   }
   .ftr label {
+    display: grid;
+    gap: 6px;
+  }
+  .ftr label > span {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    font-size: 13.5px;
+    color: var(--mute);
+  }
+  .ftr :is(code, input) {
+    font: 13.5px var(--mono);
+    font-variant-ligatures: none;
+  }
+  .ftr code:first-child {
+    color: var(--ink);
+  }
+  .ftr code + code {
+    color: var(--plum);
+  }
+  .ftr small {
+    margin-left: auto;
+    font-size: 13.5px;
+  }
+  .ftr [aria-invalid] {
+    border-color: var(--clay);
+  }
+  .ftr p {
     font-size: 14px;
     color: var(--mute);
   }
-  .ftr > div {
-    display: flex;
-    gap: 8px;
-  }
   :is(.ftr, .fte) input {
-    flex: 1;
-    min-width: 0;
     width: 100%;
+    min-width: 0;
     min-height: var(--h);
     padding: 0 11px;
-    font: 14px var(--mono);
     color: inherit;
     background: var(--well);
     border: 1px solid var(--line2);
     border-radius: 7px;
   }
-  .ftr output {
+  .fgv {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 4px 12px;
-    min-height: 30px;
-    padding: 4px 0;
+    justify-content: space-between;
+    gap: 6px 14px;
+    min-height: 71px;
+    padding: 20px var(--in);
     font-size: 14.5px;
     --lh: 1.5em;
+    background: var(--well);
+    border-block: 1px solid var(--line2);
   }
-  .ftr output > code {
-    font: 17px var(--mono);
+  .fgv > code {
+    font: 19px/28px var(--mono);
+    font-variant-ligatures: none;
+    letter-spacing: -0.02em;
     overflow-wrap: anywhere;
     white-space: pre-wrap;
   }
-  .ftr output > small {
+  .fgv > small {
     font-size: 13.5px;
     color: var(--mute);
   }
-  .ftr output > span,
+  .fgv > span,
   .fwt {
     display: flex;
     gap: 9px;
   }
-  :is(.ftr output, .fwt) .i {
+  :is(.fgv, .fwt) .i {
     flex: 0 0 15px;
     height: 15px;
     margin-top: 3px;
+  }
+  .fty .bnt {
+    margin: 16px var(--in);
+  }
+  /* a line goes down along the steps, with a dot for each */
+  .fsp {
+    padding: 16px var(--in) 20px;
+  }
+  .fsp h3 {
+    margin-bottom: 12px;
+    font-size: 13.5px;
+    font-weight: 400;
+    color: var(--mute);
+  }
+  .fsp li {
+    position: relative;
+    display: grid;
+    gap: 3px;
+    padding: 0 0 16px 22px;
+    font-size: 13.5px;
+    --lh: 1.5em;
+  }
+  .fsp li::before {
+    content: '';
+    position: absolute;
+    top: 6px;
+    left: 1px;
+    width: 9px;
+    height: 9px;
+    border: 1px solid var(--line3);
+    border-radius: 50%;
+  }
+  .fsp li:last-child::before {
+    background: var(--water);
+    border-color: var(--water);
+  }
+  .fsp li:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    top: 19px;
+    bottom: -2px;
+    left: 5px;
+    width: 1px;
+    background: var(--line2);
+  }
+  .fsp li:last-child {
+    padding-bottom: 0;
+  }
+  .fsp :is(p, code) {
+    font: 13.5px/round(var(--lh), 1px) var(--mono);
+    font-variant-ligatures: none;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+  .fsp p {
+    color: var(--mute);
+  }
+  /* a finger finds the name, and the lines stay where they are */
+  .fsp a {
+    display: inline-block;
+    min-width: var(--h);
+    padding-block: 9px;
+    margin-block: -9px;
+  }
+  .fsp b {
+    font-weight: 400;
+    color: var(--ink);
+  }
+  .fsp small {
+    font-size: 13.5px;
+    color: var(--mute);
   }
   .fmk {
     max-width: 78ch;
@@ -149,10 +271,6 @@
   .fmk b {
     font-weight: 500;
     color: var(--ink);
-  }
-  .fsi {
-    font: 13.5px var(--mono);
-    font-variant-ligatures: none;
   }
   /* the tests */
   .fte {
@@ -172,14 +290,39 @@
     color: var(--mute);
   }
   .fte tr > :first-child {
-    width: 46%;
+    width: 42%;
     padding-left: var(--in);
   }
   .fte tr > :nth-child(2) {
     width: 24%;
   }
-  .fte code {
+  .fte th {
+    white-space: nowrap;
+  }
+  .fte tr > :last-child {
+    width: 1px;
+    padding-right: 10px;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .fte tbody tr:hover {
+    background: var(--wash);
+  }
+  /* it's a line of a table until you go into it */
+  .ftr input::placeholder {
+    color: var(--mute);
+  }
+  .fte input {
+    margin-left: -12px;
+    background: none;
+    border-color: transparent;
+  }
+  .fte tr:hover input {
+    border-color: var(--line2);
+  }
+  .fte :is(code, input) {
     font: 13.5px var(--mono);
+    font-variant-ligatures: none;
     overflow-wrap: anywhere;
   }
   .fwt {
@@ -193,17 +336,11 @@
   .fwt.ok .i {
     color: var(--water);
   }
-  .fwt.fbd {
+  :is(.fwt, .fsp small).fbd {
     color: var(--clay);
   }
   .fta {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 16px;
-    padding: 12px 10px 16px var(--in);
-    font-size: 14px;
-    color: var(--mute);
+    padding: 7px calc(var(--in) - 10px);
   }
   /* what calls it, and what it was */
   .fub a,
@@ -272,14 +409,9 @@
     font-size: 16.5px;
     --lh: 1.5em;
   }
-  .fbi article > p.fno {
-    margin: 0;
-    font-size: 14.5px;
-    color: var(--mute);
-  }
   .fbi dl {
     display: grid;
-    grid-template-columns: 172px minmax(0, 1fr);
+    grid-template-columns: 148px minmax(0, 1fr);
     margin-top: 26px;
     border-top: 1px solid var(--line2);
     font-size: 14.5px;
@@ -308,28 +440,41 @@
   .fex > span {
     color: var(--mute);
   }
-  .fbi h3 {
-    margin: 30px 0 10px;
-    font-size: 15.5px;
-    font-weight: 500;
-  }
-  .fbi .ftr {
-    padding: 0;
+  /* there's no room next to it, so trying it goes under the text, and all of it scrolls */
+  @container functions (max-width: 719px) {
+    .fnn {
+      display: block;
+      overflow: auto;
+    }
+    .fnn > .qed {
+      height: 220px;
+    }
+    .fnn > .dv {
+      display: none;
+    }
+    .fte tr > :first-child {
+      width: 54%;
+    }
+    .fnn > :is(.fty, .fun) {
+      border-top: 1px solid var(--line2);
+      border-left: 0;
+    }
   }
   /* everything under each other, and the page scrolls */
   @media (max-width: 760px) {
+    .fnw,
     .fnn {
       display: block;
     }
+    .fsp a {
+      padding-block: 13px;
+      margin-block: -13px;
+    }
+    .fnn > .qed {
+      height: auto;
+    }
     .fun {
       min-height: 300px;
-      border-top: 1px solid var(--line2);
-    }
-    .ftr > div {
-      flex-wrap: wrap;
-    }
-    .ftr input {
-      flex-basis: 100%;
     }
     /* a test is a call, and what it gives under it */
     .fte,

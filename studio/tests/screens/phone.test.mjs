@@ -19,7 +19,9 @@ for (const [route, list, item, open, back] of [
   ['tables', '.tls', 'button:has-text("Webhook calls") >> nth=0', 'tables/webhook_call', 'Every table'],
   ['runs', '.bx', 'button:has-text("Ticket 1039")', 'runs/r-31', 'Every run'],
   ['approvals', '.bx', 'button >> nth=1', 'approvals/', 'Everything that waits'],
-  ['branches', '.bmp', 'a:has-text("try-shorter-replies")', 'branches/try-shorter-replies', 'Every branch'],
+  ['branches', '.bx', 'button:has-text("try-shorter-replies")', 'branches/try-shorter-replies', 'Every branch'],
+  ['jobs', '.bx', 'button:has-text("clear_drafts")', 'jobs/jobs/clear_drafts', 'Every job'],
+  ['signing-in/accounts', '.bx', 'button:has-text("Priya")', 'signing-in/accounts/priya', 'Every account'],
 ])
   screen(`the list of ${route}, and then what you opened`, async ({ open: visit, ok }) => {
     const page = await visit(route, PHONE);
@@ -83,7 +85,7 @@ screen('an answer on a phone', async ({ open, ok }) => {
   ok('the list is one shorter', (await page.locator('.bx button').count()) === 2);
 });
 
-for (const [route, button] of [['jobs', 'Pause embed_tickets'], ['keys', 'Revoke billing']])
+for (const [route, button] of [['keys', 'Revoke billing']])
   screen(`a line of ${route} is a small stack`, async ({ open, ok }) => {
     const page = await open(route, { ...PHONE, width: 360 });
     const box = await page.getByRole('button', { name: button }).boundingBox();
@@ -125,6 +127,25 @@ for (const width of [360, 390, 600])
         return [r.left, r.right].map(Math.round);
       });
       ok(`${pop} opens inside the window`, a >= 0 && b <= width, [a, b]);
+      await page.keyboard.press('Escape');
+    }
+  });
+
+for (const [width, height] of [[390, 700], [1280, 700], [1440, 900]])
+  screen(`what asks once more is on the screen at ${width}`, async ({ open, ok }) => {
+    const page = await open('jobs', { ...still, width, height });
+    for (const route of ['jobs/planned/p-32', 'branches/yearly-only', 'signing-in/connections/google', 'people/role/auditor']) {
+      await go(page, route);
+      const button = page.locator('.dtl .ft .cl summary');
+      await button.click();
+      await settle(page, 60);
+      // a corner that something lies on top of can't be read
+      const hidden = await page.locator('.dtl .ft .cl > .sbx').evaluate((e) => {
+        const { left, right, top, bottom } = e.getBoundingClientRect();
+        const corners = [[left + 9, top + 9], [right - 9, top + 9], [left + 9, bottom - 9], [right - 9, bottom - 9]];
+        return corners.filter(([x, y]) => !e.contains(document.elementFromPoint(x, y))).map((c) => c.map(Math.round));
+      });
+      ok(`${route} shows all of it`, !hidden.length, hidden);
       await page.keyboard.press('Escape');
     }
   });

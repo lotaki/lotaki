@@ -37,7 +37,6 @@ export const ICONS = {
   shrink: 'minimize-2',
   about: 'info',
   warn: 'triangle-alert',
-  wait: 'loader-circle',
   find: 'search',
 
   // doing something

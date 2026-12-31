@@ -3,12 +3,13 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useContext, useEffect, useSyncExternalStore, type ComponentProps } from 'react';
+import { isAt } from './assemble';
 import { StudioContext } from './context';
 import type { GoTo } from './index';
 
 /*
  * An address is /tables/#Acme@new-pricing/ticket/1042: the page, the tenant, the branch, and the place
- * inside the page. Without an @ it's the main branch, and an @ in a name is written %40. Pages are files,
+ * inside the page. A page in an app has the app before it, as in /signing-in/accounts/#Acme. Without an @ it's the main branch, and an @ in a name is written %40. Pages are files,
  * so they're known when Studio is built. The part after # is only ever seen by the browser, so tenants
  * and row keys don't end up in a server's logs.
  */
@@ -40,13 +41,16 @@ const read = (hash: string) => {
   const [tenant, ...branch] = scope.split('@');
   return { tenant: decode(tenant), branch: decode(branch.join('@')), rest: rest.map(decode) };
 };
+/** The page at an address, such as 'tables' or 'signing-in/accounts'. */
+const pageAt = (path: string) => path.split('/').filter(Boolean).join('/');
+
 /** Where you are. This and everything else about an address only runs once you're connected, in a browser. */
 export function usePlace() {
   const path = usePathname();
-  const hash = useSyncExternalStore(subscribe, () => location.hash.slice(1));
+  const hash = useSyncExternalStore(subscribe, () => location.hash.slice(1), () => '');
   // Next.js changes the address after it has drawn the new page
   useEffect(changed, [path]);
-  return { page: path.split('/')[1], ...read(hash) };
+  return { page: pageAt(path), ...read(hash) };
 }
 
 /**
@@ -60,7 +64,7 @@ export function useTyped() {
     const tell = () => {
       if (history.state) return;
       const { tenant, branch, rest } = read(location.hash.slice(1));
-      router.replace(addressOf(location.pathname.split('/')[1], tenant, branch, rest));
+      router.replace(addressOf(pageAt(location.pathname), tenant, branch, rest));
     };
     addEventListener('hashchange', tell);
     return () => removeEventListener('hashchange', tell);
@@ -95,7 +99,10 @@ export const useGoTo = (): GoTo => useTravel();
 /** The place inside the page, such as ['ticket', '1042']. */
 export const useRest = () => useContext(StudioContext).rest;
 
-/** A link to a page of any plugin. If that page isn't there for you, it's only words. */
+/** Whether there's something for you at this address. The one of an app opens its first page. */
+export const leads = (pages: { id: string }[], to: string) => pages.some(isAt(to));
+
+/** A link to a page or an app of any plugin. If that page isn't there for you, it's only words. */
 export function Go({
   page,
   rest,
@@ -105,7 +112,7 @@ export function Go({
 }: { page: string; rest?: string[]; branch?: string } & Omit<ComponentProps<'a'>, 'href'>) {
   const { tenant, branch, pages } = useContext(StudioContext);
   const goTo = useGoTo();
-  if (!pages.some((p) => p.id === page)) return <span className={props.className}>{props.children}</span>;
+  if (!leads(pages, page)) return <span className={props.className}>{props.children}</span>;
   return (
     <Link
       {...props}

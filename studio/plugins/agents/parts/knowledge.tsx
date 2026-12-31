@@ -11,6 +11,15 @@ export default function Knowledge({ agent, edit }: PartProps) {
   const sheet = useSheets();
   const { reads, find, trusted, yours } = agent;
   const local = onlyLocal(kit, agent);
+  const trust = (place: string) => (
+    <Tick
+      key="trust"
+      label={`Trust ${place}`}
+      checked={trusted.includes(place)}
+      disabled={!yours}
+      onChange={() => edit({ trusted: flip(trusted, place) })}
+    />
+  );
   return (
     <>
       {isLimited(kit, agent) && (
@@ -52,44 +61,54 @@ export default function Knowledge({ agent, edit }: PartProps) {
                 label={`Columns of ${table.name}`}
                 className="kn"
                 head={['Column', 'A stranger can write here', 'You trust it']}
-                rows={columnsOf(table).map((c) => {
-                  const place = `${id}.${c.id}`;
-                  const sealed = isSealed(kit, agent, id, c.id);
-                  const outside = isOutside(agent, c);
-                  return {
-                    key: c.id,
-                    line: { className: sealed ? 'off' : undefined },
-                    cells: [
-                      <span className="nmd" key="name">
-                        <Tick
-                          label={`Read ${place}`}
-                          checked={!sealed}
-                          disabled={c.sealed && !local}
-                          onChange={() =>
-                            edit(c.sealed ? { opened: flip(agent.opened, place) } : { closed: flip(agent.closed, place) })
-                          }
-                        />
-                        <code>{c.id}</code>
-                        {c.sealed && (
-                          <small>
-                            <Sign of="sealed" />
-                            Sealed
-                          </small>
-                        )}
-                      </span>,
-                      outside ? "Yes, it's text" : 'No',
-                      outside && !sealed && (
-                        <Tick
-                          key="trust"
-                          label={`Trust ${place}`}
-                          checked={trusted.includes(place)}
-                          disabled={!yours}
-                          onChange={() => edit({ trusted: flip(trusted, place) })}
-                        />
-                      ),
-                    ],
-                  };
-                })}
+                rows={[
+                  // a key goes along with every row, and counts once nobody watches what starts it
+                  ...(agent.start
+                    ? [
+                        {
+                          key: 'key',
+                          cells: [
+                            <span className="nmd" key="name">
+                              <Tick label={`Read ${id}.key`} checked disabled />
+                              <code>key</code>
+                            </span>,
+                            "Yes, it's text",
+                            trust(`${id}.key`),
+                          ],
+                        },
+                      ]
+                    : []),
+                  ...columnsOf(table).map((c) => {
+                    const place = `${id}.${c.id}`;
+                    const sealed = isSealed(kit, agent, id, c.id);
+                    const outside = isOutside(agent, c);
+                    return {
+                      key: `column ${c.id}`,
+                      line: { className: sealed ? 'off' : undefined },
+                      cells: [
+                        <span className="nmd" key="name">
+                          <Tick
+                            label={`Read ${place}`}
+                            checked={!sealed}
+                            disabled={c.sealed && !local}
+                            onChange={() =>
+                              edit(c.sealed ? { opened: flip(agent.opened, place) } : { closed: flip(agent.closed, place) })
+                            }
+                          />
+                          <code>{c.id}</code>
+                          {c.sealed && (
+                            <small>
+                              <Sign of="sealed" />
+                              Sealed
+                            </small>
+                          )}
+                        </span>,
+                        outside ? (c.kind === 'link' ? 'Yes, a key is text' : "Yes, it's text") : 'No',
+                        outside && !sealed && trust(place),
+                      ],
+                    };
+                  }),
+                ]}
               />
             </div>
           ) : (

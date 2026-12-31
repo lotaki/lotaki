@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { StudioContext } from './context';
 import { Sign } from './icon';
-import { Refused, type Open, type Services } from './index';
+import { Refused, type Open, type Services, type Shape } from './index';
+import { PageShimmer, Shimmer } from './shimmer';
 
 /** What went wrong, in words. The server's own words if it refused. */
 export const wordsFor = (error: unknown) =>
@@ -56,17 +57,20 @@ export function useAsk<K extends keyof Services, T>(
   return answer.to === question ? answer : WAITING;
 }
 
-/** Something that's on its way. */
-export const LOADING = (
-  <p className="emp wait">
-    <Sign of="wait" mood="loading" />
-    Loading
-  </p>
-);
-
-/** Shows an answer, or that it isn't there yet, or why you can't have it. */
-export function Answer<T>({ of, children }: { of: Asked<T>; children: (value: T) => ReactNode }) {
-  if (of.state === 'waiting') return LOADING;
+/**
+ * Shows an answer, or that it isn't there yet, or why you can't have it. `shape` is what stands there until
+ * then, so nothing jumps: a few lines of words without one, and `page` when the whole page waits for it.
+ */
+export function Answer<T>({
+  of,
+  shape,
+  children,
+}: {
+  of: Asked<T>;
+  shape?: Shape | 'page';
+  children: (value: T) => ReactNode;
+}) {
+  if (of.state === 'waiting') return shape === 'page' ? <PageShimmer /> : <Shimmer shape={shape} />;
   if (of.state === 'failed')
     return (
       <p className="emp">
@@ -93,4 +97,16 @@ export function useAct() {
     },
     [say],
   );
+}
+/** Like `useAct`, but a second click before the server has answered does nothing. It's for what may happen only once. */
+export function useOnce(): ReturnType<typeof useAct> {
+  const act = useAct();
+  const going = useRef(false);
+  return async (change, words) => {
+    if (going.current) return false;
+    going.current = true;
+    const worked = await act(change, words);
+    going.current = false;
+    return worked;
+  };
 }

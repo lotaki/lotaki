@@ -21,7 +21,8 @@ describe('addresses', { concurrency: 6 }, () => {
     await ui.says(ui.heading, 'Slow');
     assert.equal(await page.title(), 'Slow | Outside Studio');
     await ui.button('Go inside').click();
-    assert.equal(await ui.at(), '/slow/#Acme/a%2Fb/c%20d/%40');
+    // it's another page for Next.js, so the address follows a moment later
+    await page.waitForURL(({ pathname, hash }) => pathname + hash === '/slow/#Acme/a%2Fb/c%20d/%40');
     await ui.says(page.locator('#place'), '["","a/b","c d","@"]');
     // the same place again isn't another step back
     await ui.button('Go inside').click();
@@ -333,7 +334,7 @@ describe('the menu', { concurrency: 6 }, () => {
 
   look('with the usual first page off, nothing stands in when nothing is left', '/#Acme', async (ui) => {
     await ui.says(ui.heading, 'Nothing here.');
-  }, { kept: { 'lotaki-studio-off': 'trouble' } });
+  }, { kept: { 'lotaki-studio-off': 'trouble tools' } });
 
   look('with only one plugin off, the rest stays', '/pieces/#Acme', async (ui) => {
     await ui.says(ui.heading, 'Turned off.');
@@ -374,6 +375,8 @@ describe('the menu', { concurrency: 6 }, () => {
     const width = () => page.locator('.rail').evaluate((e) => e.offsetWidth);
     const tip = page.locator('.tip');
     const pieces = ui.menu.getByRole('link', { name: 'Pieces' });
+    // the picture of Studio on its way has a menu as well
+    await ui.says(ui.heading, 'Slow');
     assert.equal(await width(), 272);
     assert.equal(await pieces.getAttribute('data-tip'), null);
     // from the keyboard
@@ -514,9 +517,10 @@ describe('the menu', { concurrency: 6 }, () => {
     await ui.says(ui.heading, 'Pieces.');
     assert.deepEqual(await marked(), ['Pieces']);
     // a page that's only in the menu
+    const far = all.find((at) => !first.includes(at) && !/^\/(tools|yard)\//.test(at));
     await menu.click();
-    await ui.menu.getByRole('link').nth(4).click();
-    await page.waitForFunction((at) => location.pathname === at, all[4]);
+    await ui.menu.locator(`a[href^="${far}"]`).click();
+    await page.waitForFunction((at) => location.pathname === at, far);
     assert.deepEqual(await marked(), ['Menu']);
     // nothing at the end of a page is under the bar
     await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
@@ -562,6 +566,8 @@ describe('the menu', { concurrency: 6 }, () => {
     await page.setViewportSize({ width: 1200, height: 900 });
     await page.waitForFunction(() => document.querySelector('.stage').offsetWidth === 1200 - 272);
     assert.equal(await page.evaluate(() => localStorage.getItem('lotaki-studio-slim')), null);
+    // the page hears about a new width with the next frame, and two of them too close together are none
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     await page.setViewportSize({ width: 900, height: 900 });
     await page.waitForFunction(() => document.querySelector('.rail').offsetWidth === 65);
   }, { viewport: { width: 900, height: 900 } });
@@ -636,6 +642,139 @@ describe('the menu', { concurrency: 6 }, () => {
   });
 });
 
+describe('an app', { concurrency: 6 }, () => {
+  const names = (ui) =>
+    ui.page.locator('.rail nav').getByRole('link').evaluateAll((all) => all.map((a) => a.querySelector('span').textContent));
+  const inRail = (ui, name) => ui.page.locator('.rail').getByRole('link', { name, exact: true });
+  const bar = (ui) => ui.page.getByRole('navigation', { name: 'First pages' });
+
+  look('it is one line in the menu, and has the menu for itself inside', '/pieces/#Acme/deep/in?fail=', async (ui) => {
+    const { page } = ui;
+    await ui.says(ui.heading, 'Pieces.');
+    assert.equal((await names(ui)).filter((n) => /Tools|Saws|Files|Glue|Sealed/.test(n)).join(), 'Tools');
+    // the first page you may see, not the first there is
+    assert.equal(await inRail(ui, 'Tools').getAttribute('href'), '/tools/saws/#Acme');
+    await inRail(ui, 'Tools').click();
+    await ui.says(ui.heading, 'Saws');
+    assert.equal(await page.title(), 'Saws | Tools | Outside Studio');
+    assert.deepEqual(await names(ui), ['Saws', 'Files', 'Glue']);
+    await page.getByRole('navigation', { name: 'Tools' }).waitFor();
+    await ui.says(inRail(ui, /^Files/), '7');
+    // a page from the plugin that needs this one
+    await page.locator('.rail nav').getByRole('link', { name: 'Glue' }).click();
+    await ui.says(page.locator('.stage .nt'), 'In Tools');
+    assert.equal(await ui.at(), '/tools/glue/#Acme');
+    // back is where you were, and in it
+    await inRail(ui, 'Back to Pieces').click();
+    await ui.says(ui.heading, 'Pieces.');
+    assert.match(await ui.at(), /^\/pieces\/#Acme\/deep\/in/);
+    await page.goBack();
+    await ui.says(page.locator('.stage .nt'), 'In Tools');
+  });
+
+  look('its own address is its first page', '/tools/#Acme', async (ui) => {
+    const { page } = ui;
+    await ui.says(ui.heading, 'Saws');
+    assert.equal(await page.title(), 'Tools | Outside Studio');
+    assert.deepEqual(await names(ui), ['Saws', 'Files', 'Glue']);
+    // you came straight here, so out is the first page of Studio
+    assert.equal(await inRail(ui, 'Back to Slow').getAttribute('href'), '/slow/#Acme');
+    // nothing you had open goes to another tenant
+    await page.goto('/slow/#Acme/deep');
+    await ui.says(page.locator('#place'), 'deep');
+    await inRail(ui, 'Tools').click();
+    await ui.scope('Tenant').click();
+    await ui.button('a@b/c').click();
+    await ui.says(ui.scope('Tenant'), 'a@b/c');
+    assert.equal(await inRail(ui, 'Back to Slow').getAttribute('href'), '/slow/#a%40b%2Fc');
+  });
+
+  look('what waits in it, waits in its line', '/slow/?fail=waits#Acme', async (ui) => {
+    const { page } = ui;
+    await ui.says(inRail(ui, /^Tools/).locator('em'), '3 waiting');
+    await ui.button('Fold the menu').click();
+    await inRail(ui, /^Tools/).hover();
+    await ui.says(page.locator('.tip'), 'Tools, 3 waiting');
+    await page.goto('/tools/files/#Acme');
+    await ui.says(page.locator('.stage .nt'), 'Found');
+    await inRail(ui, 'Back to Slow').hover();
+    await ui.says(page.locator('.tip'), 'Back to Slow');
+  });
+
+  look('without the right to it, none of it is there', '/slow/#Globex', async (ui) => {
+    const { page } = ui;
+    await ui.says(page.locator('#answer'), 'Hello from Globex');
+    assert.ok(!(await names(ui)).includes('Tools'));
+    await ui.button('Go to').click();
+    assert.equal(await page.getByRole('dialog').getByRole('button', { name: /^Saws/ }).count(), 0);
+    await page.keyboard.press('Escape');
+    await page.goto('/tools/files/#Globex');
+    await ui.says(page.locator('.crash'), "You can't open this in Globex.");
+    await page.goto('/tools/#Globex');
+    await ui.says(page.locator('.crash'), "You can't open this in Globex.");
+    // nor a page in it that asks for more
+    await page.goto('/tools/sealed/#Acme');
+    await ui.says(ui.heading, 'Sealed.');
+    await ui.says(page.locator('.crash'), "You can't open this in Acme.");
+  });
+
+  look('the commands find its pages by its name too', '/slow/#Acme', async (ui) => {
+    const { page } = ui;
+    await ui.says(ui.heading, 'Slow');
+    await page.keyboard.press('Control+k');
+    await ui.field.fill('tools');
+    const found = page.getByRole('dialog').locator('li button');
+    assert.deepEqual(await found.evaluateAll((all) => all.map((b) => b.innerText.split('\n').filter(Boolean).slice(0, 2).join(' in '))), [
+      'Saws in Tools', 'Files in Tools', 'Glue in Tools',
+    ]);
+    await ui.field.fill('glue');
+    await page.keyboard.press('Enter');
+    await ui.says(page.locator('.stage .nt'), 'In Tools');
+    assert.equal(await ui.at(), '/tools/glue/#Acme');
+  });
+
+  look('turned off, its pages say so and the menu is the usual one', '/tools/files/#Acme', async (ui) => {
+    await ui.says(ui.heading, 'Turned off.');
+    await ui.says(ui.page.locator('.crash'), 'This page is part of Tools.');
+    assert.ok((await names(ui)).includes('Slow'));
+    await ui.page.goto('/tools/#Acme');
+    await ui.says(ui.heading, 'Turned off.');
+    // what the other plugin adds went with it, and says why
+    await ui.page.goto('/tools/glue/#Acme');
+    await ui.says(ui.page.locator('.crash'), 'This page is part of Branches. It needs Tools, which is off.');
+    await ui.button('Turn it on').click();
+    await ui.says(ui.page.locator('.stage .nt'), 'In Tools');
+    assert.deepEqual(await names(ui), ['Saws', 'Files', 'Glue']);
+  }, { kept: { 'lotaki-studio-off': 'tools' } });
+
+  look('an app without a page of its own is back with the plugin that has one', '/yard/#Acme', async (ui) => {
+    await ui.says(ui.heading, 'Turned off.');
+    await ui.says(ui.page.locator('.crash'), 'This page is part of Branches. You turned it off.');
+    assert.ok(!(await names(ui)).includes('Yard'));
+    await ui.button('Turn it on').click();
+    await ui.says(ui.page.locator('.stage .nt'), 'Found');
+    assert.deepEqual(await names(ui), ['Gate']);
+  }, { kept: { 'lotaki-studio-off': 'branches' } });
+
+  look('with nothing else on, there is no way back', '/#Acme', async (ui) => {
+    await ui.says(ui.heading, 'Saws');
+    assert.deepEqual(await names(ui), ['Saws', 'Files']);
+    assert.equal(await inRail(ui, /^Back/).count(), 0);
+  }, { kept: { 'lotaki-studio-off': 'trouble' } });
+
+  look('on a phone the bar at the bottom is the one of the app', '/slow/#Acme/deep', async (ui) => {
+    const { page } = ui;
+    await ui.button(/^Menu$/).click();
+    await page.locator('.rail nav').getByRole('link', { name: 'Tools' }).click();
+    await ui.says(ui.heading, 'Saws');
+    assert.deepEqual(await bar(ui).getByRole('link').evaluateAll((all) => all.map((a) => a.querySelector('span').textContent)), ['Back', 'Saws', 'Files', 'Glue']);
+    await bar(ui).getByRole('link', { name: 'Glue' }).click();
+    await ui.says(page.locator('.stage .nt'), 'In Tools');
+    await bar(ui).getByRole('link', { name: 'Back to Slow' }).click();
+    await ui.says(page.locator('#place'), 'deep');
+  }, PHONE);
+});
+
 describe('the whole window', { concurrency: 6 }, () => {
   look('for one page, until you go to another', '/tall/#Acme@new-pricing', async (ui) => {
     const { page } = ui;
@@ -653,7 +792,7 @@ describe('the whole window', { concurrency: 6 }, () => {
     assert.ok((await long.boundingBox()).width > before + 250);
     // the heading is still there for a screen reader, and takes no room
     assert.equal(await page.locator('.hd1').evaluate((e) => e.offsetHeight), 1);
-    await page.getByRole('heading', { name: 'Tall.' }).waitFor();
+    await ui.says(ui.heading, 'Tall.');
     // the address can change inside the page
     await page.evaluate(() => (location.hash = '#Acme@new-pricing/further'));
     assert.equal(await page.locator('.rail').isVisible(), false);
@@ -713,7 +852,7 @@ describe('the whole window', { concurrency: 6 }, () => {
   look('a plugin gets the shared styles of the ones it needs', '/pieces/#Acme', async (ui) => {
     await ui.says(ui.heading, 'Pieces.');
     const [box] = await ui.page.locator('.vw > .from').evaluateAll((all) => all.map((e) => ({ ...e.dataset })));
-    assert.deepEqual(box, { plugin: 'branches', share: 'branches trouble' });
+    assert.deepEqual(box, { plugin: 'branches', share: 'branches trouble tools' });
   });
 });
 
@@ -1230,7 +1369,7 @@ describe('the theme', { concurrency: 6 }, () => {
   for (const theme of [LIGHT, DARK])
     for (const at of ['/pieces/', '/slow/', '/crash/'])
       look(`${at} can be read in ${theme.colorScheme}`, `${at}#Acme`, async (ui) => {
-        await ui.page.locator('h1, .crash').first().waitFor();
+        await ui.page.locator('h1:not(.wait h1), .crash').first().waitFor();
         assert.deepEqual(await weakWords(ui.page), []);
       }, { ...theme, reducedMotion: 'reduce', expected: ON_PURPOSE });
 });
@@ -1244,6 +1383,11 @@ describe('the cut paper', { concurrency: 4 }, () => {
       g.drawImage(from, 0, 0, 60, 30);
       return [...g.getImageData(0, 0, 60, 30).data];
     });
+  /** Waits for the first drawing. On a busy computer that takes longer than any pause you'd pick. */
+  const drawn = async (page, of = '.main') => {
+    for (let i = 0; i < 100 && covered(await pixels(page, of)) <= 0.1; i++) await page.waitForTimeout(100);
+    assert.ok(covered(await pixels(page, of)) > 0.1, `nothing was drawn in ${of}`);
+  };
   const covered = (all) => all.filter((v, i) => i % 4 === 3 && v > 200).length / (all.length / 4);
   const differs = (a, b) => a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.length;
   const middle = async (page) => {
@@ -1256,8 +1400,8 @@ describe('the cut paper', { concurrency: 4 }, () => {
 
   look('it moves, changes, and says what you point at', '/paper/#Acme', async (ui) => {
     const { page } = ui;
+    await drawn(page);
     const first = await pixels(page);
-    assert.ok(covered(first) > 0.1);
     assert.equal(await page.locator('#solid').textContent(), '2');
     await page.waitForTimeout(1500);
     assert.ok(differs(first, await pixels(page)) > 0);
@@ -1284,8 +1428,7 @@ describe('the cut paper', { concurrency: 4 }, () => {
     await ui.button('Hide it').click();
     await page.waitForTimeout(300);
     await ui.button('Hide it').click();
-    await page.waitForTimeout(300);
-    assert.ok(covered(await pixels(page)) > 0.1);
+    await drawn(page);
     await ui.button('Pause motion').click();
     const stopped = await pixels(page);
     await page.waitForTimeout(500);
@@ -1299,7 +1442,7 @@ describe('the cut paper', { concurrency: 4 }, () => {
 
   look('without motion a change is drawn at once', '/paper/#Acme', async (ui) => {
     const { page } = ui;
-    await page.waitForTimeout(300);
+    await drawn(page);
     const first = await pixels(page);
     await ui.button('Another look').click();
     await page.waitForTimeout(100);
@@ -1307,14 +1450,13 @@ describe('the cut paper', { concurrency: 4 }, () => {
     assert.ok(differs(first, second) > 1);
     await ui.button('One less').click();
     await page.setViewportSize({ width: 800, height: 1100 });
-    await page.waitForTimeout(300);
-    assert.ok(covered(await pixels(page)) > 0.1);
+    await drawn(page);
   }, STILL);
 
   for (const [how, first] of [['WebGL', undefined], ['plain shapes', () => without(WITHOUT.WebGL)]])
     look(`its shadow on the page is softer in the light theme, with ${how}`, '/paper/#Acme', async (ui) => {
       const { page } = ui;
-      await page.waitForTimeout(300);
+      await drawn(page);
       const shade = (all) => all.filter((v, i) => i % 4 === 3 && v < 200).reduce((sum, v) => sum + v, 0);
       const light = shade(await pixels(page));
       assert.ok(light > 0);
@@ -1370,14 +1512,20 @@ describe('the cut paper', { concurrency: 4 }, () => {
   };
   for (const [what, init] of Object.entries(WITHOUT))
     look(`it's there without ${what}`, '/paper/#Acme', async ({ page }) => {
-      await page.waitForTimeout(300);
-      assert.ok(covered(await pixels(page)) > 0.1);
-      assert.ok(covered(await pixels(page, '.odd')) > 0.1);
-      await page.mouse.move(...(await middle(page)));
+      await drawn(page);
+      await drawn(page, '.odd');
+      const [x, y] = await middle(page);
+      const words = () => page.locator('#pointed').textContent();
+      await page.mouse.move(x, y);
       await page.waitForTimeout(600);
       // without an answer it can't know which sheet it is
-      const words = await page.locator('#pointed').textContent();
-      assert.match(words, /answer/.test(what) ? /^null$/ : /^\d$/);
+      if (/answer/.test(what)) return assert.equal(await words(), 'null');
+      // a busy graphics card may answer too late, and then it's asked again when the mouse moves on
+      for (let i = 0; i < 50 && !/^\d$/.test(await words()); i++) {
+        await page.mouse.move(x + (i % 2), y);
+        await page.waitForTimeout(300);
+      }
+      assert.match(await words(), /^\d$/);
     }, { ...STILL, viewport: { width: 1440, height: 1100 }, first: without(init) });
 
   look('a graphics card that goes away', '/paper/#Acme', async (ui) => {
@@ -1385,8 +1533,7 @@ describe('the cut paper', { concurrency: 4 }, () => {
     await page.waitForFunction(() => window.card);
     await page.evaluate(() => window.card.getExtension('WEBGL_lose_context').loseContext());
     await ui.button('Another look').click();
-    await page.waitForTimeout(300);
-    assert.ok(covered(await pixels(page)) > 0.1);
+    await drawn(page);
     await page.mouse.move(...(await middle(page)));
     await page.waitForFunction(() => /^\d$/.test(document.getElementById('pointed').textContent));
   }, {
@@ -1412,12 +1559,13 @@ describe('the cut paper', { concurrency: 4 }, () => {
       // before it starts, a canvas has a shape of its own
       const fits = Math.abs(main.width / main.height - main.clientWidth / main.clientHeight) < 0.02;
       return fits && main.width < Math.round(main.clientWidth * most) - 1;
-    });
+      // frames that take very long don't count, so on a busy computer this needs a while
+    }, undefined, { timeout: 60000 });
     assert.ok(covered(await pixels(page)) > 0.1);
   }, { first: every(75) });
 
   look('nothing jumps after a computer was asleep', '/paper/#Acme', async ({ page }) => {
-    await page.waitForTimeout(300);
+    await drawn(page);
     const before = await pixels(page);
     await page.waitForTimeout(1200);
     assert.equal(differs(before, await pixels(page)), 0);

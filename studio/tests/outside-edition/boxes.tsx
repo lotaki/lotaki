@@ -16,6 +16,7 @@ export default function Boxes() {
         <Icon name={HOOK} />
         <Icon name={HOOK} moves="shimmer" color="tomato" pace={3} />
         <Icon name="save" mood="error" moves="pulse" />
+        <Icon name="save" mood="loading" />
       </p>
       <Slot point="trouble/box" props={{}} />
     </>

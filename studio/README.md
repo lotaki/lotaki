@@ -61,7 +61,7 @@ export default definePlugin({
 });
 ```
 
-The second one is the screen. `useAsk` asks your service, and asks again when you switch tenants or when something changed. `Answer` shows that it's loading, or the server's own words if you're refused, so you only write the part where it worked:
+The second one is the screen. `useAsk` asks your service, and asks again when you switch tenants or when something changed. `Answer` shows grey shapes until the answer is there, or the server's own words if you're refused, so you only write the part where it worked:
 
 ```tsx
 // plugins/people/page.tsx
@@ -80,6 +80,8 @@ export default function People() {
 }
 ```
 
+You can say what the page looks like, and then nothing jumps when it's there. If the words after its name are always the same, put them in your `index.ts` too, as `lead: 'Who works here.'`, and leave them out of `Title`. Put `shape: 'split'` next to `load` in your `index.ts`, and `shape="split"` on the `Answer`. `Shape` in [core/index.ts](core/index.ts) has the ones you can pick. Without one a page gets the shape of a table, and an `Answer` gets a few lines of words.
+
 Now it needs data and a place in an edition. Add `people: () => ({ list: async () => ['You'] })` to the makers in `connections/example/index.ts`, and add the plugin to the list in `editions/standard/index.ts`. Restart `pnpm dev`, because Studio reads the list of pages when it starts, and you'll find People in the menu.
 
 A few things to know:
@@ -91,7 +93,7 @@ A few things to know:
 - To keep something small in the browser, use `keep` and `recall` from `@lotaki/studio/ui`, or `kept(name)` if the screen has to follow it. `isFixed(name)` says whether the edition decided it for everybody, and then your control has nothing to choose. A browser can block `localStorage`, and then reading it yourself takes your page down. Start the name with `lotaki-studio-`, and Settings lists it under This browser and can forget it. To say there what it is, add a `settings/kept`.
 - `say('Saved.')` tells people what happened. Give it a button for a way back: `say('It is gone.', 'done', { name: 'Undo', do: bringItBack })`.
 - Want to use a piece of another plugin? If it's in that plugin's `share/` or `pieces/` folder, list the plugin in your `needs` and import it from there, as in `@lotaki/studio/plugins/tables/pieces`.
-- `useAct()` runs a change and tells people when the server refuses. Give it words for when it worked: `act(() => keys.setRevoked(id, true), 'It is revoked.')`. Without words it only speaks up when it didn't.
+- `useAct()` runs a change and tells people when the server refuses. Give it words for when it worked: `act(() => keys.setRevoked(id, true), 'It is revoked.')`. Without words it only speaks up when it didn't. `useOnce()` is the same for a button that makes something: two quick clicks are one.
 - Code has the same colours everywhere: put `<Coloured text={query} language="dql" />` in a `<code>` or a `<pre>`. It knows `rust`, `dql`, `dtl` and `rules`, which is for access rules.
 - An icon can show what's going on: `<Icon name="table-2" mood="loading" />`. The moods are `loading`, `thinking`, `live`, `done`, `warning` and `error`, each with its own movement and colour. Change them with `moves`, `color` and `pace`. Without any of the four, the icon is drawn once and never moves.
 - Say `--lh: 1.4em` where you'd write `line-height: 1.4`. The core rounds it to whole pixels, so the lines under your text stay sharp.
@@ -105,6 +107,30 @@ A few things to know:
 - `right: 'people'` on a page hides it from someone without that right. Your service has to refuse them as well, because hiding a page protects nothing.
 
 You can also add to what others made. `command` is an entry in the list on Cmd K or Ctrl K, `commands` makes entries from what's in another point, `scope` is something to choose next to the tenant, with a line in the switcher and a list in its popover, `bar` is a line over every page, `tables/panel` is a part of what you read when you press the kind of a table, such as Rows, `tables/cell` draws one kind of value, and `settings/section` is a part of Settings. To take over something, use its `id` and say who you're replacing, as in `replaces: 'tables'`. And if you want others to add to your screen, open a point of your own and put a `<Slot>` where their boxes go. `tests/outside-edition/boxes.tsx` is the shortest example of that.
+
+### Make it an app of its own
+
+A page or two belong in the menu of Studio, next to everybody else's. A plugin with a whole subject can be an app inside Studio: one line in the menu, and behind it a space with a menu of its own. Auth is one, in `plugins/auth/`. You choose by what you add:
+
+```ts
+adds: {
+  app: [{ id: 'staff', title: 'Staff', menu: { group: 'Access', icon: 'users' }, right: 'access' }],
+  page: [
+    { id: 'staff/teams', title: 'Teams', menu: { group: 'Who', icon: 'users' }, load: () => import('./teams') },
+    { id: 'staff/shifts', title: 'Shifts', menu: { group: 'When they work', icon: 'date' }, load: () => import('./shifts') },
+  ],
+}
+```
+
+- A page is in the app when its id starts with the app's id and a slash. That's its address too, so Teams is at `/staff/teams/`.
+- The line in the menu and the address `/staff/` both open the first page you may see. Nobody sees the line when they may see none of them.
+- Inside, the menu has only the pages of the app, in groups you name, with a way back to where you were on top. On a phone the bar at the bottom changes the same way.
+- `right` on the app counts for every page in it. A page can ask for another one as well. The server still has to refuse on its own.
+- What waits in the pages is added up on the line in the menu. The list on Cmd K has every page, and finds them by the name of the app too.
+- Link to a page as always: `<Go page="staff/teams" rest={['support']}>`. `page="staff"` goes to the app.
+- Another plugin can add a page to your app, if it lists yours in its `needs`. `useStudio().app` is the app you're in, with its `id` and its `title`.
+
+An app and a page can't have the same id, because they'd have the same address. Neither can be called `api`, `auth`, `mcp`, `live` or `health`: the server keeps those for itself, at the same address. That's why Auth is at `/signing-in/`. Restart `pnpm dev` after adding one.
 
 ### Add a setting
 

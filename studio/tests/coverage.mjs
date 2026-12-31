@@ -82,7 +82,7 @@ function countsOf(functions, length) {
   return counts;
 }
 
-const files = new Map();
+export const files = new Map();
 const fileFor = (name) => {
   if (!files.has(name)) {
     const text = readFileSync(path.join(ROOT, name), 'utf8');
@@ -144,7 +144,7 @@ function ownPieces(url, map, starts) {
 /** Many pages load the same chunk, and its map only has to be read once. */
 const chunks = new Map();
 
-function addBuilt({ url, key, map, lengths, functions }) {
+export function addBuilt({ url, key, map, lengths, functions }) {
   if (!chunks.has(key)) {
     const starts = startsOf(lengths);
     chunks.set(key, { pieces: ownPieces(url, map(), starts), length: starts.at(-1) + lengths.at(-1) + 1 });
@@ -162,9 +162,14 @@ function addBuilt({ url, key, map, lengths, functions }) {
   for (const { ranges } of functions) {
     const [{ startOffset, endOffset, count }] = ranges;
     const inside = pieces.filter((p) => p.at >= startOffset && p.at < endOffset);
-    // one that holds a whole file, or several, is the build's own
-    if (!inside.length || startOffset < pieces[0].at || inside.some((p) => p.file !== inside[0].file)) continue;
-    note(inside[0].file.functions, inside[0].from, count > 0);
+    if (!inside.length) continue;
+    const [{ at, file, from }] = inside;
+    // One that holds several files is the build's own. So is the one around a file: it starts before the
+    // first piece and holds them all. A chunk often has files no page uses, and theirs would look like a gap.
+    // Starting early isn't enough: what sets the fields of a class starts early too, and that's yours.
+    if (inside.some((p) => p.file !== file)) continue;
+    if (startOffset < at && inside.length === pieces.filter((p) => p.file === file).length) continue;
+    note(file.functions, from, count > 0);
   }
 }
 

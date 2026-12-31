@@ -1,15 +1,18 @@
 import { Refused, type Services } from '@lotaki/studio';
-import { cantMerge, kidsOf, MAIN, waitsFor, type Branch } from '@lotaki/studio/plugins/branches/share';
-import { sameEdit } from '@lotaki/studio/plugins/schema/share';
+import { canKeepEach, cantComeBack, cantMerge, DEEPEST, isName, kidsOf, TAKEN, waitsFor, type Branch, type Side } from '@lotaki/studio/plugins/branches/share';
+import { takenBack } from '@lotaki/studio/plugins/schema/share';
 import type { Host } from './index';
 import { whenWas } from './log';
 import { planOf } from './plan';
 import { dayAgo, lsnOf, NOW, TODAY } from './rows';
-import { bringUpToDate, differenceOf, editBranch, makeBranch, merge, type Kept } from './space';
-import { nameOf, Place, type World } from './world';
+import { branchOf, bringUpToDate, choiceOf, differenceOf, editBranch, makeBranch, merge, pickOf, queryDifferenceOf, type Kept } from './space';
+import { inUse, nameOf, Place, type World } from './world';
 
 const seen = (world: World, kept: Kept): Branch => {
-  const { name, by, parent, from, days, approval, gone, own, picks, schema, agreed } = kept;
+  const { name, by, parent, from, days, approval, gone, own, schema, agreed } = kept;
+  // nobody asks what's different in one that's gone
+  const rows = gone ? [] : differenceOf(world.space, kept, (who) => (who === 'You' ? 'you' : nameOf(world, who)));
+  const queries = gone ? [] : queryDifferenceOf(world.space, kept);
   return {
     name,
     by: by === 'You' ? 'you' : nameOf(world, by),
@@ -20,19 +23,25 @@ const seen = (world: World, kept: Kept): Branch => {
     ...(approval && { waits: true }),
     ...(gone && { gone }),
     marks: own.map((c) => c.lsn),
-    // nobody asks what's different in one that's gone
-    difference: gone
-      ? []
-      : differenceOf(world.space, kept, (who) => (who === 'You' ? 'you' : nameOf(world, who))).map(
-          ({ row: _, ...d }) => d,
-        ),
-    picks,
+    difference: rows.map(({ row: _, ...d }) => d),
+    queries: queries.map((d) => ({
+      ...d,
+      usedBy: inUse(world)
+        .filter((a) => a.tools.includes(d.name))
+        .map((a) => a.name),
+    })),
+    picks: Object.fromEntries(
+      [...rows, ...queries].flatMap((d): [string, Side][] => {
+        const side = pickOf(kept, d);
+        return side ? [[d.id, side]] : [];
+      }),
+    ),
     schema,
     // what it finds has to be true once the rows of both are together
     plan:
       gone || !schema.length
         ? []
-        : planOf(world, new Place({ ...world, space: merge(world.space, name) }, parent ?? ''), schema),
+        : planOf(world, new Place({ ...world, space: merge(world.space, name) }, parent ?? ''), kept, new Place(world, parent ?? '')),
     agreed: !!agreed,
   };
 };
@@ -49,6 +58,11 @@ export const branches = ({ world, changed }: Host): Services['branches'] => {
     world.space = editBranch(world.space, name, parts);
     changed();
   };
+  const checkDays = (days: number | null) => {
+    if (days !== null && !(Number.isInteger(days) && days > 0)) throw new Refused('It stays for a whole number of days, or until you throw it away.');
+  };
+  /** How many branches there are from main down to this one. */
+  const depthOf = (name: string | null): number => (name === null ? 0 : 1 + depthOf(branchOf(world.space, name)!.parent));
   return {
     list: async () => ({
       branches: all(),
@@ -58,9 +72,12 @@ export const branches = ({ world, changed }: Host): Services['branches'] => {
       days: [0, 1, 2].map((n) => lsnOf(dayAgo(n))),
     }),
     async make({ name, parent, days }) {
-      if (!name || [MAIN, 'new'].includes(name) || world.space.branches.some((b) => b.name === name))
+      if (TAKEN.includes(name) || world.space.branches.some((b) => b.name === name))
         throw new Refused(`There's a branch called ${name} already, or Studio uses that word.`);
-      if (parent) open(parent);
+      if (!isName(name)) throw new Refused(`A branch can't be called “${name}”. Use small letters, digits and dashes.`);
+      if (parent !== null) open(parent);
+      if (depthOf(parent) >= DEEPEST) throw new Refused(`Branches can be ${DEEPEST} deep, and ${parent} is the last of those.`);
+      checkDays(days);
       world.space = makeBranch(world.space, { name, parent, days });
       changed();
     },
@@ -78,18 +95,25 @@ export const branches = ({ world, changed }: Host): Services['branches'] => {
     },
     async keep(name, days) {
       open(name);
+      checkDays(days);
       edit(name, { days });
     },
     async choose(name, row, side) {
-      edit(name, { picks: { ...open(name).picks, [row]: side } });
+      const { difference, queries } = open(name);
+      const one = difference.find((d) => d.id === row);
+      const d = one ?? queries.find((q) => q.id === row);
+      if (!d?.clash) throw new Refused(`There's nothing to choose for ${row} any more.`);
+      if (!['mine', 'theirs'].includes(side) && !(side === 'each' && one && canKeepEach(one)))
+        throw new Refused(`Both sides changed the same thing in ${row}, so only one of the two can stay.`);
+      edit(name, { picks: { ...branchOf(world.space, name)!.picks, [row]: { side, of: choiceOf(d) } } });
     },
     async agree(name, agreed) {
       open(name);
       edit(name, { agreed });
     },
     async takeBack(name, change) {
-      const { schema } = open(name);
-      edit(name, { schema: schema.filter((e) => !sameEdit(e, change)), agreed: false });
+      const { schema, parent } = open(name);
+      edit(name, { schema: takenBack(schema, change, new Place(world, parent ?? '').tables()), agreed: false });
     },
     async throwAway(name) {
       open(name);
@@ -100,6 +124,9 @@ export const branches = ({ world, changed }: Host): Services['branches'] => {
     async bringBack(name) {
       const branch = world.space.branches.find((b) => b.name === name);
       if (branch?.gone !== 'Thrown away') throw new Refused(`${name} wasn't thrown away.`);
+      if (branch.approval) throw new Refused(`${name} belonged to an approval, and that was answered.`);
+      const parent = branchOf(world.space, branch.parent);
+      if (parent?.gone) throw new Refused(cantComeBack(parent));
       edit(name, { gone: undefined });
     },
   };

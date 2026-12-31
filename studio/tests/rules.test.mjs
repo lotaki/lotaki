@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import config from '../next.config.mjs';
 import { checkNode } from '../scripts/node.mjs';
 import { assemble, folderOf, isFolder, problems, readEdition, ROOT } from '../scripts/read-edition.mjs';
+import { addBuilt, files } from './coverage.mjs';
 import { serve } from './lib.mjs';
 
 const { withNeeds } = await import('../core/assemble.ts');
@@ -98,6 +99,40 @@ test('conflicts: each one is a sentence that names the plugins', () => {
   assert.match(wrong([])[0], /home page/);
 });
 
+test('an app: its pages are at its address, and go when it goes', () => {
+  const app = (id, more = {}) => ({ id, title: id, ...more });
+  const a = plugin('a', { page: [page('a')], app: [app('own')] });
+  const own = plugin('own', { app: [app('own')], page: [page('own/x')] });
+  const home = plugin('a', { page: [page('a')] });
+  assert.deepEqual(wrong([home, own]), []);
+  assert.deepEqual(wrong([own], 'own/x'), []);
+  assert.deepEqual(wrong([a]), ['The app "own" from "a" has no page.']);
+  assert.match(wrong([home, own, plugin('b', { page: [page('own')] })])[0], /"b" adds the page "own" and "own" the app "own", so they'd have the same address/);
+  assert.match(wrong([home, own, plugin('b', { app: [app('own')] })])[0], /"own" and "b" both add the app "own"/);
+  assert.match(wrong([home, plugin('b', { app: [app('b/c')], page: [page('b/c')] })])[0], /The app "b\/c" can't be an address/);
+  for (const id of ['b//c', 'b/', '/b', 'b/c/d', 'b/C'])
+    assert.ok(wrong([home, plugin('b', { page: [page(id)] })]).some((w) => w.startsWith(`The page "${id}" can't be an address`)), id);
+  // what the server keeps for itself
+  for (const id of ['api', 'auth', 'mcp', 'live', 'health'])
+    for (const [what, adds] of [
+      [`page "${id}"`, { page: [page(id)] }],
+      [`page "${id}/x"`, { app: [app(id)], page: [page(`${id}/x`)] }],
+      [`app "${id}"`, { app: [app(id)] }],
+    ])
+      assert.ok(wrong([home, plugin('b', adds)]).includes(`The ${what} from "b" can't have that address, because the server keeps /${id}/ for itself.`), what);
+  // a page in the app of another plugin
+  const adds = (more) => plugin('b', { page: [page('own/y')] }, more);
+  assert.deepEqual(wrong([home, own, adds()]), ['"b" adds the page "own/y" to the app of "own", so it has to need it.']);
+  assert.deepEqual(wrong([home, own, adds({ needs: ['own'] })]), []);
+  assert.deepEqual(wrong([home, adds()]), ['"b" adds the page "own/y", and no plugin in this edition adds the app "own".']);
+  // another plugin can replace the app, and the pages stay with the first
+  const other = plugin('c', { app: [app('own', { replaces: 'own' })] }, { needs: ['own'] });
+  assert.deepEqual(wrong([home, own, other, adds({ needs: ['own'] })]), []);
+  assert.deepEqual(seen([home, own, adds({ needs: ['own'] })], ['own']), ['a from a']);
+  // the points of the core can't be opened again
+  assert.match(wrong([home, plugin('b', {}, { points: ['app'] })])[0], /"b" opens "app"/);
+});
+
 test('both editions fit together, and the second one adds to the first', async () => {
   const [standard, example] = await Promise.all(['standard', 'example'].map(readEdition));
   assert.deepEqual(example.plugins.slice(0, -1), standard.plugins);
@@ -145,6 +180,11 @@ test('a build, a dev server and a test each have a folder of their own', () => {
   assert.equal(config('phase-production-build').distDir, 'out/standard');
 });
 
+test("only a build makes plain files, or the dev server would call an address that isn't there an error", () => {
+  assert.equal(config('phase-production-build').output, 'export');
+  assert.equal(config('phase-development-server').output, undefined);
+});
+
 /* ---------- who may import what ---------- */
 
 const filesIn = (folder) =>
@@ -175,6 +215,17 @@ test('styles use the named colours, so they work in both themes', () => {
   const moods = filesIn('core').find((f) => f.name === 'core/icon.tsx').text.split('MOODS = {')[1].split('} as const')[0];
   assert.ok(moods.includes('var(--'));
   assert.doesNotMatch(moods, fixed);
+});
+
+test('every name a style asks for is there', () => {
+  const all = ['app', 'core', 'plugins', 'connections', 'editions'].flatMap(filesIn);
+  // in a style, in the style of an element, or given to a font or an element in code
+  const given = new Set(all.flatMap(({ text }) => [...text.matchAll(/(--[\w-]+)(?:['"\]]*\s*:|['"])/g)].map((m) => m[1])));
+  const missing = all.flatMap(({ name, text }) =>
+    [...text.matchAll(/var\((--[\w-]+)/g)].filter((m) => !given.has(m[1])).map((m) => `${name}: ${m[1]}`),
+  );
+  assert.deepEqual(missing, []);
+  assert.ok(given.has('--water') && !given.has('--teal'));
 });
 
 test('plugins and editions only use the public interface', () => {
@@ -291,4 +342,78 @@ test('the server hands out files and nothing outside its folder', async () => {
   } finally {
     await server.stop();
   }
+});
+
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+/** A number the way a source map writes it. */
+const packed = (n) => {
+  let left = n < 0 ? (-n << 1) | 1 : n << 1;
+  let letters = '';
+  do {
+    letters += LETTERS[(left & 31) | (left > 31 ? 32 : 0)];
+    left >>= 5;
+  } while (left);
+  return letters;
+};
+/**
+ * Gives the coverage a chunk the way the browser would. [file, word] is a piece that comes from there, a
+ * number starts a function that ran that often, null ends it, and other words are the build's own.
+ */
+function load(name, ...parts) {
+  const sources = [...new Set(parts.filter(Array.isArray).map(([file]) => file))];
+  let [at, last, entries, open, functions] = [0, [0, 0, 0, 0], [], [], []];
+  for (const part of parts) {
+    if (typeof part === 'number') open.push({ startOffset: at, count: part });
+    else if (part === null) functions.push({ isBlockCoverage: true, ranges: [{ ...open.pop(), endOffset: at }] });
+    else if (Array.isArray(part)) {
+      const [file, word] = part;
+      const text = readFileSync(path.join(ROOT, file), 'utf8');
+      assert.equal(text.split(word).length, 2, `${word} is once in ${file}`);
+      const before = text.slice(0, text.indexOf(word)).split('\n');
+      const now = [at, sources.indexOf(file), before.length - 1, before.at(-1).length];
+      entries.push(now.map((n, i) => packed(n - last[i])).join(''));
+      last = now;
+      at += word.length;
+    } else at += part.length;
+  }
+  addBuilt({
+    url: `http://localhost/${name}`,
+    key: name,
+    map: () => ({ sources: sources.map((f) => `turbopack:///[project]/${f}`), mappings: entries.join(',') }),
+    lengths: [at],
+    functions,
+  });
+}
+/** Whether each function of a file ran, by the word it starts with. */
+const functionsOf = (file) =>
+  Object.fromEntries([...files.get(file).functions].map(([at, ran]) => [files.get(file).text.slice(at).match(/\w+/)[0], ran]));
+
+test('the coverage leaves out what the build puts around a file, wherever the file is in a chunk', () => {
+  const enter = 'plugins/branches/enter.ts';
+  const node = 'scripts/node.mjs';
+  const start = [enter, 'import { useGoTo'];
+  const outer = [enter, 'function useEnter'];
+  const inner = [enter, '(name: string, to'];
+  const other = [0, '(context)=>{', [node, 'const [major'], '}', null];
+
+  // no page uses the copy in this one, and there it comes after another file
+  load('unused.js', 1, ...other, 0, '(context)=>{', start, 0, outer, 0, inner, null, null, '}', null, null);
+  assert.deepEqual(functionsOf(enter), { function: false, name: false });
+  // here it comes first. The function inside is still a gap
+  load('used.js', 1, 1, '(context)=>{', start, 1, outer, 0, inner, null, null, '}', null, ...other, null);
+  assert.deepEqual(functionsOf(enter), { function: true, name: false });
+  assert.deepEqual(functionsOf(node), {});
+
+  // a function can be all there is of a file, and then it starts on its first piece
+  const lone = 'connections/example/index.ts';
+  load('lone.js', 1, '(context)=>{', 0, [lone, 'export function exampleConnection'], null, '}', null);
+  assert.deepEqual(functionsOf(lone), { export: false });
+
+  // what sets the fields of a class starts before its first piece, and it's no wrapper
+  const core = 'core/index.ts';
+  const fields = (count) => [count, '{ ', [core, "name = 'Refused'"], ' }', null];
+  load('class.js', 1, '(context)=>{', [core, 'class Refused'], ...fields(0), '}', null);
+  assert.deepEqual(functionsOf(core), { name: false });
+  load('class.js', 1, '(context)=>{', [core, 'class Refused'], ...fields(1), '}', null);
+  assert.deepEqual(functionsOf(core), { name: true });
 });

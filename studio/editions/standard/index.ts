@@ -1,6 +1,7 @@
 import { defineEdition } from '@lotaki/studio';
 import agents from '@lotaki/studio/plugins/agents';
 import approvals from '@lotaki/studio/plugins/approvals';
+import auth from '@lotaki/studio/plugins/auth';
 import backups from '@lotaki/studio/plugins/backups';
 import branches from '@lotaki/studio/plugins/branches';
 import functions from '@lotaki/studio/plugins/functions';
@@ -36,6 +37,7 @@ export default defineEdition({
     branches,
     people,
     keys,
+    auth,
     jobs,
     plugins,
     backups,

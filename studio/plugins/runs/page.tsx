@@ -48,8 +48,8 @@ export default function RunsPage() {
   const list = useAsk('runs', (s) => s.list());
   return (
     <>
-      <Title name="Runs." lead="Every step, and every row it read." />
-      <Answer of={list}>{(runs) => <Runs runs={runs} />}</Answer>
+      <Title name="Runs." />
+      <Answer of={list} shape="list">{(runs) => <Runs runs={runs} />}</Answer>
     </>
   );
 }

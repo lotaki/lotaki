@@ -18,6 +18,7 @@ import {
   TextField,
   Title,
   type Tone,
+  Views,
   useAct,
   useAsk,
   useFind,
@@ -25,7 +26,6 @@ import {
   useRest,
   useService,
   useStudio,
-  Views,
 } from '@lotaki/studio/ui';
 import { useState, type ReactNode } from 'react';
 import './plugins.css';
@@ -45,10 +45,10 @@ export default function PluginsPage() {
   const plugins = useAsk('plugins', (s) => s.list());
   return (
     <>
-      <Title name="Plugins." lead="What's built into this server.">
+      <Title name="Plugins.">
         <IconGo of="add" label="Add a plugin" className="btn go" page="plugins" rest={[ADD]} />
       </Title>
-      <Answer of={plugins}>{(all) => <Lists all={all} />}</Answer>
+      <Answer of={plugins} shape="split">{(all) => <Lists all={all} />}</Answer>
     </>
   );
 }

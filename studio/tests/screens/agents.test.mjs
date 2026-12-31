@@ -1,5 +1,5 @@
 // The Agents screens: the gallery, and building one part by part.
-import { at, choose, difference, focused, go, group, layoutProblems, lineProblems, pixels, said, screens, settle, still, text } from './help.mjs';
+import { at, choose, difference, focused, go, group, holdSaves, layoutProblems, lineProblems, pixels, said, screens, settle, still, text } from './help.mjs';
 
 const screen = screens();
 const PARTS = ['purpose', 'start', 'brain', 'knowledge', 'memory', 'tools', 'changes', 'limits', 'test', 'versions'];
@@ -68,6 +68,8 @@ screen('build an agent from nothing', async ({ open, ok }) => {
 
   const to = async (part, title) => {
     await page.locator(`.pts [data-part="${part}"]`).click();
+    // every part is a file of its own, and its name is there before the file is
+    await page.locator('.prtv .wait').waitFor({ state: 'detached' });
     await settle(page);
     ok(`the list goes to ${title}`, (await text(page, '.prtv .ph')).startsWith(`${title}.`));
   };
@@ -120,6 +122,8 @@ screen('build an agent from nothing', async ({ open, ok }) => {
   ok('it is in the schema', /write ticket\.draft, .* changes propose/.test(await code(page)), await code(page));
 
   await to('limits', 'Limits');
+  // what it used so far comes from the server, a moment after the part itself
+  await page.locator('.prtv').getByText("hasn't run yet").waitFor();
   ok('nothing to compare with yet', /hasn't run yet/.test(await text(page, '.prtv')));
   await number(page, 'limit-dollars', 0.05);
   ok('money goes down to five cents', /0\.05 USD/.test(await code(page)));
@@ -181,12 +185,13 @@ screen('what the checks say', async ({ open, ok }) => {
   await go(page, 'agents/helper/purpose');
   await go(page, 'agents/helper/memory');
   for (const kind of ['What people prefer']) await toggle(page, kind).uncheck();
-  ok('or nothing at all', /All 17 checks are fine/.test(await all()), await all());
+  ok('or nothing at all', /All 21 checks are fine/.test(await all()), await all());
 });
 
 screen('the schema next to the settings', async ({ open, ok }) => {
   const page = await open('agents/triage/limits', { ...still, permissions: ['clipboard-read', 'clipboard-write'] });
   await look(page, 'Schema');
+  ok('it says whose words these are', /What the draft says/.test(await below(page).innerText()));
   ok('the lines of this part are lit', /limit\s+12 steps/.test(await text(page, '.cdl .hot')), await text(page, '.cdl .hot'));
   ok('and what has no word yet is in plain ones', /Not in the schema language yet[^]*Waits 30 days for a person/.test(await text(page, '.nw')));
   await number(page, 'limit-steps', 25);
@@ -200,6 +205,9 @@ screen('the schema next to the settings', async ({ open, ok }) => {
   await look(page, 'Rust');
   ok('Rust', /let triage = Agent::new\("triage"\)[^]*Look at ticket 1042/.test(await code(page)), await code(page));
   await go(page, 'agents/closer/memory');
+  await look(page, 'Schema');
+  ok('without a draft they are the ones in your schema', /What your schema says/.test(await below(page).innerText()), await below(page).innerText());
+  await look(page, 'Rust');
   await below(page).locator('.rs1').waitFor();
   ok('with its own first question', /INV-2207/.test(await code(page)) && /plans first/.test(await code(page)));
 });
@@ -210,11 +218,13 @@ screen('what starts it, and how often', async ({ open, ok }) => {
   ok('it has an identity of its own', /service triage/.test(await text(page, '.prtv')) && /as service triage/.test(await code(page)));
   await group(page, 'When a row is').getByRole('button', { name: 'Changed' }).click();
   await choose(list(page, 'Value'), 'open');
-  ok('when a row changes', /start on update ticket where status == "open"/.test(await code(page)), await code(page));
+  // the language only has a word for a new row
+  ok('when a row changes', !/start on/.test(await code(page)) && /Starts when a row of ticket is changed and its status is "open"/.test(await text(page, '.nw')), await text(page, '.nw'));
+  await group(page, 'When a row is').getByRole('button', { name: 'Added' }).click();
   await choose(list(page, 'Column'), 'topic');
   ok('another column', /ticket where topic == /.test(await code(page)), await code(page));
   await choose(list(page, 'Table'), 'invoice');
-  ok('another table', /update invoice where status/.test(await code(page)) && !/sender/.test(await code(page)), await code(page));
+  ok('another table', /insert invoice where status/.test(await code(page)) && !/sender/.test(await code(page)), await code(page));
   await choose(list(page, 'Table'), 'ticket');
   ok('nobody says who sent it', /For each row/.test(await text(page, '.prtv')));
   await choose(list(page, 'Who sent it'), 'ticket.from_address');
@@ -272,7 +282,7 @@ screen('which model thinks, and with how much room', async ({ open, ok }) => {
   await choose(list(page, 'In and out'), '2');
   await look(page, 'Schema');
   const plain = await text(page, '.nw');
-  ok('all of it in plain words', /Plans first[^]*Longest answer, 1,200 tokens[^]*2,000 tokens\. Stop and ask a person when it gets long[^]*hide card numbers and addresses/.test(plain), plain);
+  ok('all of it in plain words', /Plans first[^]*Longest answer, 1,200 tokens[^]*2,000 tokens\. Stops and asks support_lead when it gets long[^]*hide card numbers and addresses/.test(plain), plain);
   await go(page, 'agents/triage/knowledge');
   await tick(page, 'Read ticket.arrived').check();
   await go(page, 'agents/triage/brain');
@@ -296,6 +306,17 @@ screen('what it may read', async ({ open, ok }) => {
   ok('has nothing to trust', !(await tick(page, 'Trust ticket.body').count()));
   await tick(page, 'Trust ticket.subject').check();
   ok('text you trust', /Trusted: .*ticket\.subject/.test(await text(page, '.nw')));
+  // nobody watches what starts it, and a key is text too
+  for (const place of ['ticket.key', 'customer.key', 'customer.name', 'customer.plan', 'manual.key', 'manual.tags']) {
+    const trust = tick(page, `Trust ${place}`);
+    if (await trust.count()) await trust.check();
+  }
+  ok('with all of it trusted nobody has to say yes', !/text that a stranger can write/.test(await text(page, '.prtv')), await text(page, '.prtv'));
+  await tick(page, 'Trust ticket.key').uncheck();
+  ok('a key counts', /text that a stranger can write/.test(await text(page, '.prtv')));
+  await go(page, 'agents/closer/knowledge');
+  ok('and so does a link to one', /customer Yes, a key is text/.test((await text(page, '.prtv')).replace(/\s+/g, ' ')), await text(page, '.prtv'));
+  await go(page, 'agents/triage/knowledge');
   await page.getByRole('button', { name: 'Take out Manuals' }).click();
   ok('a table less', !/manual,/.test((await code(page)).split(' write ')[0]) && (await focused(page, '.ad')), await code(page));
   for (const way of ['Words', 'Meaning', 'Relationships']) await toggle(page, way).click();
@@ -311,12 +332,35 @@ screen('what it may read', async ({ open, ok }) => {
   ok('the picture still has every other part', all > 14 && all < 20, all);
 
   await go(page, 'agents/helper/knowledge');
+  ok('somebody watches what they ask, so a key is no news', !(await tick(page, 'Trust ticket.key').count()));
   const email = tick(page, 'Read customer.email');
   ok('open for a model of your own', (await email.isChecked()) && (await email.isEnabled()));
   await go(page, 'agents/helper/brain');
   await tick(page, 'small').check();
   await go(page, 'agents/helper/knowledge');
   ok('sealed once another model joins', !(await email.isChecked()) && (await email.isDisabled()));
+});
+
+screen('the square of the open part stands out in the light theme', async ({ open, ok }) => {
+  const page = await open('agents/triage/purpose', { ...still, colorScheme: 'light' });
+  for (const part of ['purpose', 'start', 'brain', 'tools', 'limits', 'test']) {
+    await go(page, `agents/triage/${part}`);
+    const ratio = await page.locator(`.pts [data-part="${part}"] > i`).evaluate((square) => {
+      const g = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+      const paint = (color) => {
+        g.fillStyle = color;
+        g.fillRect(0, 0, 1, 1);
+        const [r, b, c] = [...g.getImageData(0, 0, 1, 1).data].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * b + 0.0722 * c + 0.05;
+      };
+      const boxes = [];
+      for (let e = square.parentElement; e; e = e.parentElement) boxes.unshift(getComputedStyle(e).backgroundColor);
+      const row = boxes.map(paint).at(-1);
+      const edge = paint(getComputedStyle(square).borderTopColor);
+      return Math.max(row, edge) / Math.min(row, edge);
+    });
+    ok(`${part} is easy to see`, ratio > 2, ratio);
+  }
 });
 
 screen('memory', async ({ open, ok }) => {
@@ -337,6 +381,10 @@ screen('memory', async ({ open, ok }) => {
   await page.keyboard.press('End');
   ok('unsure facts are marked', (await page.locator('.facts .low').count()) > 1);
   while (await page.locator('.fgt').count()) await page.locator('.fgt').first().click();
+  const own = toggle(page, "Save what it learned from a stranger's text");
+  await own.check();
+  ok('what it learned may save itself', (await own.isChecked()) && !/What it learns waits/.test(await text(page, '.edm')));
+  await own.uncheck();
   ok('forgetting all of them works', await focused(page, '.prtv'), await page.evaluate(() => document.activeElement.outerHTML.slice(0, 80)));
   for (const kind of ['Facts about a customer', 'How something was solved']) await toggle(page, kind).uncheck();
   ok('without any it forgets', !(await facts.count()) && /knowing nothing about the last one/.test(await text(page, '.prtv')));
@@ -348,6 +396,8 @@ screen('one tool at a time', async ({ open, ok }) => {
   const pick = (of) => page.getByRole('button', { name: `Settings of ${of}` }).click();
   ok('starts with the one that reaches outside', /^send_reply Emails the customer\. It reaches outside Lotaki/.test(await settings()), await settings());
   ok('and everything about it', /4 people are in it now[^]*ticket\.from_address[^]*ticket\.status changes[^]*Sent again with the same key/.test(await settings()), await settings());
+  await choose(list(page, 'Who is asked first'), 'finance');
+  ok('one person', /1 person is in it now/.test(await settings()), await settings());
   await choose(list(page, 'Who is asked first'), 'legal');
   ok('a group with nobody', /Nobody is in it now/.test(await settings()), await settings());
   await choose(list(page, 'Who is asked first'), '');
@@ -363,6 +413,14 @@ screen('one tool at a time', async ({ open, ok }) => {
   await toggle(page, 'A change in your data').uncheck();
   await go(page, 'agents/closer/tools');
   await choose(list(page, 'Who is asked first'), '');
+  ok('it works in a copy, and a call outside is no copy', /Its changes wait in a private copy, and a call outside can't, so somebody has to say yes/.test(await settings()), await settings());
+  await go(page, 'agents/closer/changes');
+  await page.getByRole('radio', { name: /^Saved as it goes/ }).check();
+  await go(page, 'agents/closer/tools');
+  ok("it may not be sent what it reads", /It reads customer\.name and customer\.plan, which start_refund may not be sent, so somebody has to say yes/.test(await settings()), await settings());
+  await go(page, 'agents/closer/knowledge');
+  await page.getByRole('button', { name: 'Take out Customers' }).click();
+  await go(page, 'agents/closer/tools');
   ok('one nobody is asked about', /goes out as soon as the agent wants it/.test(await settings()) && /Nobody/.test(await text(page, '.pk')), await settings());
   // without any tool it shows the first there is
   await go(page, 'agents/new');
@@ -377,7 +435,7 @@ screen('what it may write', async ({ open, ok }) => {
   await look(page, 'Schema');
   const table = async () => (await text(page, '.wr')).replace(/\s+/g, ' ');
   ok('a choice holds nothing of a stranger', /ticket\.topic Topic Write \S+ after a stranger's text Nobody outside/.test(await table()), await table());
-  ok('text can', /ticket\.draft Draft reply Write \S+ after a stranger's text ticket\.subject, ticket\.body and 3 more/.test(await table()), await table());
+  ok('text can', /ticket\.draft Draft reply Write \S+ after a stranger's text ticket\.subject, ticket\.body and \d+ more/.test(await table()), await table());
   await tick(page, "Write ticket.draft after a stranger's text").uncheck();
   ok('the draft waits for a person', /after outside text write ticket\.topic limit/.test(await code(page)), await code(page));
   await tick(page, 'Write ticket.topic').uncheck();
@@ -388,11 +446,17 @@ screen('what it may write', async ({ open, ok }) => {
   await look(page, 'Checks');
   await below(page).getByRole('button', { name: 'Ask once' }).click();
   ok('asking once is saving as it goes', await page.getByRole('radio', { name: /^Saved as it goes/ }).isChecked());
+  ok('and then somebody approves the rest', !(await list(page, 'Who approves the copy').count()));
+  await look(page, 'Schema');
+  await choose(list(page, 'Who approves the rest'), 'legal');
+  ok('which is said', /legal approves what it can't save after a stranger's text/.test(await text(page, '.nw')), await text(page, '.nw'));
+  await look(page, 'Checks');
+  ok('and checked', /Nobody is in legal, so what it can't save after a stranger's text would wait/.test(await below(page).innerText()), await below(page).innerText());
   // with fewer it reads there's less it can hold
   await go(page, 'agents/triage/knowledge');
   for (const table of ['Customers', 'Manuals']) await page.getByRole('button', { name: `Take out ${table}` }).click();
   await go(page, 'agents/triage/changes');
-  ok('or two', /ticket\.subject and ticket\.body/.test(await table()), await table());
+  ok('or two', /ticket\.subject, ticket\.body and ticket\.key/.test(await table()), await table());
 
   // a tenant whose tables have nothing an agent may write
   const other = await open('agents/new', { ...still, scope: 'Initech' });
@@ -408,12 +472,27 @@ screen('what it may write', async ({ open, ok }) => {
 
 screen('the limits, next to what it used', async ({ open, ok }) => {
   const page = await open('agents/triage/limits', still);
+  await page.locator('.prtv').getByText(/From 46 runs/).first().waitFor();
   ok('from last week', /From 46 runs since 23 December/.test(await text(page, '.prtv')) && /7 to 9 mostly, and 14 at most/.test(await text(page, '.prtv')), await text(page, '.prtv'));
   await go(page, 'agents/helper/limits');
+  await page.locator('.prtv').getByText(/\$0\.00 at most/).first().waitFor();
   ok('always the same', /\$0\.00 mostly, and \$0\.00 at most/.test(await text(page, '.prtv')), await text(page, '.prtv'));
   await go(page, 'agents/triage/limits');
   const steps = page.locator('#limit-steps');
   const first = await steps.inputValue();
+  // only the server looks an agent up by its number
+  await page.evaluate(() => {
+    const real = Array.prototype.find;
+    Array.prototype.find = function (is, ...rest) {
+      if (!/\.uid ===/.test(is)) return real.call(this, is, ...rest);
+      Array.prototype.find = real;
+      throw new Error('The line went dead.');
+    };
+  });
+  await go(page, 'agents/closer/limits');
+  await page.locator('.prtv').getByText(/The line went dead/).waitFor();
+  ok("without an answer it doesn't say that it never ran", !/hasn't run yet/.test(await text(page, '.prtv')), await text(page, '.prtv'));
+  await go(page, 'agents/triage/limits');
   await steps.fill('500');
   ok('more than there is', (await steps.getAttribute('aria-invalid')) === 'true');
   await steps.blur();
@@ -462,6 +541,9 @@ screen('Back, reload and odd addresses', async ({ open, ok }) => {
 screen('renaming', async ({ open, ok }) => {
   const page = await open('agents/triage/purpose', { height: 700 });
   const field = page.getByLabel('Name', { exact: true });
+  await field.click();
+  await page.locator('#agent-about').click();
+  ok('looking at it changes nothing', (await field.inputValue()) === 'triage' && !(await said(page)), await said(page));
   await field.click();
   await page.keyboard.press('End');
   await page.keyboard.type('_two');
@@ -558,6 +640,99 @@ screen('focus', async ({ open, ok }) => {
   await page.locator('.rail').getByRole('link', { name: 'Runs' }).click();
   await settle(page);
   ok('a new screen gets it', await page.evaluate(() => document.activeElement.id === 'main'));
+});
+
+screen('what you are on can go away', async ({ open, ok }) => {
+  const page = await open('agents/triage/memory', still);
+  await below(page).getByRole('button', { name: 'Let it save' }).focus();
+  await page.keyboard.press('Enter');
+  ok('a fix that worked leaves you with the checks', (await page.evaluate(() => document.activeElement.getAttribute('aria-label'))) === 'Checks and code', await page.evaluate(() => document.activeElement.outerHTML.slice(0, 80)));
+  // the focus you gave to something else stays there
+  await page.locator('#agent-sure').focus();
+  await toggle(page, 'Facts about a customer').uncheck();
+  ok('and nothing else moves it', await toggle(page, 'Facts about a customer').evaluate((e) => e === document.activeElement));
+  // you can also be on nothing, and what you were on is still there
+  await page.evaluate(async () => {
+    document.activeElement.blur();
+    document.querySelector('.prtv').append(document.createElement('i'));
+    await new Promise((done) => setTimeout(done, 50));
+    document.querySelector('.prtv > i:last-child').remove();
+  });
+  const nowhere = await page.evaluate(() => document.activeElement === document.body);
+  // with nothing around it left that has a name, it's the editor itself
+  const near = await page.evaluate(async () => {
+    const gone = document.createElement('button');
+    document.querySelector('.bld').append(gone);
+    gone.focus();
+    gone.remove();
+    await new Promise((done) => setTimeout(done, 50));
+    return document.activeElement === document.querySelector('.bld').firstElementChild;
+  });
+  ok('or the editor', near);
+  ok('nor does it go anywhere by itself', nowhere);
+
+  await go(page, 'agents/new');
+  await page.locator('.g4 button', { hasText: 'Ticket sorter' }).click();
+  await settle(page, 300);
+  await go(page, 'agents/triage_2/versions');
+  await page.getByRole('button', { name: 'Turn it on' }).focus();
+  await page.keyboard.press('Enter');
+  await page.locator('.liv').getByText('Version 1 has everything').waitFor();
+  ok('the button that turned it on is gone, and you are still there', await focused(page, '.liv'), await page.evaluate(() => document.activeElement.outerHTML.slice(0, 80)));
+});
+
+screen('who is asked when its prompt is full', async ({ open, ok }) => {
+  const settings = async (page) => (await text(page, '.prtv')).replace(/\s+/g, ' ');
+  const page = await open('agents/closer/brain', still);
+  await choose(list(page, 'When it gets long'), '2');
+  ok('it says who', /It asks finance\. You pick who that is under Changes/.test(await settings(page)), await settings(page));
+  await go(page, 'agents/closer/changes');
+  ok('next to the copy', /Who approves the copy[^]*approve exactly that\. They're also asked when its prompt is full/.test(await settings(page)), await settings(page));
+  await go(page, 'agents/triage/memory');
+  for (const kind of ['Facts about a customer', 'How something was solved']) await toggle(page, kind).uncheck();
+  await go(page, 'agents/triage/changes');
+  ok('nobody is asked anything', !/Who approves|Who it asks/.test(await settings(page)), await settings(page));
+  await go(page, 'agents/triage/brain');
+  await choose(list(page, 'When it gets long'), '2');
+  await go(page, 'agents/triage/changes');
+  ok('or only that', /Who it asks[^]*They're asked when its prompt is full/.test(await settings(page)), await settings(page));
+  await choose(list(page, 'Who it asks'), 'legal');
+  await look(page, 'Checks');
+  ok('and it is checked', /Nobody is in legal, so a run stops once its prompt is full/.test(await below(page).innerText()), await below(page).innerText());
+});
+
+screen('while something is being saved', async ({ open, ok }) => {
+  const page = await open('agents/triage/limits', still);
+  const save = await holdSaves(page);
+  await number(page, 'limit-steps', 3);
+  ok("it doesn't say that it's saved", (await state(page)) === 'Saving', await state(page));
+  await go(page, 'agents/closer/limits');
+  ok('and another agent has nothing to save', (await state(page)) === 'Version 1 runs', await state(page));
+  await go(page, 'agents/triage/test');
+  await page.locator('.edm').getByRole('button', { name: 'Run it', exact: true }).click();
+  await settle(page, 200);
+  ok('a run waits for it', !(await page.locator('.sps li').count()));
+  await save();
+  await page.locator('.end').waitFor();
+  ok('and then goes by it', /Stopped at 3 steps/.test(await text(page, '.end')) && (await state(page)) === 'Saved. Version 3 runs', [await text(page, '.end'), await state(page)]);
+});
+
+screen('what a plugin looks at counts too', async ({ open, ok }) => {
+  // no part of this edition brings a check of its own, so one goes in where they come together
+  const init = () => {
+    const real = Object.fromEntries;
+    Object.fromEntries = (entries) => {
+      const all = [...entries];
+      if (all[0]?.[0] === 'purpose' && Array.isArray(all[0][1])) all[0] = ['purpose', [() => [{ level: 'stop', words: 'A plugin says no.' }]]];
+      return real(all);
+    };
+  };
+  const page = await open('agents/new', { ...still, init });
+  await page.locator('.g4 button', { hasText: 'Ticket sorter' }).click();
+  await settle(page, 300);
+  ok('it is with the others', /A plugin says no/.test(await below(page).innerText()), await below(page).innerText());
+  await go(page, 'agents/triage_2/versions');
+  ok('and it stops it from going live', /A plugin says no/.test(await text(page, '.liv')) && (await page.getByRole('button', { name: 'Turn it on' }).isDisabled()), await text(page, '.liv'));
 });
 
 screen('on a phone', async ({ open, ok }) => {

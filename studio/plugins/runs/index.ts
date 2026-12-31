@@ -15,6 +15,8 @@ export default definePlugin({
         menu: { group: 'Work', icon: 'runs' },
         fills: true,
         count: async (open) => (await open('runs').list()).length,
+        shape: 'list',
+        lead: 'Every step, and every row it read.',
         load: () => import('./page'),
       },
     ],

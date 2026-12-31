@@ -8,8 +8,8 @@ export default function Keys() {
   const act = useAct();
   return (
     <>
-      <Title name="Keys." lead="What can connect to this tenant, and what each one may do." />
-      <Answer of={keys}>
+      <Title name="Keys." />
+      <Answer of={keys} shape="rows">
         {(all) =>
           all.length ? (
             <Rows

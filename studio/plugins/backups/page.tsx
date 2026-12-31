@@ -7,8 +7,8 @@ export default function Backups() {
   const moments = useAsk('backups', (s) => s.moments());
   return (
     <>
-      <Title name="Backups." lead="Pick any moment in the last 7 days." />
-      <Answer of={moments}>
+      <Title name="Backups." />
+      <Answer of={moments} shape="rows">
         {(all) =>
           all.length ? <Restore moments={all} /> : <p className="emp">There&apos;s no backup yet.</p>
         }

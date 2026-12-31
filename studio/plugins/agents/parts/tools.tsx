@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { useBuilding, useSheets } from '../edit';
 import { Choose, Row, Section, Settings, Tick } from '../fields';
 import type { PartProps } from '../points';
-import { isLimited, listOf, toolsOf } from '../share';
+import { listOf, toolsOf, upper, whyAsked } from '../share';
 import { groupsOf } from './start';
 
 export default function Tools({ agent, edit }: PartProps) {
@@ -17,6 +17,7 @@ export default function Tools({ agent, edit }: PartProps) {
   const has = tools.includes(picked);
   const asked = asks[picked] ?? '';
   const people = kit.groups[asked];
+  const why = whyAsked(kit, agent, picked);
   const ask = (group: string) => {
     const { [picked]: _, ...others } = asks;
     edit({ asks: group ? { ...others, [picked]: group } : others });
@@ -68,8 +69,8 @@ export default function Tools({ agent, edit }: PartProps) {
                 help={
                   asked
                     ? `${people === 1 ? '1 person is' : `${people || 'Nobody'} ${people ? 'people are' : 'is'}`} in it now.`
-                    : isLimited(kit, agent)
-                      ? "It read a stranger's text, so somebody has to say yes. Pick who."
+                    : why
+                      ? `${upper(why)}, so somebody has to say yes. Pick who.`
                       : 'It goes out as soon as the agent wants it.'
                 }
               >

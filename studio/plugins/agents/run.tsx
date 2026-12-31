@@ -1,6 +1,6 @@
 'use client';
 
-import { Facts, Go, names, Note, num, Sign, useHasPage } from '@lotaki/studio/ui';
+import { Facts, Go, names, Note, num, Sign } from '@lotaki/studio/ui';
 import type { CSSProperties } from 'react';
 import { KIND_NAMES, partColor, price, took, totalsOf, type Answers, type RunStep } from './share';
 
@@ -64,7 +64,6 @@ export function StepDetail({
   step: RunStep;
   onAnswer: (answer: Answers[string]) => void;
 }) {
-  const hasTables = useHasPage('tables');
   const { ask, tokens, state } = step;
   const facts: [string, string][] = [
     ['Took', state === 'waits' ? 'Waiting' : took(step.ms)],
@@ -111,13 +110,14 @@ export function StepDetail({
       {ask && (
         <div className="aks">
           <h4>
-            {state === 'waits'
-              ? ask.who
-                ? `Asks ${ask.who}`
-                : 'Has to ask, and nobody is named'
-              : state === 'returned'
-                ? 'You sent this back'
-                : 'You approved this'}
+            {
+              {
+                waits: `Asks ${ask.who}`,
+                refused: ask.who ? `Has to ask ${ask.who}, and nobody is in it` : 'Has to ask, and nobody is named',
+                returned: 'You sent this back',
+                done: 'You approved this',
+              }[state]
+            }
           </h4>
           <Facts of={ask.shows} />
           {state === 'waits' && (
@@ -143,13 +143,9 @@ export function StepDetail({
               <li key={name}>
                 <Sign of="tables" />
                 <span>
-                  {hasTables ? (
-                    <Go className="lk" page="tables" rest={key ? [table, key] : [table]}>
-                      {name}
-                    </Go>
-                  ) : (
-                    name
-                  )}
+                  <Go className="lk" page="tables" rest={key ? [table, key] : [table]}>
+                    {name}
+                  </Go>
                   <small>{columns}</small>
                 </span>
               </li>

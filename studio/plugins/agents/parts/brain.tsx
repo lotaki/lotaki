@@ -6,7 +6,7 @@ import { flushSync } from 'react-dom';
 import { useBuilding, useSheets } from '../edit';
 import { Choose, NumberField, Row, Section, Settings, Tick } from '../fields';
 import type { PartProps } from '../points';
-import { GUARDS, HARNESSES, modelsOf, price, tokensOf, unseenBy, WHEN_LONG, type Agent } from '../share';
+import { asksWhenFull, GUARDS, HARNESSES, modelsOf, price, promptOf, RANGES, unseenBy, WHEN_LONG, type Agent } from '../share';
 
 export default function Brain({ agent, edit }: PartProps) {
   const { kit } = useBuilding();
@@ -90,7 +90,7 @@ export default function Brain({ agent, edit }: PartProps) {
           <NumberField
             id="brain-answer"
             unit="tokens"
-            range={[100, 8000, 100]}
+            range={RANGES.answer}
             value={agent.answer}
             onChange={(answer) => edit({ answer })}
           />
@@ -99,13 +99,13 @@ export default function Brain({ agent, edit }: PartProps) {
           <NumberField
             id="brain-context"
             unit="thousand tokens"
-            range={[2, 64, 1]}
+            range={RANGES.context}
             value={agent.context}
             onChange={(context) => edit({ context })}
           />
           <Prompt agent={agent} />
         </Row>
-        <Row label="When it gets long">
+        <Row label="When it gets long" help={asksWhenFull(agent) && `It asks ${agent.approver}. You pick who that is under Changes.`}>
           <Choose
             label="When it gets long"
             value={String(agent.whenLong)}
@@ -128,11 +128,12 @@ export default function Brain({ agent, edit }: PartProps) {
 
 /** About what the prompt gets filled with, in tokens. */
 function Prompt({ agent }: { agent: Agent }) {
+  const sizes = promptOf(agent);
   const parts = [
-    { name: 'Instructions', color: '#dcdde2', size: tokensOf(agent.instructions) },
-    { name: 'Its tools', color: '#d9473f', size: agent.tools.length * 90 },
-    { name: 'What it knows', color: '#f3b65f', size: agent.memories.length * 150 },
-    { name: 'A row of each table', color: '#3f9ea5', size: agent.reads.length * 180 },
+    { name: 'Instructions', color: '#dcdde2', size: sizes.instructions },
+    { name: 'Its tools', color: '#d9473f', size: sizes.tools },
+    { name: 'What it knows', color: '#f3b65f', size: sizes.memory },
+    { name: 'A row of each table', color: '#3f9ea5', size: sizes.rows },
   ].filter((p) => p.size);
   const used = parts.reduce((n, p) => n + p.size, 0);
   const all = [...parts, { name: 'Left for its steps', color: 'var(--up2)', size: Math.max(0, agent.context * 1000 - used) }];

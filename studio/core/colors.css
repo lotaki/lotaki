@@ -30,6 +30,9 @@ html[data-theme='dark'] {
   /* a faint tint over whatever is there, and a stronger one */
   --wash: light-dark(#1c1c1e0a, #ffffff0a);
   --wash2: light-dark(#1c1c1e14, #ffffff14);
+  /* where words will be, and the light that goes over them */
+  --hold: light-dark(#1c1c1e14, #ffffff12);
+  --glint: light-dark(#ffffffb3, #ffffff21);
   /* lines, from the quietest to the edge of something you can press */
   --line: light-dark(#1c1c1e1f, #ffffff17);
   --line2: light-dark(#1c1c1e3b, #ffffff2b);

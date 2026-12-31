@@ -5,11 +5,11 @@ import { StudioContext, type StudioState } from './context';
 /** The part of Studio's state that's meant for plugins. */
 export const useStudio = (): Pick<
   StudioState,
-  'brand' | 'tenant' | 'branch' | 'page' | 'may' | 'items' | 'plugins' | 'turn' | 'say'
+  'brand' | 'tenant' | 'branch' | 'app' | 'page' | 'may' | 'items' | 'plugins' | 'turn' | 'say'
 > & { about: string } => {
-  const { brand, tenant, branch, page, may, items, plugins, turn, say, connection } =
+  const { brand, tenant, branch, app, page, may, items, plugins, turn, say, connection } =
     useContext(StudioContext);
-  return { brand, tenant, branch, page, may, items, plugins, turn, say, about: connection.about };
+  return { brand, tenant, branch, app, page, may, items, plugins, turn, say, about: connection.about };
 };
 
 /**
@@ -28,7 +28,7 @@ export const useHasPage = (id: string) =>
     .some((p) => p.id === id);
 
 export { Go, useGoTo, useRest } from './route';
-export { Answer, useAct, useAsk, useService, wordsFor, type Asked } from './data';
+export { Answer, useAct, useAsk, useOnce, useService, wordsFor, type Asked } from './data';
 export { Shown, Slot } from './shown';
 export { forget, isFixed, keep, kept, keptNames, recall } from './kept';
 export { isPlaying, subscribeMotion, toggleMotion, useEvery, useMotion } from './motion';

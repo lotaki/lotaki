@@ -30,7 +30,7 @@ screen('approvals and runs', async ({ open, ok }) => {
   ok(
     'none left',
     /Nothing is waiting/.test(await text(page, '.hd1')) &&
-      !(await page.locator('.rn nav em').count()),
+      !(await page.locator('.rn nav').getByRole('link', { name: 'Approvals' }).locator('em').count()),
   );
   ok('focus is kept', await focused(page, 'main'));
   ok(
@@ -60,9 +60,6 @@ screen('the smaller screens', async ({ open, ok }) => {
     'a key is revoked',
     /Revoked/.test(await page.locator('tr', { hasText: 'billing' }).innerText()),
   );
-  await go(page, 'jobs');
-  ok('nothing else was', !/Paused/.test(await text(page, 'table')));
-  await go(page, 'keys');
   await page.getByRole('button', { name: 'Undo billing' }).click();
   ok('and back', !/Revoked/.test(await text(page, 'table')));
   await go(page, 'backups');
@@ -94,9 +91,10 @@ screen('everything approved', async ({ open, ok }) => {
   await go(page, 'queries/paid_twice');
   ok('three invoices fewer', /^1 row$/.test(await text(page, '.pnh [role=status]')));
   await go(page, 'branches');
-  ok('its branch is gone', !/december-refunds/.test(await text(page, '.bmp')));
-  await page.getByRole('link', { name: 'december-refunds' }).click();
-  ok('and says where it went', /Merged into main/.test(await text(page, '.bdt')));
+  ok('its branch is gone', !/december-refunds/.test(await text(page, '.spt .bx')));
+  await page.getByRole('button', { name: /^Gone/ }).click();
+  await page.locator('.spt .bx button', { hasText: 'december-refunds' }).click();
+  ok('and says where it went', /Merged into main/.test(await text(page, '.dtl')));
   await go(page, 'agents/triage/memory');
   const facts = await text(page, '.facts');
   ok('the fact is replaced', /June/.test(facts) && /March\s*Replaced/.test(facts), facts);

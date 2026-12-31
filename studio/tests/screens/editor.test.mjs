@@ -163,6 +163,29 @@ screen('the line next to the list', async ({ open, ok }) => {
   ok('what is open keeps some room', (await page.evaluate(() => document.querySelector('.edm').clientWidth)) >= 320);
 });
 
+screen('folding the list keeps your place on the keyboard', async ({ open, ok }) => {
+  const page = await open('queries', still);
+  const link = page.locator('.edb > .tls a').nth(1);
+  await link.focus();
+  await page.keyboard.press('Control+b');
+  ok('it goes to the button of the list', (await listWidth(page)) === 0 && (await focused(page, '.tlb')));
+  await page.keyboard.press('Enter');
+  ok('which opens it again', (await listWidth(page)) === 240 && (await focused(page, '.tlb')));
+  const tab = page.getByRole('tab', { selected: true });
+  await tab.focus();
+  await page.keyboard.press('Control+b');
+  ok('from somewhere else it stays', (await listWidth(page)) === 0 && (await tab.evaluate((e) => e === document.activeElement)));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await go(page, 'queries');
+  ok('a small window has the whole list', await link.isVisible());
+  await link.focus();
+  await page.keyboard.press('Control+b');
+  ok('and nothing to fold', (await link.isVisible()) && (await focused(page, '.tls')));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await settle(page, 60);
+  ok('a big one still has it folded', (await listWidth(page)) === 0);
+});
+
 screen('a folded list you open by hand', async ({ open, ok }) => {
   const page = await open('queries', still);
   const edge = line(page, 'Width of the list');

@@ -1,31 +1,35 @@
 'use client';
 
-import { useContext, useEffect, useRef, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
 import { StudioContext } from './context';
 import { Sign, type Mood } from './icon';
-import { Go } from './route';
+import { Go, leads } from './route';
 import { Scroll } from './scroll';
 import type { Meaning } from './signs';
 import { names } from './words';
 
 /** The heading of a page: its name, a few words after it, and what you can do with all of it. */
-export const Title = ({
+export function Title({
   name,
   lead,
   children,
 }: {
   name: string;
-  lead: string;
+  /** Without it they're the ones of the page. */
+  lead?: string;
   children?: ReactNode;
-}) => (
-  <div className="hd1">
-    <h1>
-      {name}
-      <span> {lead}</span>
-    </h1>
-    {children}
-  </div>
-);
+}) {
+  const { page } = useContext(StudioContext);
+  return (
+    <div className="hd1">
+      <h1>
+        {name}
+        <span> {lead ?? page!.lead}</span>
+      </h1>
+      {children}
+    </div>
+  );
+}
 
 /** A button with only an icon. Its name shows when you point at it, see tips.tsx. */
 export const IconButton = ({
@@ -60,7 +64,7 @@ export function IconGo({
   ...rest
 }: { of: Meaning; label: string; tip?: string } & Omit<ComponentProps<typeof Go>, 'aria-label' | 'children'>) {
   const { pages } = useContext(StudioContext);
-  if (!pages.some((p) => p.id === rest.page)) return null;
+  if (!leads(pages, rest.page)) return null;
   return (
     <Go aria-label={label} data-tip={tip} className={names('ib', className)} {...rest}>
       <Sign of={of} />
@@ -281,11 +285,22 @@ export const IconChoice = (props: Omit<ChoiceProps<{ of: Meaning; name: string }
 );
 
 /** What to look at in a part of the screen, as words in a row. The one you're at has a line under it. */
-export const Views = (props: Omit<ChoiceProps<ReactNode>, 'className'>) => (
-  <Scroll className="vwb">
-    <Choice {...props} className="vws" draw={(o) => o} />
-  </Scroll>
-);
+export function Views(props: Omit<ChoiceProps<ReactNode>, 'className'>) {
+  const box = useRef<HTMLDivElement>(null);
+  const { value } = props;
+  // with more of them than there's room for, the one you're at is in view
+  useLayoutEffect(() => {
+    const row = box.current!;
+    const { left, right } = row.getBoundingClientRect();
+    const on = row.querySelector('[aria-pressed="true"]')?.getBoundingClientRect();
+    if (on && (on.left < left || on.right > right)) row.scrollLeft += on.right - right + 24;
+  }, [value]);
+  return (
+    <Scroll className="vwb" ref={box}>
+      <Choice {...props} className="vws" draw={(o) => o} />
+    </Scroll>
+  );
+}
 
 /** The color of a note: green, red, yellow or gray. */
 export type Tone = 'k' | 'n' | 'a' | 'mu';
@@ -345,18 +360,15 @@ export const Step = ({
   color,
   note,
   tone,
-  isNew,
   children,
 }: {
   color: string;
   /** On the right. */
   note?: ReactNode;
   tone?: Tone;
-  /** It just came in, so it moves a little. */
-  isNew?: boolean;
   children: ReactNode;
 }) => (
-  <li className={names(isNew && 'nw')} style={{ '--c': color } as CSSProperties}>
+  <li style={{ '--c': color } as CSSProperties}>
     <span>{children}</span>
     {note !== undefined && <em className={tone}>{note}</em>}
   </li>

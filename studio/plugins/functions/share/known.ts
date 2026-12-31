@@ -1,5 +1,5 @@
 import { didYouMean } from '@lotaki/studio/plugins/queries/share';
-import { KEYWORDS, LATER_ON, reader, Wrong, type Fn, type Mistake, type Node } from './dtl';
+import { KEYWORDS, LATER_ON, reader, tokensOf, Wrong, type Fn, type Mistake, type Node } from './dtl';
 import { BUILT_IN } from './library';
 
 /*
@@ -87,6 +87,9 @@ function markOf(calls: string[], known: Knowns): Mark | undefined {
   const marks = [...reached(calls, known)].map((name) => known.get(name)?.mark);
   return marks.includes('random') ? 'random' : marks.includes('clock') ? 'clock' : undefined;
 }
+
+/** Whether a call goes by the clock or by luck. */
+export const markOfCall = (node: Node, known: Knowns) => markOf(callsOf(node), known);
 
 /** What's in a node, one step down. */
 const inside = (node: Node): Node[] => {
@@ -221,10 +224,46 @@ function tried<T>(read: () => T): Tried<T> {
   }
 }
 
-/** A call to begin with, when there's no test to take one from. */
-export const callFor = ({ name, params }: Fn) => {
-  const given = params.filter((p) => !p.start).map((p) => SAMPLES.get(p.type) ?? 'null');
-  return `${name}(${given.join(', ')})`;
+/** What goes in, in a call to one of these names and nothing else, as you wrote it. */
+export function givenIn(call: string, names: (string | undefined)[]): string[] | undefined {
+  const tokens = tried(() => tokensOf(call)).value?.filter((t) => t.kind !== 'line' && t.kind !== 'in' && t.kind !== 'out');
+  const first = tokens?.findIndex((t) => t.text === '(' && t.kind === 'sign') ?? -1;
+  if (!tokens || first < 0 || !names.includes(call.slice(0, tokens[first].at).trim())) return undefined;
+  const given: string[] = [];
+  let open = 0;
+  let from = 0;
+  for (const [i, { kind, text, at }] of tokens.entries()) {
+    if (i < first || kind !== 'sign') continue;
+    const isEnd = /^[)\]}]$/.test(text) && !--open;
+    if (isEnd || (text === ',' && open === 1)) given.push(call.slice(from, at).trim());
+    if (isEnd) return tokens[i + 1].kind === 'end' ? given.filter((g, n) => g || n < given.length - 1) : undefined;
+    if (/[([{]$/.test(text) && !open++) from = at + 1;
+    else if (text === ',' && open === 1) from = at + 1;
+  }
+  return undefined;
+}
+/** Something that goes into a function. */
+export type Takes = {
+  name: string;
+  type?: string;
+  /** What it is when you leave it out. */
+  start?: string;
+  /** What it starts with needs something else that goes in, so it means nothing in a call. */
+  leans?: boolean;
+  canSkip?: boolean;
+};
+/** How many of them a call can't do without. */
+export const leastOf = (takes: Takes[]) => takes.findLastIndex(({ start, canSkip }) => !(start || canSkip)) + 1;
+/**
+ * The other way round. An empty one at the end is left out if it can be. Before that it's what it starts
+ * with, and without that it's null.
+ */
+export const callWith = (name: string, takes: Takes[], given: string[]) => {
+  const last = Math.max(leastOf(takes), given.findLastIndex((g) => g.trim()) + 1);
+  return `${name}(${takes
+    .slice(0, last)
+    .map(({ start = 'null' }, i) => given[i]?.trim() || start)
+    .join(', ')})`;
 };
 const SAMPLES = new Map([
   ['string', '"some text"'],
@@ -234,6 +273,102 @@ const SAMPLES = new Map([
   ['bool', 'true'],
   ['datetime', '"2026-12-21"'],
 ]);
+/** What's in a field, without a comment behind it. That would take the rest of the call along. */
+const valueIn = (text: string): Tried<string> =>
+  tried(() => {
+    const { at, length } = reader(text.trim()).argument();
+    return text.trim().slice(at, at + length);
+  });
+/** The call for what's in the fields, or `wrong` when they don't make one. */
+export function callOf(name: string, takes: Takes[], given: string[]): { call: string; wrong?: { at: number; why: string } } {
+  const values = given.map((g) => (g.trim() ? valueIn(g) : { value: '' }));
+  const call = callWith(name, takes, values.map(({ value }, i) => value ?? given[i]));
+  const bad = values.findIndex((v) => v.mistake);
+  if (bad >= 0) return { call, wrong: { at: bad, why: `${takes[bad].name}: ${values[bad].mistake!.message}` } };
+  const filled = given.findLastIndex((g) => g.trim());
+  const at = takes.findIndex(({ leans }, i) => leans && i < filled && !given[i].trim());
+  if (at < 0) return { call };
+  const { name: empty, start } = takes[at];
+  return { call, wrong: { at, why: `Fill in ${empty} too. It starts with ${start}, and only the function itself can work that out.` } };
+}
+
+/** What a function looks like from outside. `from` is the text that says so. */
+export type Shape = { name: string; takes?: Takes[]; /** A call to begin with. */ call: string; from?: string };
+/** By the first of these texts that can be read. What's wrong with what it does makes no difference here. */
+export function shapeOf(texts: string[], known: Knowns): Shape {
+  for (const text of texts) {
+    const fn = tried(() => reader(text).fn()).value;
+    if (!fn) continue;
+    const takes = fn.params.map(({ name, type, start: of }): Takes => {
+      const start = of && text.slice(of.at, of.at + of.length);
+      return { name, type, start, leans: !!start && !!readCall(start, known).mistake };
+    });
+    const { name } = fn;
+    return { name, takes, call: callWith(name, takes, takes.map((t) => (t.start ? '' : (SAMPLES.get(t.type!) ?? 'null')))), from: text };
+  }
+  return { name: '', call: '' };
+}
+/** A value and the field it's in. `isBack` as long as it only came back because you typed its name. */
+type Filled = { name: string; value: string; isBack?: boolean };
+/** What's in the fields now, by their place, and what was in fields that went away. The last of those comes first. */
+type Fields = { now: Filled[]; away: Filled[] };
+/** What you filled in, and how that was when you last did. */
+export type Given = Fields & { last: Fields };
+/** With these values in the fields. */
+export function filled(given: Given | undefined, takes: Takes[], values: string[]): Given {
+  const now = takes.map(({ name }, i) => ({ name, value: values[i] ?? '' }));
+  const last = { now, away: given?.away ?? [] };
+  return { ...last, last };
+}
+/** Takes the first with this name out of a list. */
+function pick(from: Filled[], name: string): Filled | undefined {
+  const i = from.findIndex((one) => one.name === name);
+  return i < 0 ? undefined : from.splice(i, 1)[0];
+}
+/**
+ * What goes in has changed, and what you filled in stays with it. While you type, every letter is a change, and
+ * a name can be the same as another one on the way. So a value stays in its field, whatever that's called.
+ */
+export function follow(given: Given, takes: Takes[]): Given {
+  const { now: was, last } = given;
+  const names = takes.map((t) => t.name);
+  // only what's between the first and the last one that changed
+  const most = Math.min(was.length, names.length);
+  let before = 0;
+  while (before < most && was[before].name === names[before]) before++;
+  let behind = 0;
+  while (behind < most - before && was.at(-1 - behind)!.name === names.at(-1 - behind)) behind++;
+  const old = was.slice(before, was.length - behind);
+  const next = names.slice(before, names.length - behind);
+
+  // more than one at once, such as by undoing, and back to the names of when you filled them in
+  const left = [...last.now];
+  const same = names.map((name) => pick(left, name));
+  if (Math.max(old.length, next.length) > 1 && !left.length && same.every((one) => !!one)) {
+    const wasAway = ({ name }: Filled) => given.away.some((one) => one.name === name);
+    return { now: same.map((one) => ({ ...one, isBack: wasAway(one) })), away: last.away, last };
+  }
+
+  const away = [...given.away];
+  const hasMoved = old.length === next.length;
+  const byName = next.map((name) => pick(old, name));
+  const changed = next.map((name, i): Filled => {
+    if (byName[i]) return byName[i];
+    // a new one in front of another is written onto its name first, until there's something between them
+    const from = hasMoved ? old.shift() : i > 0 ? pick(old, next[i - 1] + name) : undefined;
+    // the name goes on, so it wasn't the one that came back
+    if (from?.isBack && name.startsWith(from.name)) old.push(from);
+    else if (from?.value) return { name, value: from.value };
+    const back = pick(away, name);
+    return { name, value: back?.value ?? '', isBack: !!back };
+  });
+  const stays = (list: Filled[]) => list.map(({ name, value }) => ({ name, value }));
+  return {
+    now: [...stays(was.slice(0, before)), ...changed, ...stays(was.slice(was.length - behind))],
+    away: [...stays(old), ...away],
+    last,
+  };
+}
 
 /** The function in a text, or what's wrong with it. */
 export const read = (text: string, known: Knowns): Tried<Read> =>
@@ -275,6 +410,27 @@ const KINDS = [
   { word: 'object', note: 'names with values' },
   { word: 'any', note: 'whatever it gets' },
 ];
+const IN_CODE = /--.*|\{-|["{}\n]/g;
+const IN_TEXT = /\\.|["{\n]/g;
+const IN_COMMENT = /\{-|-\}/g;
+/** Whether what comes behind this is in a comment or a text. A text can have a value in it, and that can have a text again. */
+function isQuiet(text: string) {
+  /** What it's in: a text, a comment, or brackets. */
+  let open: string[] = [];
+  for (let at = 0; ; ) {
+    const last = open.at(-1);
+    const what = last === '"' ? IN_TEXT : last === '{-' ? IN_COMMENT : IN_CODE;
+    what.lastIndex = at;
+    const found = what.exec(text)?.[0];
+    if (!found) return last === '"' || last === '{-';
+    at = what.lastIndex;
+    // a text ends with its line, whatever is still open in it
+    if (found === '\n') open = open.slice(0, open.includes('"') ? open.indexOf('"') : undefined);
+    else if (found === '-}' || found === '}' || (found === '"' && last === '"')) open.pop();
+    else if (/^(?:"|\{-?)$/.test(found)) open.push(found);
+    else if (found.startsWith('--') && at === text.length) return true;
+  }
+}
 /** What you could write at a place in the text, and where the word you're in starts. */
 export function suggest(text: string, at: number, known: Knowns): { from: number; words: { word: string; note: string }[] } {
   const line = text.slice(text.lastIndexOf('\n', at - 1) + 1, at);
@@ -283,7 +439,7 @@ export function suggest(text: string, at: number, known: Knowns): { from: number
   const before = line.slice(0, line.length - typed.length);
   const words = (() => {
     // in a comment or a text there's nothing to fill in
-    if (/--/.test(before) || text.lastIndexOf('{-', from) > text.lastIndexOf('-}', from) || (before.match(/(?<!\\)"/g) ?? []).length % 2) return [];
+    if (isQuiet(text.slice(0, from))) return [];
     if (/^\s*fn\b.*(?::|->)\s*$/.test(before)) return KINDS;
     // the name of something new
     if (/(?:\bfn|\blet)\s+$/.test(before) || /^\s*fn\b[^)]*[(,]\s*$/.test(before)) return [];

@@ -24,6 +24,7 @@ export default definePlugin({
         menu: { group: 'Access', icon: 'key-round' },
         right: 'keys',
         count: async (open) => (await open('keys').list()).filter((k) => !k.revoked).length,
+        lead: 'What can connect to this tenant, and what each one may do.',
         load: () => import('./page'),
       },
     ],

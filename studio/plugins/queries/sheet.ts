@@ -15,6 +15,9 @@ const WAIT = 900;
 const partsOf = ({ text, params, writes }: Parts): Parts => ({ text, params, writes });
 const isSame = (a: Parts, b: Parts) => JSON.stringify(partsOf(a)) === JSON.stringify(partsOf(b));
 
+/** What's there under a name. Every object has something called constructor, and that isn't it. */
+const own = <T,>(all: Record<string, T>, name: string) => (Object.hasOwn(all, name) ? all[name] : undefined);
+
 /** Whether you stopped typing for a moment, which is when a mistake shows. */
 function useQuiet(text: string) {
   const [quiet, setQuiet] = useState(true);
@@ -73,7 +76,7 @@ export function useSheet({ id, query, saved, tables }: {
 
   const isNew = query.name === NEW;
   const draft = drafts[id];
-  const base = partsOf({ ...query, ...sent[query.name] });
+  const base = partsOf({ ...query, ...own(sent, query.name) });
   const now = { ...base, ...draft };
   const { text, params, writes } = now;
   const { query: parsed, mistake } = useMemo(() => read(text, tables), [text, tables]);
@@ -82,7 +85,7 @@ export function useSheet({ id, query, saved, tables }: {
   const ready = parsed && !missing.length ? parsed : null;
 
   // a saved one runs when you open it
-  const sheet = sheets[id];
+  const sheet = own(sheets, id);
   if (!sheet) {
     const runs = ready && !isNew ? [runOf({ text, params }, ready)] : [];
     setSheets({ ...sheets, [id]: { ...EMPTY, runs } });
@@ -115,7 +118,7 @@ export function useSheet({ id, query, saved, tables }: {
     setGoes(saved ? { id: one.name, mood: 'done' } : { id: from, mood: 'error' });
     if (!saved) return false;
     setSent((all) => ({ ...all, [one.name]: partsOf(one) }));
-    dropDraft(from, draft);
+    dropDraft(from, draft, one.name);
     return true;
   };
   useEffect(() => {
@@ -125,12 +128,13 @@ export function useSheet({ id, query, saved, tables }: {
         const draft = drafts[one.name];
         // an agent works with what's saved, so one it uses waits for you
         if (!draft || usedBy.length) continue;
-        const was = partsOf({ ...one, ...sent[one.name] });
+        const was = partsOf({ ...one, ...own(sent, one.name) });
         const next = { ...one, ...was, ...draft };
         if (!read(next.text, tables).query || !(await store(next, one.name))) continue;
-        setSheets(({ [one.name]: sheet, ...rest }) =>
-          sheet ? { ...rest, [one.name]: { ...sheet, before: sheet.before ?? was } } : rest,
-        );
+        setSheets((all) => {
+          const sheet = own(all, one.name);
+          return sheet ? { ...all, [one.name]: { ...sheet, before: sheet.before ?? was } } : all;
+        });
       }
     }, WAIT);
     return () => clearTimeout(timer);

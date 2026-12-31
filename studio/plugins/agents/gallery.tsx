@@ -94,7 +94,7 @@ const State = ({ of }: { of: Agent }) => (
 /** The settings it runs with, while you may be changing others. */
 const live = (a: Agent) => a.inUse ?? a;
 const jobOf = (a: Agent) => about(live(a)) || 'No purpose yet';
-const lately = (a: Agent) => (hasChanges(a) ? "Has changes that aren't in use" : a.lately);
+const lately = (kit: Kit, a: Agent) => (hasChanges(kit, a) ? "Has changes that aren't in use" : a.lately);
 /** Its name, and a link as big as the card or the line it's in. */
 const Name = ({ of: { name } }: { of: Agent }) => (
   <>
@@ -122,7 +122,7 @@ const Cards = ({ agents, kit, pictures }: Shown) => (
           <Facts agent={live(a)} kit={kit} />
         </div>
         <p className="gm">
-          <span>{lately(a)}</span>
+          <span>{lately(kit, a)}</span>
           <span>{a.cost}</span>
         </p>
       </li>
@@ -147,7 +147,7 @@ const Lines = ({ agents, kit, pictures }: Shown) => (
         <State of={a} key="state" />,
         startName(kit, live(a)),
         modelsIn(live(a)),
-        lately(a),
+        lately(kit, a),
         a.cost,
       ],
     }))}

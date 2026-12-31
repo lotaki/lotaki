@@ -339,7 +339,7 @@ look('about says what runs, and makes up no version', 'standard', '/settings/#Ac
   const about = ui.page.locator('.abt');
   await ui.says(about, 'None yet. Lotaki is still in design.');
   await ui.says(about, 'Lotaki Studio');
-  await ui.says(about, 'Agents, Approvals, Runs, Tables, Queries, Functions, Schema, Branches, People, Keys, Jobs, Plugins, Backups, Settings');
+  await ui.says(about, 'Agents, Approvals, Runs, Tables, Queries, Functions, Schema, Branches, People, Keys, Auth, Jobs, Plugins, Backups, Settings');
   await ui.says(about, 'This runs on example data.');
 });
 

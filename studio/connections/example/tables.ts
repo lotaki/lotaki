@@ -45,7 +45,7 @@ function read(place: Place, id: string, day?: string): Moment {
     differs: Object.fromEntries(
       differences.flatMap((d) =>
         d.cells
-          .filter((c) => c.mine !== c.before && !c.field.sealed)
+          .filter((c) => c.mine !== c.before && !c.field.sealed && !c.lost)
           .map((c) => [`${d.id} ${c.field.id}`, c.before]),
       ),
     ),

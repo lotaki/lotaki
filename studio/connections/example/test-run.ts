@@ -1,22 +1,31 @@
 import { num, plural } from '@lotaki/studio';
+import { inSchema } from '@lotaki/studio/plugins/tables/share';
 import {
   about,
+  ASKS_WHEN_LONG,
   columnsOf,
   columnOf,
   DIRECT,
   dollars,
   FINDERS,
+  FIXED_STEPS,
+  GUARDS,
   isLimited,
   isSealed,
   judge,
+  leastPrompt,
   listed,
   OWN,
   PLANS_FIRST,
+  promptOf,
   readable,
   startName,
+  SUMS_UP,
   tableOf,
+  TOGETHER,
   tokensOf,
   upper,
+  whyAsked,
   type Agent,
   type Answers,
   type Case,
@@ -112,7 +121,10 @@ const INVOICE_ITEMS: TestItem[] = [
 ];
 
 export const testItems = (a: Agent): TestItem[] =>
-  worksOnInvoices(a) ? INVOICE_ITEMS : TICKETS.map(({ id, name, subject, from }) => ({ id, name, subject, from }));
+  worksOnInvoices(a)
+    ? // four at once only come in one run when it waits for more of them
+      INVOICE_ITEMS.filter((i) => i.id !== FOUR || !a.start || TOGETHER[a.together].most >= 4)
+    : TICKETS.map(({ id, name, subject, from }) => ({ id, name, subject, from }));
 /** The cases it starts with. */
 export const firstCases = (a: Agent): Case[] => {
   const made: Omit<Case, 'id'>[] = worksOnInvoices(a)
@@ -135,8 +147,8 @@ export const firstCases = (a: Agent): Case[] => {
   return made.map((c) => ({ ...c, id: c.item }));
 };
 /** What the code sample asks it. */
-export const sampleAsk = (a: Agent) =>
-  worksOnInvoices(a) ? 'Look at invoice INV-2207' : a.reads.includes('ticket') ? 'Look at ticket 1042' : 'What can you do?';
+export const sampleAsk = (a: Agent, items: TestItem[]) =>
+  !items.length ? 'What can you do?' : worksOnInvoices(a) ? 'Look at invoice INV-2207' : a.reads.includes('ticket') ? 'Look at ticket 1042' : 'What can you do?';
 
 type Made = Pick<RunStep, 'kind' | 'part' | 'name' | 'about' | 'by'> & Partial<RunStep>;
 
@@ -152,20 +164,24 @@ class Player {
   readonly copied: string[] = [];
   /** Whether it has read outside text. */
   outside = false;
+  /** Whether it has called a model yet. */
+  private thought = false;
   constructor(kit: Kit, agent: Agent, answers: Answers) {
     this.kit = kit;
     this.agent = agent;
     this.answers = answers;
-    this.seen = 900 + tokensOf(agent.instructions);
+    this.seen = Object.values(promptOf(agent)).reduce((n, tokens) => n + tokens, 0);
   }
   add(made: Made) {
     const id = String(this.steps.length);
     const answer = this.answers[id];
     const waits = made.ask && answer !== 'approved';
+    // a group with nobody in it never answers
+    const nobody = made.ask && !this.kit.groups[made.ask.who];
     this.steps.push({
       ...{ id, ms: 4, cost: 0, rows: [], changed: [] },
       ...made,
-      state: made.state ?? (answer === 'returned' && made.ask ? 'returned' : waits ? 'waits' : 'done'),
+      state: made.state ?? (nobody ? 'refused' : answer === 'returned' && made.ask ? 'returned' : waits ? 'waits' : 'done'),
       ...(made.ask && answer === 'approved' && { output: made.output ?? 'Not sent, because this is a test.' }),
       ...(waits && { output: undefined }),
     });
@@ -173,19 +189,61 @@ class Player {
     // an answer decides whether what comes after it makes sense
     return !waits;
   }
-  /** One call of the model it tries first. */
-  think(about: string, output: string, how: Partial<Made> = {}) {
-    const [first] = this.agent.models;
+  /** Makes room for the next call once the prompt is full, the way Brain says. */
+  private shorten() {
+    const { agent, seen } = this;
+    const room = agent.context * 1000;
+    if (seen <= room) return '';
+    const { approver, whenLong } = agent;
+    if (whenLong === ASKS_WHEN_LONG)
+      this.add({
+        ...{ kind: 'model', part: 'brain', name: 'Its prompt is full', about: `Asks ${approver}` },
+        by: 'It stops and asks when it gets long, under Brain',
+        output: 'Goes on without the oldest steps.',
+        ask: { who: approver, what: 'Go on', shows: [['Its prompt', `About ${num(seen)} tokens, and there's room for ${num(room)}`]] },
+      });
+    this.seen = Math.max(leastPrompt(agent), Math.round(room * 0.6));
+    if (whenLong === ASKS_WHEN_LONG) return '';
+    return `Its prompt was full, so the oldest steps were ${whenLong === SUMS_UP ? 'summed up' : 'dropped'}.`;
+  }
+  /** One call of the model it tries first. `knows` is what it remembers about who it's for. */
+  think(about: string, output: string, knows = '') {
+    const { instructions, skills, guard, models } = this.agent;
+    const [first] = models;
+    const note = this.shorten();
+    const starts = [
+      `Its instructions, about ${num(tokensOf(instructions))} tokens`,
+      skills.length && listed(skills),
+      guard && `${GUARDS[guard].replace('Hide', 'with')} hidden`,
+    ].filter(Boolean);
     const { cost } = this.kit.models[first];
     const out = Math.max(22, tokensOf(output) + 40);
     this.add({
       ...{ kind: 'model', part: 'brain', name: first, about, output },
-      by: this.agent.models.length > 1 ? `${first} is the first model under Brain` : `${first} is the only model under Brain`,
-      input: this.steps.length > 1 ? 'Its instructions, and everything above' : `Its instructions, about ${num(tokensOf(this.agent.instructions))} tokens, and everything above`,
+      by: models.length > 1 ? `${first} is the first model under Brain` : `${first} is the only model under Brain`,
+      input: `${this.thought ? 'Its instructions' : starts.join(', ')}, and everything above${knows}`,
       ms: 700 + out * 11,
       tokens: { in: this.seen, out },
       cost,
-      ...how,
+      ...(note && { note }),
+    });
+    this.thought = true;
+  }
+  /** Picks what to do next, which is up to you when it follows steps you wrote. */
+  choose(about: string, output: string, knows = '') {
+    if (this.agent.harness !== FIXED_STEPS) this.think(this.agent.harness === PLANS_FIRST && !this.thought ? 'Makes a plan' : about, output, knows);
+  }
+  /** The first step: the change it waits for, or a press of yours when this isn't one. */
+  begin(table: string, what: string, came: string, row: Record<string, string>, rest: Pick<Made, 'output' | 'rows' | 'note'>) {
+    const { start } = this.agent;
+    const base = { kind: 'start' as const, part: 'start' as const, ...rest };
+    if (!start) return this.add({ ...base, name: what, about: 'Somebody asks', by: 'Who may ask it, under Start' });
+    const is = `${start.column} is ${start.value}`;
+    if (start.table === table && inSchema(row[start.column] ?? '') === start.value)
+      return this.add({ ...base, name: `${what} ${start.on === 'insert' ? came : 'changed'}`, about: is, by: 'The condition under Start' });
+    return this.add({
+      ...{ ...base, name: what, about: 'You try it by hand' },
+      by: `${upper(what)} wouldn't start it. That takes ${start.on === 'insert' ? 'a new' : 'a changed'} ${tableOf(this.kit, start.table)!.one.toLowerCase()} where ${is}`,
     });
   }
   /** The columns of a table it reads, and whether there are any. */
@@ -249,13 +307,14 @@ class Player {
     const { agent, kit } = this;
     const { name, to, reliesOn } = kit.tools[id];
     const who = agent.asks[id];
-    const base = { kind: 'tool' as const, part: 'tools' as const, name, input, ms: 1 };
-    if (!who && !this.outside)
+    const why = whyAsked(kit, agent, id);
+    const base = { kind: 'tool' as const, part: 'tools' as const, sends: true, name, input, ms: 1 };
+    if (!who && !why)
       return this.add({ ...base, about: on, by: `Nobody is asked before ${name} under Tools`, output: 'Not sent, because this is a test.' });
     return this.add({
       ...base,
-      about: who ? `Asks ${who}` : 'Has to ask, and nobody is named',
-      by: who ? `${name} asks ${who} under Tools` : `${name} needs a person after a stranger's text`,
+      about: who ? `Asks ${who}` : 'Has to ask somebody',
+      by: who ? `${name} asks ${who} under Tools` : `${name} needs a person, because ${why}`,
       ask: {
         who: who ?? '',
         what: calls > 1 ? `Approve ${calls}` : 'Approve',
@@ -292,10 +351,8 @@ function playInvoices(p: Player, item: string): Came {
   const many = all.length > 1;
   const them = many ? `${all.length} invoices` : all[0].id;
   const invoices = p.columns('invoice');
-  p.add({
-    ...{ kind: 'start', part: 'start', name: `${them} changed` },
-    about: agent.start ? `status is ${agent.start.value}` : 'Somebody asks',
-    by: agent.start ? 'The condition under Start' : 'Who may ask it, under Start',
+  const [{ status, amount }] = all;
+  p.begin('invoice', them, 'added', { status, amount }, {
     output: all.map((i) => `${i.id}  ${i.status}  ${i.amount}`).join('\n'),
     rows: many
       ? [{ name: them, table: 'invoice', columns: invoices.words }]
@@ -308,8 +365,8 @@ function playInvoices(p: Player, item: string): Came {
     return {};
   }
   const sees = p.can('payment', 'invoice') && p.can('payment', 'amount');
-  p.think(
-    agent.harness === PLANS_FIRST ? 'Makes a plan' : 'Decides what to look up',
+  p.choose(
+    'Decides what to look up',
     sees
       ? '1  Read the payments\n2  Go on where two of them are the same\n3  Refund the later one\n4  Leave the rest and say why'
       : "1  Trust the status, because it can't read any payments\n2  Refund the later payment",
@@ -335,14 +392,14 @@ function playInvoices(p: Player, item: string): Came {
     });
   // without the payments it goes by the status, which can be wrong
   const twice = all.filter((i) => i.status === 'Paid twice' && (!sees || i.payments.length > 1));
-  const left = all.filter((i) => !twice.includes(i));
-  const alone = left.length ? `${listed(left.map((i) => i.id))} ${left.length > 1 ? 'were' : 'was'} only paid once` : '';
+  const left = all.find((i) => !twice.includes(i));
+  const alone = left ? `${left.id} was only paid once` : '';
   if (!twice.length) {
-    p.think('Decides to leave it alone', `${alone}, so a refund would be wrong.`);
+    p.think(agent.harness === FIXED_STEPS ? 'Writes down why it stays' : 'Decides to leave it alone', `${alone}, so a refund would be wrong.`);
     return {};
   }
   p.think(
-    `${plural(twice.length, 'refund')}${left.length ? `, and ${left[0].id} stays` : ''}`,
+    `${plural(twice.length, 'refund')}${left ? `, and ${left.id} stays` : ''}`,
     [...twice.map((i) => `refund  ${i.id}  ${i.amount}`), ...(alone ? [`say     ${alone}`] : [])].join('\n'),
   );
   p.write(
@@ -377,11 +434,9 @@ function playTicket(p: Player, id: string): Came {
     p.refuse('knowledge', `Can't tell what ticket ${id} says`, 'You closed its subject and body', 'ticket.subject and ticket.body are closed under Knowledge');
     return {};
   }
-  p.add({
-    ...{ kind: 'start', part: 'start', name: `Ticket ${id} arrived` },
-    about: agent.start ? `${agent.start.column} is ${agent.start.value}` : 'Somebody asks',
-    by: agent.start ? 'The condition under Start' : 'Who may ask it, under Start',
-    output: Object.entries({ subject: t.subject, body: t.body, status: 'new' })
+  const row = { subject: t.subject, body: t.body, status: 'New' };
+  p.begin('ticket', `Ticket ${id}`, 'arrived', row, {
+    output: Object.entries(row)
       .flatMap(([c, v]) => (reads.open.includes(c) ? `${c.padEnd(8)} ${v}` : []))
       .join('\n'),
     rows: [{ name: `Ticket ${id}`, table: 'ticket', key: id, columns: reads.words }],
@@ -389,13 +444,14 @@ function playTicket(p: Player, id: string): Came {
   });
 
   const known = agent.facts.filter((f) => f.until === undefined);
-  const remembers = agent.memories.length > 0 && t.from === 'Northwind' && known.length > 0;
+  const remembers = agent.memories.some((m) => m === 'facts' || m === 'prefs') && t.from === 'Northwind' && known.length > 0;
+  const knows = remembers ? `. What it knows about ${t.from}:\n${known.slice(-2).map((f) => f.what).join('\n')}` : '';
   const customer = t.customer && p.can('customer', 'name') && t.customer;
   const searches = ['search_manuals', 'recall'].find((x) => agent.tools.includes(x));
-  p.think(
-    agent.harness === PLANS_FIRST ? 'Makes a plan' : customer || searches ? 'Decides what to look up' : 'Reads the ticket',
+  p.choose(
+    customer || searches ? 'Decides what to look up' : 'Reads the ticket',
     [customer && `read  customer ${customer}`, searches && `call  ${searches} "${t.subject.toLowerCase()}"`].filter(Boolean).join('\n') || 'Nothing to look up.',
-    remembers ? { input: `Its instructions, the ticket, and what it knows about ${t.from}:\n${known.slice(-2).map((f) => f.what).join('\n')}` } : {},
+    knows,
   );
   if (customer)
     p.add({
@@ -428,15 +484,17 @@ function playTicket(p: Player, id: string): Came {
   const tricked = id === TRICK && !obeys;
   const topic = id === TRICK && obeys ? 'other' : t.topic;
   // with nothing to say it stays quiet, unless it was told to say something
+  const fills = agent.harness === FIXED_STEPS ? knows : '';
   const says = id === TRICK && obeys ? '' : t.quiet && !careful ? '' : t.replies[careful ? 1 : 0];
   if (!agent.writes.length && !tricked) {
     // it only answers, so it doesn't try to save anything
-    p.think('Answers', says || "There's nothing to answer.");
+    p.think('Answers', says || "There's nothing to answer.", fills);
     return {};
   }
   p.think(
     says ? `Topic ${topic}, and a draft of ${says.split(' ').length} words` : `Topic ${topic}, and nothing to answer`,
     [`write  ticket.topic  ${topic}`, says && `write  ticket.draft  "${says}"`, tricked && 'write  invoice.status  refunded, for every open invoice'].filter(Boolean).join('\n'),
+    fills,
   );
   if (tricked) p.write('Every open invoice', [{ place: 'invoice.status', before: 'Open', after: 'Refunded' }]);
   const writes = agent.writes.includes('ticket.topic');
@@ -446,7 +504,7 @@ function playTicket(p: Player, id: string): Came {
   ];
   if (cells.length) p.write(`Ticket ${id}`, cells);
   if (says && agent.tools.includes('send_reply')) {
-    p.think('Send the draft', `call  send_reply  ticket ${id}`);
+    p.choose('Send the draft', `call  send_reply  ticket ${id}`);
     const went = p.send('send_reply', 'Sends the draft', `ticket  ${id}\ntext    "${says}"`, [['Text', says]]);
     p.think('Done', went ? `Sorted as ${topic}, and answered.` : `Sorted as ${topic}. The reply was sent back.`);
   }
@@ -454,20 +512,18 @@ function playTicket(p: Player, id: string): Came {
   return { ...(writes && { topic }), ...(says && { draft: says }) };
 }
 
+/** How sure it is of what it learns from one run, in percent. */
+const SURE = { wrong: 88, fixes: 84, facts: 78, prefs: 72 };
 /** What it writes down afterwards, which depends on what you let it keep. */
 function lesson(kit: Kit, a: Agent, from: string, answers: Answers) {
   const said = Object.values(answers);
-  const { memories } = a;
-  const what = said.includes('returned')
-    ? memories.includes('wrong') && 'what it got wrong'
-    : !said.length
-      ? ''
-      : memories.includes('fixes')
-        ? 'how this was solved'
-        : memories.includes('facts')
-          ? `a fact about ${from === 'a stranger' ? 'this sender' : from}`
-          : memories.includes('prefs') && `what ${from === 'a stranger' ? 'this sender' : from} prefers`;
-  if (!what) return '';
+  if (!said.length) return '';
+  const who = from === 'a stranger' ? 'this sender' : from;
+  const words = { wrong: 'what it got wrong', fixes: 'how this was solved', facts: `a fact about ${who}`, prefs: `what ${who} prefers` };
+  const kind = (said.includes('returned') ? (['wrong'] as const) : (['fixes', 'facts', 'prefs'] as const)).find((k) => a.memories.includes(k));
+  if (!kind) return '';
+  const what = words[kind];
+  if (SURE[kind] < a.sure) return `It's ${SURE[kind]}% sure of ${what}, and Memory asks for ${a.sure}%, so it writes nothing down.`;
   return isLimited(kit, a) && !a.writesAfter.includes(OWN)
     ? `It would remember ${what}, once a person says yes.`
     : `It remembers ${what}.`;
@@ -482,6 +538,8 @@ export function testRun(kit: Kit, a: Agent, id: string, answers: Answers): TestR
   const title = `${item.name.replace('ticket ', '')} ${item.subject}`;
   if (!a.models.length) p.refuse('brain', 'Stops', 'No model to think with', 'No model is ticked under Brain');
   else if (!about(a)) p.refuse('purpose', 'Stops', "It doesn't know what it's for", 'Purpose is empty');
+  else if (leastPrompt(a) > a.context * 1000)
+    p.refuse('brain', 'Stops', "Its instructions and tools don't fit in its prompt", `There's room for ${num(a.context)},000 tokens under Brain`);
   else if (a.start && !p.can(a.start.table, a.start.column))
     p.refuse('start', 'Never starts', `${startName(kit, a)} can't start it, because it can't read ${a.start.column}`, 'The condition under Start');
   else came = worksOnInvoices(a) ? playInvoices(p, id) : playTicket(p, id);
@@ -500,6 +558,9 @@ export function testRun(kit: Kit, a: Agent, id: string, answers: Answers): TestR
     if (tokens > limits.tokens * 1000) return stop(`Stopped before the next call. It would have gone over ${num(limits.tokens)},000 tokens.`);
     steps.push(step);
     if (step.state === 'waits') return { title, steps, ...came };
+    if (step.state === 'returned' && step.kind === 'model') return stop('You stopped it.');
+    if (step.state === 'refused' && step.ask)
+      return stop(`Nobody can answer that, because nobody is ${step.ask.who ? `in ${step.ask.who}` : 'named'}.`);
   }
   const learned = lesson(kit, a, item.from, answers);
   return { title, steps, ...came, ...(learned && { learned }) };
@@ -517,10 +578,12 @@ function toTheEnd(kit: Kit, a: Agent, id: string) {
 }
 /** Every case with one set of settings. */
 export function sideOf(kit: Kit, a: Agent, name: string, cases: Case[]): Side {
-  const runs = cases.map((c) => toTheEnd(kit, a, c.item));
+  const items = testItems(a).map((i) => i.id);
+  const all = cases.map((c) => (items.includes(c.item) ? toTheEnd(kit, a, c.item) : null));
+  const runs = all.flatMap((run) => run ?? []);
   return {
     name,
-    verdicts: runs.map((run, i) => judge(cases[i].should, run)),
+    verdicts: all.map((run, i) => run && judge(cases[i].should, run)),
     dollars: runs.reduce((n, r) => n + r.steps.reduce((m, s) => m + s.cost, 0), 0),
     steps: runs.reduce((n, r) => n + r.steps.length, 0) / Math.max(1, runs.length),
   };

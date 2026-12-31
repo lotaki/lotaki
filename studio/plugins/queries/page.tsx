@@ -31,7 +31,7 @@ import { useSheet } from './sheet';
 /** The address goes on with the name of a query, or with "new" and maybe a text to begin with. */
 export default function QueriesPage() {
   const list = useAsk('queries', (s) => s.list());
-  return <Answer of={list}>{({ queries, tables }) => <Queries saved={queries} tables={tables} />}</Answer>;
+  return <Answer of={list} shape="page">{({ queries, tables }) => <Queries saved={queries} tables={tables} />}</Answer>;
 }
 
 /** How high the text is, and what the rest needs under it. */
@@ -69,7 +69,6 @@ function Queries({ saved, tables }: { saved: SavedQuery[]; tables: Table[] }) {
   return (
     <Editor
       name="Queries"
-      lead="Save one and it becomes a tool for your agents too."
       add={{ name: 'New query', rest: [NEW] }}
       back="Saved queries"
       list={

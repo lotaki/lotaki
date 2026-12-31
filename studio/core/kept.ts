@@ -51,7 +51,8 @@ export function kept(name: string) {
   return {
     read,
     subscribe,
-    use: () => useSyncExternalStore(subscribe, read),
+    // the first drawing is made without a browser, where nothing is kept
+    use: () => useSyncExternalStore(subscribe, read, () => ''),
     write: (words: string) => keep(name, words),
   };
 }

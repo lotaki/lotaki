@@ -8,11 +8,15 @@ import type { Column, Relation, Table } from '@lotaki/studio/plugins/tables/shar
 /** One change to the schema. You try it in a branch, and it goes along when you merge that. */
 export type SchemaEdit = { table: string } & (
   | { kind: 'add'; field: Column }
-  | { kind: 'drop'; id: string }
-  | { kind: 'seal'; id: string }
-  | { kind: 'unique'; id: string }
+  | { kind: 'drop'; id: string; of?: Column }
+  | { kind: 'seal'; id: string; of?: Column }
+  | { kind: 'unique'; id: string; of?: Column }
   | { kind: 'limit'; id: string }
 );
+/*
+ * `of` is the column a change was made for, when that one was added in a branch. The branch can take it back, and then
+ * another one can get its name, that has nothing to do with this change. The server fills it in.
+ */
 export type PlanStep = {
   edit: SchemaEdit;
   title: string;
@@ -50,17 +54,65 @@ export const hasEdit = (
   id: string,
 ) => edits.some((e) => e.table === table && e.kind === kind && e.id === id);
 export const sameEdit = (a: SchemaEdit, b: SchemaEdit) => JSON.stringify(a) === JSON.stringify(b);
+/** A column without what a change can do to it later, so you can still tell which one it is. */
+export const bare = ({ sealed: _, ...column }: Column): Column => column;
+/** Whether it's the same column. One of them can be personal by now, or in a branch where nothing can change. */
+export const sameColumn = (a: Column, b: Column) => {
+  const [one, other] = [a, b].map((c) => JSON.stringify({ ...bare(c), edit: undefined }));
+  return one === other;
+};
+/** Whether something that was made for a column with this name was made for this one. */
+export const isFor = ({ of }: { of?: Column }, column: Column) => !of || sameColumn(of, column);
+/** The one of these changes that's on a column. */
+export const editOn = (edits: SchemaEdit[], table: string, kind: 'drop' | 'seal' | 'unique', column: Column) =>
+  editsOf(edits, table, kind).find((e) => e.id === column.id && isFor(e, column));
+/** The changes without the ones to a column. A limit is on the whole table. */
+export const withoutColumn = (edits: SchemaEdit[], table: string, column: Column) =>
+  edits.filter((e) => {
+    if (e.table !== table || e.kind === 'limit') return true;
+    return e.kind === 'add' ? !sameColumn(e.field, column) : e.id !== column.id || !isFor(e, column);
+  });
+/**
+ * The changes of a branch without one of them. What it did to a column it added goes along, unless `theirs`, the
+ * other side, has that very column too. One that only has the same name is somebody else's.
+ */
+export const takenBack = (edits: SchemaEdit[], edit: SchemaEdit, theirs: Pick<Table, 'id' | 'columns'>[]) =>
+  edit.kind === 'add' && !theirs.some((t) => t.id === edit.table && t.columns.some((c) => sameColumn(c, edit.field)))
+    ? withoutColumn(edits, edit.table, edit.field)
+    : edits.filter((e) => !sameEdit(e, edit));
 
-/** A table with some changes to the schema. What was dropped is kept in `gone`, for the history of its rows. */
+/** Changes with newer ones after them. Adding a column again is a no to an older change that dropped it. */
+export const withMore = (edits: SchemaEdit[], more: SchemaEdit[]) => [
+  ...edits.filter((e) => e.kind !== 'drop' || !more.some((m) => m.kind === 'add' && m.table === e.table && m.field.id === e.id && isFor(e, m.field))),
+  ...more,
+];
+/** Whether a schema has a change. One to a column that's dropped as well doesn't count. */
+export function isIn(edits: SchemaEdit[], edit: SchemaEdit) {
+  if (!edits.some((e) => sameEdit(e, edit))) return false;
+  if (edit.kind === 'limit' || edit.kind === 'drop') return true;
+  const [id, of] = edit.kind === 'add' ? [edit.field.id, edit.field] : [edit.id, edit.of];
+  return !editsOf(edits, edit.table, 'drop').some((e) => e.id === id && (!of || isFor(e, of)));
+}
+/** The changes that a schema doesn't have yet. One that drops a column goes along with the one that adds it, whatever was dropped before. */
+export function newIn(there: SchemaEdit[], edits: SchemaEdit[]) {
+  const news = edits.filter((e) => !isIn(there, e));
+  return edits.filter((e) => news.includes(e) || !withMore([e], news).includes(e));
+}
+
+/**
+ * A table with some changes to the schema. What was dropped is kept in `gone`, for the history of its rows. The new
+ * columns come first, because one can come back after a change to it was made.
+ */
 export function withEdits<T extends Omit<Table, 'count'>>(table: T, edits: SchemaEdit[]): T {
   let { columns, gone = [] } = table;
+  columns = [...columns, ...editsOf(edits, table.id, 'add').map((e) => e.field)];
   for (const e of edits) {
     if (e.table !== table.id) continue;
-    if (e.kind === 'add') columns = [...columns, e.field];
-    if (e.kind === 'seal') columns = columns.map((c) => (c.id === e.id ? { ...c, sealed: true } : c));
+    const isIt = (c: Column) => e.kind !== 'add' && e.kind !== 'limit' && c.id === e.id && isFor(e, c);
+    if (e.kind === 'seal') columns = columns.map((c) => (isIt(c) ? { ...c, sealed: true } : c));
     if (e.kind === 'drop') {
-      gone = [...gone, ...columns.filter((c) => c.id === e.id)];
-      columns = columns.filter((c) => c.id !== e.id);
+      gone = [...gone, ...columns.filter(isIt)];
+      columns = columns.filter((c) => !isIt(c));
     }
   }
   return { ...table, columns, gone };

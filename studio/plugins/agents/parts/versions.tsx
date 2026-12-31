@@ -14,12 +14,12 @@ import {
   useService,
   useStudio,
 } from '@lotaki/studio/ui';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useCopy } from '../below';
 import { useBuilding } from '../edit';
 import { Choose, Row, Section, Settings } from '../fields';
 import type { PartProps } from '../points';
-import { differences, draftOf, hasChanges, schemaText, stopsOf, type Agent } from '../share';
+import { differences, draftOf, hasChanges, schemaText, type Agent } from '../share';
 import { groupsOf } from './start';
 
 export default function Versions(props: PartProps) {
@@ -45,7 +45,7 @@ function Every({ agent, edit }: PartProps) {
   const act = useAct();
   const { uid, name, version, yours, inUse } = agent;
   const versions = useAsk('agents', (s) => s.versions(uid), [uid]);
-  const isDraft = !version || hasChanges(agent);
+  const isDraft = !version || hasChanges(kit, agent);
   const back = (n: number) =>
     saved(async () => {
       const done = await act(
@@ -108,8 +108,9 @@ function Every({ agent, edit }: PartProps) {
                 <div key={title}>
                   <h4>{title}</h4>
                   <ul className="dfp">
-                    {lines.map(({ sign, text }) => (
-                      <li key={`${sign}${text}`} className={names(sign === '+' ? 'p' : 'm')}>
+                    {lines.map(({ sign, text }, i) => (
+                      // the same line can be in there twice
+                      <li key={`${i} ${text}`} className={names(sign === '+' ? 'p' : 'm')}>
                         <span className="sr">{sign === '+' ? 'New: ' : 'Gone: '}</span>
                         <span aria-hidden="true">{sign} </span>
                         {text}
@@ -141,23 +142,32 @@ function Every({ agent, edit }: PartProps) {
 
 /** What's in the way, and how the draft gets to run. */
 function GoLive({ agent, isDraft, name }: { agent: Agent; isDraft: boolean; name: string }) {
-  const { kit, saved } = useBuilding();
+  const { kit, saved, stops } = useBuilding();
   const service = useService('agents');
   const act = useAct();
   const copy = useCopy();
   const { uid, yours, version } = agent;
   const waiting = useAsk('agents', (s) => s.waiting(uid), [uid]);
-  const stops = stopsOf(kit, agent);
+  const going = useRef(false);
+  /** Two presses are one version. */
+  const use = async () => {
+    if (going.current) return;
+    going.current = true;
+    await saved(() =>
+      act(() => service.use(uid), version ? `${name} uses this from its next run.` : `${name} is running.`),
+    );
+    going.current = false;
+  };
   const waits = waiting.state === 'ready' ? waiting.value.filter((w) => !w.moves).length : 0;
   if (!isDraft)
     return (
-      <aside className="liv" aria-label="Go live">
+      <Scroll className="liv" role="complementary" aria-label="Go live" data-near>
         <h3>Version {version} has everything</h3>
         <p>Change a setting, and you get a draft to try before it goes live.</p>
-      </aside>
+      </Scroll>
     );
   return (
-    <Scroll className="liv" role="complementary" aria-label="Go live">
+    <Scroll className="liv" role="complementary" aria-label="Go live" data-near>
       <h3>{yours ? 'Put it in your code' : version ? 'Use the draft' : 'Turn it on'}</h3>
       <ul>
         {stops.length ? (
@@ -218,14 +228,7 @@ function GoLive({ agent, isDraft, name }: { agent: Agent; isDraft: boolean; name
               type="button"
               className="btn go"
               disabled={stops.length > 0}
-              onClick={() =>
-                saved(() =>
-                  act(
-                    () => service.use(uid),
-                    version ? `${name} uses this from its next run.` : `${name} is running.`,
-                  ),
-                )
-              }
+              onClick={use}
             >
               {version ? 'Use from the next run' : 'Turn it on'}
             </button>

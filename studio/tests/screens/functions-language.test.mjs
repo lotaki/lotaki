@@ -1,6 +1,7 @@
 // The part of DTL that Studio reads and the example runs. Lotaki's own cases say what's right, and the rest
 // is about what you see: mistakes, what could come next, the colours, and what gets saved.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -8,14 +9,17 @@ import { ROOT } from '../lib.mjs';
 // this teaches Node to read Studio's files
 import '../../scripts/read-edition.mjs';
 
-const { BUILT_IN, callFor, FAMILIES, knownWith, read, readCall, reader, signatureOf, suggest } = await import(
+const { BUILT_IN, callOf, callWith, FAMILIES, filled, follow, givenIn, knownWith, leastOf, read, readCall, reader, shapeOf, signatureOf, suggest } = await import(
   '../../plugins/functions/share/index.ts'
 );
-const { checkOf, Later, outcomeOf, RUNS, shown, Stopped, valueOf } = await import('../../connections/example/run-function.ts');
+const { agree, checkOf, Later, resultOf, RUNS, shown, Stopped, valueOf } = await import('../../connections/example/run-function.ts');
 const { exampleConnection } = await import('../../connections/example/index.ts');
 
 const CASES = path.join(ROOT, '../docs/spec/cases/dtl');
 const NOW = Date.UTC(2026, 11, 29, 18);
+const outcomeOf = (...call) => resultOf(...call).outcome;
+/** A long text in DTL: ten of these, and that so many times. */
+const row = (sign, times) => `(range(0, ${times}) | map(x => "${sign.repeat(10)}") | join(""))`;
 const none = knownWith([]);
 const quote = JSON.stringify;
 
@@ -153,11 +157,28 @@ const rows = readFileSync(path.join(ROOT, '../docs/spec/dtl.md'), 'utf8')
 /** What stands between backticks. */
 const code = (cell) => [...cell.matchAll(/(error )?`([^`]*)`/g)].map(([, error = '', text]) => error + text);
 /** Said shorter or more plainly than there, or it's about what Lotaki does and Go doesn't. */
-const REWORDED = 'as_bool dt_add dt_format format_percent hash::md5 hash::sha1 pad_left pad_right random seq sort sort_by start_of stdev to_string variance'.split(' ');
+const REWORDED = {
+  as_bool: 'Whether the value counts as true',
+  dt_add: 'Adds seconds, minutes, hours, days, weeks, months or years',
+  dt_format: 'Replaces YYYY, YY, MM, DD, HH, mm, ss',
+  format_percent: 'Writes a number as a percentage',
+  'hash::md5': 'MD5 digest as lowercase hex',
+  'hash::sha1': 'SHA-1 digest as lowercase hex',
+  pad_left: 'Fills up the start to a length',
+  pad_right: 'Fills up the end to a length',
+  random: 'Random number in [0, 1)',
+  seq: 'Whole numbers from start to end, end left out. Goes down when start is larger. More than 10 million entries is an error',
+  sort: 'Sorts upwards, or downwards with "desc"',
+  sort_by: 'Sorts by a field name or by what a lambda returns for each element, descending when dir is "desc". Stable; nulls last',
+  start_of: 'Start of the minute, hour, day, week, month or year',
+  stdev: 'Standard deviation',
+  to_string: 'Any value as a text',
+  variance: 'Variance',
+};
 test('the reference says what the specification says', () => {
   assert.equal(rows.length, 224);
   const wrong = [];
-  const differ = [];
+  const differ = {};
   for (const [call, also, about, empty, errors, mark] of rows) {
     const [signature] = code(call);
     const fn = BUILT_IN.get(signature.split('(')[0]);
@@ -170,16 +191,28 @@ test('the reference says what the specification says', () => {
     };
     const is = { signature: fn.signature, also: fn.also ?? [], empty: fn.empty ?? [], errors: fn.errors ?? [], mark: fn.mark ?? '' };
     if (quote(is) !== quote(should)) wrong.push(`${fn.name}: ${quote(is)}, not ${quote(should)}`);
-    if (fn.about !== about.replace(/`|\*\*/g, '').replace(/\.$/, '')) differ.push(fn.name);
+    if (fn.about !== about.replace(/`|\*\*/g, '').replace(/\.$/, '')) differ[fn.name] = fn.about;
   }
   assert.deepEqual(wrong, []);
-  assert.deepEqual(differ.sort(), REWORDED);
-  assert.match(BUILT_IN.get('seq').about, /10 million entries is an error/);
+  assert.deepEqual(differ, REWORDED);
 });
+const WARNS = {
+  as_bool: `A text that says false is true, because any text that isn't empty counts as true. Compare with == "true" instead.`,
+  random: "Anyone can guess what comes next, so don't make a secret with it.",
+  format_percent: 'It multiplies by 100 only between -1 and 1. So 0.99 becomes 99.0%, and 1 becomes 1.0%.',
+  pad_left: "A text that's longer gets cut, and keeps its end.",
+  pad_right: "A text that's longer gets cut, and keeps its start.",
+  stdev: 'It takes the list as the whole population, not as a sample of it.',
+  variance: 'It takes the list as the whole population, not as a sample of it.',
+  business_days_between: 'It counts Monday to Friday, and knows no holidays.',
+  dt_add: '31 January plus a month is 3 March, because February has no 31st.',
+  dt_subtract: '31 March minus a month is 3 March, because February has no 31st.',
+  start_of: 'A week starts on Sunday.',
+  'hash::md5': 'Only for matching what an older system made. It protects nothing.',
+  'hash::sha1': 'Only for matching what an older system made. It protects nothing.',
+};
 test('what it warns about is so', () => {
-  const warned = [...BUILT_IN.values()].filter((f) => f.warn).map((f) => f.name).sort();
-  assert.deepEqual(warned, 'as_bool business_days_between dt_add dt_subtract format_percent hash::md5 hash::sha1 pad_left pad_right random start_of stdev variance'.split(' '));
-  assert.match(BUILT_IN.get('random').warn, /can guess what comes next, so don't make a secret with it/);
+  assert.deepEqual(Object.fromEntries([...BUILT_IN.values()].filter((f) => f.warn).map((f) => [f.name, f.warn])), WARNS);
   for (const [call, wanted] of [
     ['as_bool("false")', 'true'],
     ['dt_add("2026-01-31", 1, "month")', 'as_datetime("2026-03-03T00:00:00Z")'],
@@ -212,7 +245,14 @@ test('what the cases leave out', () => {
     ['abs(3) + as_int(5)', '8'],
     ['let small = 1 < 2 in small', 'true'],
     ['as_datetime("2026-03-15T10:30Z") | hour', '10'],
-    [`range(0, 180000) | map(x => "${'0123456789'.repeat(10)}") | join("")`, 'That text is longer than 16 MiB.'],
+    [`let a = ${row('x', 1000)} in range(0, 1700) | map(x => a) | join("")`, 'That text is longer than 16 MiB.'],
+    // spaces go at both ends, and not in the middle
+    ['trim("\\t\\n a  b \u3000")', '"a  b"'],
+    ['trim(" \\n ")', '""'],
+    ['as_float("1_0.") + as_float(".5e1") + as_float("1_2.3_4") + as_float("7")', '34.34'],
+    [`as_float("${'12a'.repeat(200)}")`, `"${'12a'.repeat(200).slice(0, 199)}...${'12a'.repeat(200).slice(-83)}" isn't a number.`],
+    ['as_float("1..2")', '"1..2" isn\'t a number.'],
+    ['as_float("0x1.8p1") + as_float("0x10p0")', '19.0'],
     ['abs(-9223372036854775807 - 1)', '9223372036854775808.0'],
     ['sort_by([{a: 2}, 1, {a: 1}, {}], "a")', '[{a: 1}, {a: 2}, 1, {}]'],
     // not a number, and not a zero either
@@ -269,21 +309,321 @@ test('what goes wrong in Studio itself is no mistake of yours', () => {
   assert.throws(() => readCall(null, none), TypeError);
 });
 
+/** What each call gives, from a program of its own. One that hangs is stopped after a minute, and then this says which. */
+function inTime(calls) {
+  const share = new URL('../../plugins/functions/share/index.ts', import.meta.url).href;
+  const runner = new URL('../../connections/example/run-function.ts', import.meta.url).href;
+  const program = `
+    import '${new URL('../../scripts/read-edition.mjs', import.meta.url).href}';
+    const { knownWith, readCall } = await import('${share}');
+    const { resultOf } = await import('${runner}');
+    const [{ writeSync }, none] = [await import('node:fs'), knownWith([])];
+    for (const call of ${quote(calls)}) {
+      const { value, why } = resultOf(readCall(call, none).value, new Map(), 0).outcome;
+      writeSync(1, JSON.stringify((value ?? why).slice(-60)) + '\\n');
+    }`;
+  const { stdout, stderr, status } = spawnSync(process.execPath, ['--input-type=module', '-e', program], { cwd: ROOT, timeout: 60_000, encoding: 'utf8' });
+  // it broke, and didn't hang
+  assert.ok(!status, stderr);
+  const gave = stdout.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  return calls.map((call, i) => [call, gave[i] ?? 'nothing, in a minute']);
+}
 test('what would hold up the page is stopped', () => {
-  const long = 'let a = "0123456789" in let b = a ++ a ++ a ++ a ++ a ++ a ++ a ++ a in let c = b ++ b ++ b ++ b ++ b ++ b ++ b ++ b in let d = c ++ c ++ c ++ c ++ c ++ c ++ c ++ c in let e = d ++ d ++ d ++ d ++ d ++ d ++ d ++ d in ';
-  const start = performance.now();
-  assert.equal(gives('unique(range(0, 30000)) | len'), '30000');
-  for (const call of [
-    `${long} range(0, 100000) | map(x => upper(e)) | len`,
-    `${long} range(0, 100000) | map(x => e < e) | len`,
+  const long = `let a = ${row('x', 4096)} in`;
+  const stopped = [
+    `${long} range(0, 100000) | map(x => upper(a)) | len`,
+    `${long} range(0, 100000) | map(x => a < a) | len`,
     'let a = range(0, 100000) in range(0, 100000) | map(x => a == a) | len',
     'let a = range(0, 100000) in range(0, 100000) | map(x => sum(a)) | len',
     'let a = range(0, 100000) in range(0, 100000) | map(x => "{a}") | len',
+    // each entry of a list in a text is a step, also when the text is short
+    'let a = range(0, 100) | map(x => 1) in range(0, 12000) | map(x => "{a}") | len',
     'range(0, 600000)',
-  ])
-    assert.match(gives(call), /more than a million steps/, call);
-  // a quiet computer takes one second for all of it, and without the steps it's hours
-  assert.ok(performance.now() - start < 60_000, performance.now() - start);
+    // a short text counts too
+    `let a = ${row('x', 90)} in range(0, 190000) | map(x => upper(a)) | len`,
+  ];
+  for (const [call, gave] of inTime(stopped)) assert.match(gave, /more than a million steps/, call);
+});
+test('ten times the length takes no hundred times as long', () => {
+  const fine = {
+    'unique(range(0, 30000)) | len': '30000',
+    [`trim("x" ++ ${row(' ', 40000)} ++ "x") | len`]: '400002',
+    [`"x" ++ ${row(' ', 40000)} ++ "x" | normalize_space | len`]: '3',
+    [`is_blank(${row(' ', 40000)} ++ "x")`]: 'false',
+    [`as_float(${row('1', 40000)} ++ "x")`]: `${'1'.repeat(42)}x" isn't a number.`,
+    [`as_float("0x" ++ ${row('a', 40000)} ++ "x")`]: `${'a'.repeat(42)}x" isn't a number.`,
+  };
+  assert.deepEqual(Object.fromEntries(inTime(Object.keys(fine))), fine);
+});
+
+test('what each part of a function made of the value', () => {
+  const stepsOf = (text, call) => {
+    const known = knownWith([{ name: 'f', text }]);
+    const { fn } = read(text, known).value;
+    const { steps } = outcomeOf(readCall(call, known).value, new Map([['f', fn]]), NOW, { fn, text });
+    return steps?.map(({ text, name, by, gives }) => [name, text, by, gives]);
+  };
+  const LINES = 'fn f(a: int) -> any:\n  let b = a | (x => x + 1) | abs\n  return [b,\n    "|  |"]';
+  assert.deepEqual(stepsOf(LINES, 'f(1)'), [
+    [undefined, 'a', undefined, '1'],
+    [undefined, '(x => x + 1)', undefined, '2'],
+    ['b', 'abs', 'abs', '2'],
+    [undefined, '[b,\n"|  |"]', undefined, '[2, "|  |"]'],
+  ]);
+  assert.equal(stepsOf(LINES, '1 + 1'), undefined);
+  // the last one counts, and nothing in it is from the one before
+  const HALF = 'fn f(a: int) -> int:\n  a | (x => 10 / x) | floor';
+  assert.deepEqual(stepsOf(HALF, 'f(f(100))').map((s) => s[3]), ['0.0', undefined, undefined]);
+  assert.deepEqual(stepsOf(HALF, 'f(2) + f(5)').map((s) => s[3]), ['5', '2', '2.0']);
+  // the page has room for the beginning
+  const LONG = 'fn f(a: int) -> any:\n  range(0, a) | map(x => "abc") | join("")';
+  const [list, texts, joined] = stepsOf(LONG, 'f(100)').map((s) => s[3]);
+  assert.equal(list, '[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, ...]');
+  assert.ok(texts.endsWith('"abc", ...]'), texts);
+  assert.equal(joined, `"${'abc'.repeat(67).slice(0, 200)}..."`);
+});
+
+test('what a step says about its value', () => {
+  /** Each step without its text, for one that takes `a`. */
+  const said = (body, call = 'f(1)', head = 'fn f(a: any) -> any') => {
+    const text = `${head}:\n  ${body}`;
+    const known = knownWith([{ name: 'f', text }]);
+    const { fn } = read(text, known).value;
+    return outcomeOf(readCall(call, known).value, new Map([['f', fn]]), NOW, { fn, text }).steps.map(({ text: _, ...rest }) => rest);
+  };
+  const TWELVE = '0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11';
+  // both begin the same, and they aren't the same
+  assert.deepEqual(said('range(0, 20) | filter(x => x < 15) | filter(x => x < 15)'), [
+    { gives: `[${TWELVE}, ...]`, long: 20 },
+    { gives: `[${TWELVE}, ...]`, long: 15, by: 'filter' },
+    { gives: `[${TWELVE}, ...]`, long: 15, by: 'filter', stays: true },
+  ]);
+  const long = `"${'x'.repeat(300)}"`;
+  const [all, cut, length] = said('a | truncate(250) | len', `f(${long})`);
+  assert.deepEqual([all.gives === cut.gives, all.long, cut.long, cut.stays, length.gives], [true, 300, 250, undefined, '250']);
+  // a sign that takes two places in the browser is one, and isn't cut in half
+  const [smile] = said('a', `f("${'😀'.repeat(201)}")`);
+  assert.deepEqual(smile, { gives: `"${'😀'.repeat(200)}..."`, long: 201 });
+  assert.deepEqual(said('a | (x => x * 1.0) | (x => [x])', 'f(8)').map((s) => [s.gives, s.stays]), [['8', undefined], ['8.0', undefined], ['[8.0]', undefined]]);
+  assert.deepEqual(said('a | (x => x)', 'f([1.0, {b: null}])')[1], { gives: '[1.0, {b: null}]', stays: true });
+  // it changed, behind what there's room for
+  const kinds = (body, call) => said(body, call).map((s) => (s.stays ? 'stays' : s.further ? 'further' : 'other'));
+  assert.deepEqual(kinds('range(0, 20) | map(x => if x > 13 then x * 1.0 else x) | (x => x)'), ['other', 'further', 'stays']);
+  assert.deepEqual(kinds('[range(0, 20)] | map(x => filter(x, y => y < 15))'), ['other', 'further']);
+  const MOMENTS = `[${'1, '.repeat(12)}as_datetime("2026-12-21T10:00:00Z")]`;
+  assert.deepEqual(kinds(`a | (x => ${MOMENTS.replace('10:00:00Z', '11:00:00+01:00')})`, `f(${MOMENTS})`), ['other', 'further']);
+  assert.deepEqual(kinds(`a | (x => ${MOMENTS})`, `f(${MOMENTS})`), ['other', 'stays']);
+  assert.deepEqual(kinds('a | (x => {b: 8, c: 1})', 'f({b: 8, c: 1})'), ['other', 'stays']);
+  const LETTERS = (last) => `{${[...'abcdefghijklm'].map((k) => `${k}: ${k === 'm' ? last : '1'}`).join(', ')}}`;
+  assert.deepEqual(kinds(`a | (x => ${LETTERS('8.0')})`, `f(${LETTERS('8')})`), ['other', 'further']);
+  assert.deepEqual(kinds('as_float("nan") | (x => x)'), ['other', 'stays']);
+  assert.deepEqual(kinds('a * 1.0 | (x => -x)', 'f(0)'), ['other', 'other']);
+  // too large to compare, so it doesn't say they're the same
+  const eight = `[${Array(8).fill('r').join(', ')}]`;
+  assert.deepEqual(kinds(`let r = range(0, 150000)\n  ${eight} | (x => ${eight})`), ['other', 'other', 'other']);
+  // what's in it is shortened as well, and so is a large object
+  assert.equal(said('[range(0, 20), {b: range(0, 20)}]')[0].gives, `[[${TWELVE}, ...], {b: [${TWELVE}, ...]}]`);
+  const many = (n) => `{${Array.from({ length: n }, (_, i) => `k${String(9999 - i)}: ${i}`).join(', ')}}`;
+  assert.match(said('a', `f(${many(20)})`)[0].gives, /^\{k9980: 19, .*k9991: 8, \.\.\.\}$/);
+  assert.equal(said('a', `f(${many(20)})`)[0].long, 20);
+  assert.match(said('a', `f(${many(1001)})`)[0].gives, /^\{k9999: 0, k9998: 1, .*, \.\.\.\}$/);
+  // once there's enough, it stops
+  const wide = said('a | map(x => a)', `f([${Array(12).fill(long).join(', ')}])`);
+  assert.ok(wide.every(({ gives }) => gives.length < 1300 && gives.endsWith(', ...]')), wide.map((s) => s.gives.length));
+  const key = 'k'.repeat(300);
+  assert.equal(said('a', `f({${key}: 1})`)[0].gives, `{"${'k'.repeat(200)}...": 1}`);
+  // the names count too, so with long ones there's room for fewer
+  const names = Array.from({ length: 12 }, (_, i) => `${'n'.repeat(180)}${i + 10}: 1`).join(', ');
+  const [wordy] = said('a', `f({${names}})`);
+  assert.ok(wordy.gives.length < 1300 && wordy.gives.endsWith(', ...}') && wordy.long === 12, wordy.gives.length);
+  // it says how long it is whenever it's shorter here, and only then
+  assert.deepEqual(said('a', `f("${'😀'.repeat(150)}")`)[0], { gives: `"${'😀'.repeat(150)}"` });
+  assert.deepEqual(said('a', `f("${'😀'.repeat(200)}")`)[0], { gives: `"${'😀'.repeat(200)}"` });
+  assert.deepEqual(said('a', 'f("...")')[0], { gives: '"..."' });
+  // with many steps there's less room for each, and always some
+  const lines = (call) => said('a\n'.repeat(2999).replaceAll('\n', '\n  ') + 'a', call);
+  for (const [value, gives, long] of [
+    [`"${'x'.repeat(100)}"`, `"${'x'.repeat(60)}..."`, 100],
+    [`"${'x'.repeat(60)}"`, `"${'x'.repeat(60)}"`, undefined],
+    // written, a new line takes two
+    [`"${'\\n'.repeat(100)}"`, `"${'\\n'.repeat(30)}..."`, 100],
+    [`{${'k'.repeat(150)}: 1, b: 2}`, `{b: 2, "${'k'.repeat(60)}...": 1}`, undefined],
+    [`{${'k'.repeat(150)}: 1, z: 2}`, `{"${'k'.repeat(60)}...": 1, ...}`, 2],
+  ]) {
+    const all = lines(`f(${value})`);
+    assert.equal(all.length, 3000);
+    assert.deepEqual([all[0].gives, all[0].long, all[2999].gives], [gives, long, gives]);
+  }
+  // a lambda with the name of a function is no function, and anything else with that name takes nothing from it
+  assert.deepEqual(said('let abs = x => x + 1\n  a | abs').map((s) => [s.gives, s.by]), [['a lambda', undefined], ['1', undefined], ['2', undefined]]);
+  assert.deepEqual(said('let abs = 3\n  a | abs').map((s) => s.by), [undefined, undefined, 'abs']);
+  assert.deepEqual(said('let abs = a / 0\n  a | abs').map((s) => s.by), [undefined, undefined, 'abs']);
+  // where it went wrong, and what comes behind that
+  const ends = (body, call) => said(body, call).map((s) => (s.stopped ? 'stopped' : (s.gives ?? 'not there')));
+  assert.deepEqual(ends('a\n  a / 0 | abs\n  a'), ['1', 'stopped', 'not there', 'not there']);
+  assert.deepEqual(ends('a / 0\n  a'), ['stopped', 'not there']);
+  assert.deepEqual(ends('return a\n  a + 1'), ['1', 'not there']);
+  // it went wrong after it, so nothing in it did
+  assert.deepEqual(ends('return a\n  a + 1', 'f(1) / 0'), ['1', 'not there']);
+});
+test('watching the steps takes no answer away, and holds up nothing', () => {
+  const copies = (value, n) => `fn f(a: any) -> any:\n  let b0 = ${value}\n${Array.from({ length: n }, (_, i) => `  let b${i + 1} = b${i} | (x => {c: x})\n`).join('')}  1`;
+  for (const [text, call] of [
+    [copies('[range(0, 150000)]', 8), 'f(1)'],
+    [copies('{a: a, b: a, c: a}', 60), `f(${row('x', 10000)})`],
+    // the names of what's in an object can be long as well
+    [copies(`{${Array.from({ length: 40 }, (_, i) => `"${'x'.repeat(100_000)}${i}": a`).join(', ')}}`, 3), 'f(1)'],
+    // many brackets on many lines, and many lines
+    [`fn f(a: any) -> any:\n  let b0 = a\n${Array.from({ length: 60 }, (_, i) => `  let b${i + 1} = ${'['.repeat(200)}b${i}${']'.repeat(200)}\n`).join('')}  1`, 'f(1)'],
+    [`fn f(a: any) -> any:\n${`  range(0, 12) | map(x => "${'y'.repeat(150)}")\n`.repeat(2000)}  1`, 'f(1)'],
+  ]) {
+    const known = knownWith([{ name: 'f', text }]);
+    const { fn } = read(text, known).value;
+    const start = process.cpuUsage();
+    const { value, steps } = outcomeOf(readCall(call, known).value, new Map([['f', fn]]), NOW, { fn, text });
+    assert.equal(value, '1');
+    const size = steps.reduce((all, { gives }) => all + gives.length, 0);
+    assert.ok(size < 700_000, `${size} letters`);
+    // only its own work counts, so it makes no difference how busy the computer is
+    const took = process.cpuUsage(start).user / 1000;
+    assert.ok(took < 1000, `${took} ms`);
+  }
+});
+
+test('what goes into a call, and the other way round', () => {
+  assert.deepEqual(givenIn('f(1, "a,b", [1, {a: 2}], max(1, 2))', ['f']), ['1', '"a,b"', '[1, {a: 2}]', 'max(1, 2)']);
+  assert.deepEqual(givenIn('f ( ) ', ['f']), []);
+  assert.deepEqual(givenIn('f(1,)', ['f']), ['1']);
+  // a hole stays one, or what's behind it would go in somewhere else
+  assert.deepEqual(givenIn('f(1,,2)', ['f']), ['1', '', '2']);
+  assert.deepEqual(givenIn('json::parse("1")', ['json::parse']), ['"1"']);
+  assert.deepEqual(givenIn('g(1)', ['f', undefined, 'g']), ['1']);
+  for (const other of ['', '1', 'f', 'g(1)', 'f(1) + 1', 'f(1)(2)', '(f)(1)', 'f("a', 'f(', 'f(1', 'f(1))']) assert.equal(givenIn(other, ['f']), undefined, other);
+  const takes = [{ name: 'a' }, { name: 'b', start: '7' }, { name: 'c' }, { name: 'd', canSkip: true }];
+  assert.deepEqual([leastOf(takes), leastOf([]), leastOf(takes.slice(0, 2))], [3, 0, 1]);
+  assert.equal(callWith('f', takes, ['1', '', ' 2 ', '']), 'f(1, 7, 2)');
+  assert.equal(callWith('f', takes, ['', '', '', '4']), 'f(null, 7, null, 4)');
+  assert.equal(callWith('f', takes, []), 'f(null, 7, null)');
+  assert.equal(callWith('f', [], []), 'f()');
+});
+test('a field takes one whole value', () => {
+  const takes = [{ name: 'a' }, { name: 'b', start: '7' }, { name: 'c', canSkip: true }];
+  const made = (...given) => {
+    const { call, wrong } = callOf('f', takes, given);
+    return wrong ? [call, wrong.at, wrong.why] : call;
+  };
+  for (const fine of ['1', '"a, b"', '[1, 2]', '{a: 1}', 'x => x', '(x, y) => x', '> 1', 'a | b', 'if a then 1 else 2', '{- why -} 1', ' 1 '])
+    assert.equal(made(fine, '', '2'), `f(${fine.trim().replace('{- why -} ', '')}, 7, 2)`);
+  // a comment behind it would take the bracket along
+  assert.equal(made('1 -- one', '2 {- two -}', '3 -- three'), 'f(1, 2, 3)');
+  assert.deepEqual(made('1, 2', '', ''), ['f(1, 2)', 0, "a: There's more here than one value."]);
+  assert.deepEqual(made('[1', '2], 3', ''), ['f([1, 2], 3)', 0, "a: There's a ] missing here."]);
+  assert.deepEqual(made('1', '2)', ''), ['f(1, 2))', 1, "b: There's more here than one value."]);
+  assert.deepEqual(made('1', '-- two', '')[2], 'b: A value goes here.');
+  assert.deepEqual(made('"a', '', '')[2], 'a: This text has no quote at its end.');
+});
+test('what one starts with can need another', () => {
+  const shape = shapeOf(['fn f(a: int, b: int = a + 1, c: int = 5, d: any = x => x) -> any:\n  a'], none);
+  assert.deepEqual(shape.takes, [
+    { name: 'a', type: 'int', start: undefined, leans: false },
+    { name: 'b', type: 'int', start: 'a + 1', leans: true },
+    { name: 'c', type: 'int', start: '5', leans: false },
+    { name: 'd', type: 'any', start: 'x => x', leans: false },
+  ]);
+  const made = (...given) => callOf('f', shape.takes, given);
+  // left out at the end, the function works it out
+  assert.deepEqual(made('10', '', '', ''), { call: 'f(10)' });
+  assert.deepEqual(made('10', '3', '9', ''), { call: 'f(10, 3, 9)' });
+  const { wrong } = made('10', '', '9', '');
+  assert.deepEqual(wrong, { at: 1, why: 'Fill in b too. It starts with a + 1, and only the function itself can work that out.' });
+});
+test('what a function looks like while you write it', () => {
+  const NOTE = 'fn note(a: string, b: int = 2, c: bool, d: any) -> any:\n  a';
+  const shape = shapeOf(['fn note(', NOTE, 'fn other() -> int:\n  1'], none);
+  // one that starts with something counts too, when another comes behind it
+  assert.deepEqual([shape.name, shape.call, shape.from, shape.takes.length], ['note', 'note("some text", 2, true, null)', NOTE, 4]);
+  // what it does makes no difference
+  assert.equal(shapeOf(['fn g() -> any:\n  nobody(1)'], none).name, 'g');
+  assert.deepEqual(shapeOf(['fn', ''], none), { name: '', call: '' });
+});
+/** What goes in, with only a name. */
+const named = (names) => names.map((name) => ({ name }));
+/** The values in the fields after each of these, one after another. At first it's the name in capitals. */
+function typed(...all) {
+  let given = filled(undefined, named(all[0]), all[0].map((name) => name.toUpperCase()));
+  for (const names of all.slice(1)) given = follow(given, named(names));
+  return given.now.map((one) => one.value).join();
+}
+test('what you filled in stays in its field', () => {
+  const AB = ['a', 'b'];
+  assert.equal(typed(AB, ['x', 'a', 'b']), ',A,B');
+  assert.equal(typed(AB, ['b', 'a']), 'B,A');
+  // one after the other they only get other names
+  assert.equal(typed(AB, ['b', 'b'], ['b', 'a']), 'A,B');
+  assert.equal(typed(AB, ['a'], AB), 'A,B');
+  assert.equal(typed(AB, [], AB), 'A,B');
+  assert.equal(typed(['a'], AB), 'A,');
+  assert.equal(typed(AB, ['a', 'x']), 'A,B');
+  assert.equal(typed(AB, ['x', 'y']), 'A,B');
+  // a new one with an old name takes nothing away from the one that had it
+  assert.equal(typed(AB, ['c', 'b'], ['c', 'b', 'a']), 'A,B,');
+  // what's in sight goes before what was taken out
+  assert.equal(typed(['a', 'b', 'c'], ['a', 'c'], ['a', 'b']), 'A,C');
+  assert.equal(typed(AB, ['c', 'b'], ['a', 'b'], ['a', 'c']), 'A,B');
+  // two other names, and then the ones it had
+  assert.equal(typed(AB, ['a', 'c'], ['b', 'c']), 'A,B');
+  assert.equal(typed(AB, ['a', 'c'], ['b', 'c'], AB), 'A,B');
+  // some of them move and one gets another name
+  assert.equal(typed(['a', 'b', 'c'], ['c', 'x', 'a']), 'C,B,A');
+  // one that was taken out comes back when you type its name, and not into a longer one
+  assert.equal(typed(AB, ['a'], ['a', 'x'], ['a', 'b']), 'A,B');
+  assert.equal(typed(AB, ['a'], ['a', 'b'], ['a', 'ba']), 'A,');
+  assert.equal(typed(AB, ['a'], ['a', 'b'], ['a', 'ba'], ['a', 'b']), 'A,B');
+  assert.equal(typed(['a', 'b', 'c'], ['a', 'c'], ['a', 'b', 'c'], ['a', 'x', 'c']), 'A,B,C');
+  assert.equal(typed(AB, [], AB, ['a', 'ba']), 'A,');
+  // back with everything, and then nothing is left over for a new one
+  assert.equal(typed(AB, [], AB, ['x', 'b'], ['x', 'b', 'a']), 'A,B,');
+  // of two that had this name, the last one comes back
+  assert.equal(typed(AB, ['b'], ['a'], [], ['a']), 'B');
+  // once you went on with another one, it's there for good
+  assert.equal(typed(['a', 'b', 'c'], ['a', 'c'], ['a', 'b', 'c'], ['x', 'b', 'c'], ['x', 'ba', 'c']), 'A,B,C');
+  assert.equal(typed(['a', 'b', 'c'], ['c'], ['b', 'c'], ['b', 'x'], ['ba', 'x']), 'B,C');
+  const one = filled(follow(filled(undefined, named(AB), ['1', '2']), named(['b'])), named(['b']), ['3']);
+  assert.deepEqual(follow(one, named(AB)).now.map(({ value }) => value), ['1', '3']);
+  assert.deepEqual(filled(undefined, named(AB), ['1']).now, [{ name: 'a', value: '1' }, { name: 'b', value: '' }]);
+});
+test('and also while you type, letter by letter', () => {
+  const NAMES = ['a', 'b', 'an', 'ab', 'id', 'account', 'day', 'days', 'other_days', 'y', 's'];
+  let seed = 7;
+  const upTo = (n) => ((seed = (seed * 48271) % 2147483647), seed % n);
+  for (let run = 0; run < 400; run++) {
+    // what's in the text, with the value that belongs to it
+    let fields = [...new Set([NAMES[upTo(11)], NAMES[upTo(11)], NAMES[upTo(11)]])].map((name, i) => ({ name, value: `${i + 1}` }));
+    let given = filled(undefined, fields, fields.map((f) => f.value));
+    const said = [];
+    const type = (names) => {
+      said.push(names);
+      given = follow(given, named(names));
+    };
+    for (let step = 0; step < 6; step++) {
+      const i = upTo(fields.length);
+      const free = NAMES.filter((name) => !fields.some((f) => f.name === name));
+      const to = free[upTo(free.length)];
+      const at = (name) => fields.map((f, k) => (k === i ? name : f.name));
+      if (upTo(2)) {
+        // another name for one of them, the old one taken out first
+        for (let n = fields[i].name.length - 1; n >= 0; n--) type(at(fields[i].name.slice(0, n)));
+        for (let n = 1; n <= to.length; n++) type(at(to.slice(0, n)));
+        fields = fields.map((f, k) => (k === i ? { ...f, name: to } : f));
+      } else {
+        // a new one in front of it
+        for (let n = 1; n <= to.length; n++) type(at(to.slice(0, n) + fields[i].name));
+        fields = fields.toSpliced(i, 0, { name: to, value: '' });
+        type(fields.map((f) => f.name));
+      }
+      assert.deepEqual(given.now.map((f) => f.value), fields.map((f) => f.value), JSON.stringify(said));
+    }
+  }
 });
 
 test('a test is right when both sides are equal, or written the same', () => {
@@ -295,6 +635,19 @@ test('a test is right when both sides are equal, or written the same', () => {
   assert.equal(check('1', '1 / 0').right, false);
 });
 
+test('one that is too deep to write down says so', () => {
+  const text = `fn f(a: any) -> any:\n  let b0 = a\n${Array.from({ length: 100 }, (_, i) => `  let b${i + 1} = ${'['.repeat(200)}b${i}${']'.repeat(200)}\n`).join('')}  b100`;
+  const known = knownWith([{ name: 'f', text }]);
+  const yours = new Map([['f', read(text, known).value.fn]]);
+  const call = (words) => readCall(words, known).value;
+  assert.deepEqual(outcomeOf(call('f(1)'), yours, NOW), { why: 'This is too deep in itself for this example.', kind: 'stopped' });
+  assert.equal(checkOf(call('f(1)'), call('1'), yours, NOW).right, false);
+});
+test('what was worked out before takes nothing from the next one', () => {
+  // writing one of these down leaves too little to compare them with
+  const long = (last) => resultOf(readCall(`[range(0, 400000), ${last}]`, none).value, new Map(), NOW);
+  assert.equal(agree(long('8'), long('8.0')), true);
+});
 test('one that calls itself for ever is stopped', () => {
   // a lambda only can with the name of a function that comes with DTL
   assert.match(gives('let abs = (n => abs(n + 1)) in abs(1)'), /more than 500 deep/);
@@ -359,7 +712,7 @@ test('names that every object has are names like any other', async () => {
   const text = 'fn constructor(a: toString) -> int:\n  1';
   const { value } = read(text, none);
   assert.equal(value.signature, 'constructor(a: toString) -> int');
-  assert.equal(callFor(value.fn), 'constructor(null)');
+  assert.equal(shapeOf([text], none).call, 'constructor(null)');
   const functions = service();
   await functions.save({ name: '', text, tests: [] });
   assert.equal((await functions.run('constructor(null)')).value, '1');
@@ -377,8 +730,8 @@ test('what a text says about itself', () => {
   assert.equal(value.signature, 'f(a: string, b: int = 1 + 1) -> string');
   assert.equal(signatureOf(reader(text).fn(), text), value.signature);
   assert.equal(value.mark, undefined);
-  assert.equal(callFor(value.fn), 'f("some text")');
-  assert.equal(callFor(read('fn g(a: any, b: datetime) -> any:\n  a', none).value.fn), 'g(null, "2026-12-21")');
+  assert.equal(shapeOf([text], none).call, 'f("some text")');
+  assert.equal(shapeOf(['fn g(a: any, b: datetime) -> any:\n  a'], none).call, 'g(null, "2026-12-21")');
   const clock = { name: 'f', text: f('now()') };
   const calls = { name: 'g', text: 'fn g() -> any:\n  f(1)' };
   const known = knownWith([clock, calls, { name: 'broken', text: 'fn' }]);
@@ -406,6 +759,13 @@ test('what could come next', () => {
     assert.equal(next(quiet).length, 1, quiet);
   assert.ok(next(f('uppe¦')).includes('upper'));
   assert.ok(next(`{- why -}\n${f('uppe¦')}`).includes('upper'));
+  // what looks like a comment and isn't one
+  for (const before of ['let t = "{-a}"', 'let t = 1 -- not {- a comment', 'let t = "\\"{-"', 'let t = "a -- b"', 'let t = "{upper("{-1}")}"', 'let t = "{4} {{b: 1}}"', 'let t = {b: "}"}', '"it goes on', '"and {here', '{- "a -} let t = 1', '{- {- -} -} let t = 1'])
+    assert.ok(next(f(`${before}\n  uppe¦`)).includes('upper'), before);
+  assert.ok(next(f('"a -- b" | uppe¦')).includes('upper'));
+  assert.ok(next(f('"{uppe¦')).includes('upper'));
+  for (const before of ['"{"', '"{1} ', '"\\"', '{b: "', '{- {- -}', '{- "-', '1 --', '"a" -- "'])
+    assert.equal(next(f(`${before} uppe¦`)).length, 1, before);
   assert.equal(next(f('a | ¦')).length, 9);
   const own = 'fn f(subject: string) -> string:\n  let subtle = 1\n  sub¦';
   assert.deepEqual(next(own).slice(0, 3), ['sub', 'subject', 'subtle']);
@@ -423,7 +783,15 @@ test('only what reads back as the same can be kept as a test', async () => {
   const loose = async (call) => (await functions.run(call)).loose;
   for (const call of ['1 + 1', '"\u0001"', '"a\\n\\"\\{"', 'as_float("nan")', '[1.0, {a: null}]', 'now()', 'as_datetime("2026-03-15T10:00:00+05:30")', '""'])
     assert.equal(await loose(call), undefined, call);
-  for (const call of ['-9223372036854775807 - 1', 'x => x', '[x => x]', 'random()', 'range(0, 5000)']) assert.equal(await loose(call), true, call);
+  for (const [why, calls] of Object.entries({
+    other: ['-9223372036854775807 - 1', 'x => x', '[x => x]'],
+    long: ['range(0, 5000)', 'range(0, 700) | map(x => "abc")'],
+    // also when luck would give the same twice
+    random: ['random()', 'random_int(4, 4)', 'random() < 2', 'if true then 1 else random()'],
+  }))
+    for (const call of calls) assert.equal(await loose(call), why, call);
+  const dice = { name: 'dice', text: 'fn dice() -> int:\n  random_int(4, 4)' };
+  assert.equal((await functions.run('dice() + 1', dice)).loose, 'random');
   assert.equal(await loose('1 / 0'), undefined);
 });
 
@@ -465,6 +833,7 @@ test('what it refuses to save', async () => {
   await refused(save('is_overdue', called('is_overdue')), /comes from your code/);
   await refused(save('clean_subject', called('other')), /called clean_subject.*make a new function/);
   await refused(save('', called('upper')), /DTL has a upper already/);
+  for (const name of ['debug', 'Print', 'DEBUG']) await refused(save('', called(name)), new RegExp(`DTL has a ${name} already`));
   await refused(save('', called('new')), /can't be called new/);
   await refused(save('', called('clean_subject')), /already a function called clean_subject/);
   await refused(save('', f('a'), [{ call: 'f(1)', gives: '2' }]), /f\(1\) doesn't give what its test says/);

@@ -32,7 +32,9 @@ export default definePlugin({
         menu: { group: 'Work', icon: 'agents' },
         // the list of all of them is an ordinary page, and the builder is an editor
         fills: ([name]) => !!name && name !== NEW,
+        shape: ([name]) => (name && name !== NEW ? 'form' : 'cards'),
         count: async (open) => (await open('agents').list()).agents.length,
+        makes: true,
         load: () => import('./page'),
       },
     ],

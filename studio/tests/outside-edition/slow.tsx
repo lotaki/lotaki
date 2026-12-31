@@ -3,6 +3,7 @@
 import {
   Answer,
   Go,
+  IconGo,
   useAct,
   useAsk,
   useGoTo,
@@ -30,6 +31,7 @@ export default function Slow() {
       <p id="place">{JSON.stringify([branch, ...rest])}</p>
       <p>
         <Go page="keys">Keys are not in this edition</Go>
+        <IconGo of="keys" label="Keys are not in this edition" page="keys" />
       </p>
       <p>
         <Go page="slow" className="btn" onClick={(e) => e.preventDefault()}>

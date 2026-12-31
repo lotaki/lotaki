@@ -1,11 +1,11 @@
-import { rowAfter, type Row, type Value } from '@lotaki/studio/plugins/tables/share';
+import { rowAfter, type Column, type Row, type Value } from '@lotaki/studio/plugins/tables/share';
 import type { SchemaEdit } from '@lotaki/studio/plugins/schema/share';
 import { BY_RUN, dayAgo, firstHistory, lsnOf, NOW, TODAY, type Base, type Entry } from './rows';
 
 /* The rows are what the log says they are: the first ones, and every change that was written since. */
 
-/** A record from after you came. One that adds a row has the row with it. */
-export type Written = Entry & { table: string; key: string; row?: Row };
+/** A record from after you came. One that adds a row has the row with it, and one in a column that came in a branch has that. */
+export type Written = Entry & { table: string; key: string; row?: Row; of?: Column };
 /** What you read with: the changes on top of the first rows, and up to where those count. */
 export type View = { changes: Written[]; until: number; schema: SchemaEdit[] };
 export type Seen = Pick<View, 'changes' | 'until'>;

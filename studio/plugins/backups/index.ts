@@ -26,6 +26,7 @@ export default definePlugin({
         id: 'backups',
         title: 'Backups',
         menu: { group: 'Running it', icon: 'backups' },
+        lead: 'Pick any moment in the last 7 days.',
         load: () => import('./page'),
       },
     ],

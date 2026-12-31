@@ -6,6 +6,7 @@ import '../../scripts/read-edition.mjs';
 
 const { Refused } = await import('../../core/index.ts');
 const { exampleConnection } = await import('../../connections/example/index.ts');
+const { cantMerge } = await import('../../plugins/branches/share/index.ts');
 
 test('the example server refuses by itself, whatever the screen shows', async () => {
   const connection = exampleConnection();
@@ -120,6 +121,19 @@ test('a row you put back in a branch is no different', async () => {
   assert.deepEqual((await branchCalled(connection, 'back')).difference, []);
 });
 
+test('a query that agents use can not go with a branch', () => {
+  const query = { id: 'query:find', name: 'find', usedBy: ['triage'], clash: false };
+  const branch = { name: 'b', parent: null, difference: [], queries: [query], plan: [], picks: {} };
+  const why = (more = {}) => cantMerge([], { ...branch, ...more });
+  assert.equal(why(), "triage uses find, and this branch deletes it. Take it off that agent's tools first.");
+  // fine when it stays, when nobody uses it, or when what main has wins
+  assert.equal(why({ queries: [{ ...query, mine: {} }] }), '');
+  assert.equal(why({ queries: [{ ...query, usedBy: [] }] }), '');
+  assert.equal(why({ queries: [{ ...query, clash: true }], picks: { 'query:find': 'theirs' } }), '');
+  // and what's on main doesn't change yet
+  assert.equal(why({ parent: 'other' }), '');
+});
+
 test('everything it refuses, it refuses in words', async () => {
   const connection = exampleConnection();
   const of = (service, branch = '', tenant = 'Acme') => connection.open(service, tenant, branch);
@@ -146,15 +160,15 @@ test('everything it refuses, it refuses in words', async () => {
 
   await refuses(() => of('approvals').answer('nothing', true), /doesn't wait for you in Acme any more/);
   await refuses(() => of('runs').judge('r-1', 'Undone'), /no run r-1 in Acme/);
-  await refuses(() => of('jobs').setPaused('nothing', true), /no job called nothing in Acme/);
   await refuses(() => of('backups').restore('Tomorrow', 'everything'), /no backup from Tomorrow/);
   await refuses(() => of('backups', '', 'Initech').restore('Today 14:05', 'everything'), /no backup/);
 
   const branches = of('branches');
   await refuses(() => branches.keep('nothing', 7), /no branch called nothing in Acme/);
   await refuses(() => branches.throwAway('december-refunds'), /december-refunds waits for your answer/);
-  for (const name of ['', 'main', 'new', 'new-pricing'])
+  for (const name of ['main', 'new', 'new-pricing'])
     await refuses(() => branches.make({ name, parent: null, days: null }), /already, or Studio uses that word/);
+  await refuses(() => branches.make({ name: '', parent: null, days: null }), /can't be called “”/);
   await refuses(() => branches.bringBack('new-pricing'), /new-pricing wasn't thrown away/);
   await branches.make({ name: 'kid', parent: 'new-pricing', days: null });
   await refuses(() => branches.throwAway('new-pricing'), /yearly-only was made from it, so it has to go first/);
@@ -265,9 +279,6 @@ test('values that only the example can make', async () => {
   const [{ cells }] = (await branchCalled(connection, 'empty')).difference;
   assert.equal(cells[0].both, 'From main. From the branch.');
 
-  const jobs = connection.open('jobs', 'Acme', '');
-  await jobs.setPaused('sync_crm', true);
-  assert.deepEqual((await jobs.list()).map((j) => j.paused), [false, false, true]);
   const { restore } = connection.open('backups', 'Acme', '');
   assert.match(await restore('Today 14:05', 'everything'), /^A copy as of Today 14:05/);
   assert.match(await restore('Today 14:05', 'tenant'), /^A copy of this tenant as of/);

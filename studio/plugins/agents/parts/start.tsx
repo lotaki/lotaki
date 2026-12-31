@@ -4,7 +4,7 @@ import { Segmented, Toggle, plural } from '@lotaki/studio/ui';
 import { useBuilding, useSheets } from '../edit';
 import { Choose, NumberField, Row, Section } from '../fields';
 import type { PartProps } from '../points';
-import { columnsOf, startsOn, tableOf, TOGETHER, valuesOf, type Kit, type Start } from '../share';
+import { columnsOf, RANGES, startsOn, tableOf, TOGETHER, valuesOf, type Kit, type Start } from '../share';
 
 const ON: Start['on'][] = ['insert', 'update'];
 /** The groups of people, to pick one from. */
@@ -127,7 +127,7 @@ export default function Starts({ agent, edit }: PartProps) {
             <NumberField
               id="start-each"
               unit="runs an hour"
-              range={[1, 1000, 1]}
+              range={RANGES.hourlyEach}
               value={agent.hourlyEach}
               onChange={(hourlyEach) => edit({ hourlyEach })}
             />
@@ -136,7 +136,7 @@ export default function Starts({ agent, edit }: PartProps) {
             <NumberField
               id="start-hourly"
               unit="runs an hour"
-              range={[1, 10000, 1]}
+              range={RANGES.hourly}
               value={agent.hourly}
               onChange={(hourly) => edit({ hourly })}
             />
@@ -157,7 +157,7 @@ export default function Starts({ agent, edit }: PartProps) {
             <NumberField
               id="start-queue"
               unit="runs"
-              range={[1, 100000, 1]}
+              range={RANGES.queue}
               value={agent.queue}
               onChange={(queue) => edit({ queue })}
             />

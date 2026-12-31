@@ -9,7 +9,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
-import { assemble, withNeeds } from './assemble';
+import { appOf, assemble, isAt, withNeeds } from './assemble';
 import { Commands } from './commands';
 import { StudioContext, type StudioState } from './context';
 import { wordsFor } from './data';
@@ -17,8 +17,10 @@ import { Sign, type Mood } from './icon';
 import type { Connection, Edition, Say, Session } from './index';
 import { kept } from './kept';
 import { useMotion } from './motion';
+import { Opening } from './opening';
 import { Rail, useFolded } from './rail';
 import { usePlace, useTyped } from './route';
+import { PageShape } from './shimmer';
 import { Shown } from './shown';
 import { useSize } from './size';
 import { Tips } from './tips';
@@ -79,12 +81,7 @@ export function Studio({ edition }: { edition: Edition }) {
       ) : reached ? (
         <Frame edition={edition} tick={tick} {...reached} />
       ) : (
-        <main className="alone" id="main">
-          <h1>
-            {brand.name}. <span>Connecting</span>
-          </h1>
-          <noscript>Studio needs JavaScript.</noscript>
-        </main>
+        <Opening edition={edition} />
       )}
     </div>
   );
@@ -130,10 +127,14 @@ function Frame({
   const assembled = useMemo(() => assemble(edition, off.split(' ')), [edition, off]);
 
   const all = assembled.items('page');
+  const apps = assembled.items('app');
+  const appWith = (id: string) => apps.find((a) => a.id === appOf(id));
   const may = (right?: string) => !right || [now, session].some((has) => has?.rights?.includes(right));
-  const pages = now ? all.filter((p) => may(p.right)) : [];
+  const pages = now ? all.filter((p) => may(p.right) && may(appWith(p.id)?.right)) : [];
   const home = pages.find((p) => p.id === edition.home) ?? pages[0];
-  const page = place.page ? all.find((p) => p.id === place.page) : home;
+  // the address of an app is its first page that you can open
+  const at = isAt(place.page);
+  const page = place.page ? (pages.find(at) ?? all.find(at)) : home;
   const opened = !!page && pages.includes(page);
 
   // another page gives the window back, and so does one you can't see, because it can't do that itself
@@ -148,6 +149,7 @@ function Frame({
     tenant,
     branch: place.branch,
     page,
+    app: page && appWith(page.id),
     rest: place.rest,
     may,
     pages,
@@ -198,8 +200,17 @@ function Frame({
           You can&apos;t open this in {tenant}. The server decides that, and Studio only shows it.
         </Nothing>
       );
-    if (page) return <Shown item={page} props={{}} onCrash={() => setFilled(undefined)} />;
-    const gone = edition.plugins.find((p) => p.adds?.page?.some((q) => q.id === place.page));
+    if (page)
+      return (
+        <Shown
+          item={page}
+          props={{}}
+          waiting={<PageShape page={page} rest={place.rest} />}
+          onCrash={() => setFilled(undefined)}
+        />
+      );
+    // an app is its pages, and those can be from another plugin than the app
+    const gone = edition.plugins.find((p) => assembled.off.has(p.id) && p.adds?.page?.some(at));
     return gone ? (
       <Nothing name="Turned off.">
         This page is part of {gone.name}. {assembled.off.get(gone.id)}
@@ -221,7 +232,7 @@ function Frame({
   return (
     <StudioContext value={state}>
       <div className={shell}>
-        <Rail {...{ size, slim, open, setOpen }} onFind={() => setFinding(true)} />
+        <Rail {...{ size, slim, open, setOpen, home }} onFind={() => setFinding(true)} />
         <main className="stage" id="main" tabIndex={-1} ref={main}>
           <div className="vw" key={scope}>
             {now && (

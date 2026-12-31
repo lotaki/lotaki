@@ -39,9 +39,30 @@ const SCREENS = [
   'schema/agent/triage',
   'branches',
   'branches/new',
+  'branches/new-pricing',
+  'branches/new-pricing/choose',
+  'branches/new-pricing/rows',
+  'branches/new-pricing/schema',
+  'branches/new-pricing/queries',
   'branches/try-shorter-replies',
   'branches/december-refunds',
   'jobs',
+  'jobs/jobs/sync_crm',
+  'jobs/jobs/clear_drafts',
+  'jobs/jobs/new',
+  'jobs/runs/j-418',
+  'jobs/runs/j-415',
+  'jobs/planned/p-31',
+  'jobs/planned/new',
+  'signing-in/accounts',
+  'signing-in/accounts/jo',
+  'signing-in/invitations/i-2',
+  'signing-in/invitations/new',
+  'signing-in/sessions',
+  'signing-in/ways',
+  'signing-in/connections/google',
+  'signing-in/attempts',
+  'signing-in/helping',
   'backups',
   'keys',
   // on a phone these are screens of their own
@@ -273,7 +294,7 @@ screen('a folded menu after a reload', async ({ open, ok }) => {
   for (const name of ['Widen the menu', 'Fold the menu']) {
     const before = await width();
     await page.reload();
-    await page.locator('h1', { hasText: 'Branches' }).waitFor();
+    await page.locator('h1:not(.wait h1)', { hasText: 'Branches' }).waitFor();
     ok('it changed', (await width()) === before, [before, await width()]);
     await page.getByRole('button', { name }).click();
   }
@@ -312,4 +333,10 @@ screen('one switcher for the tenant and the branch', async ({ open, ok }) => {
   await settle(page);
   ok('you are in it, and it is closed', /new-pricing$/.test(await button.innerText()) && !(await box.evaluate((e) => e.open)));
   ok('the focus is not lost', await page.evaluate(() => document.activeElement !== document.body));
+});
+
+screen('the whole menu in the window of a laptop', async ({ open, ok }) => {
+  const page = await open('jobs', { ...still, viewport: { width: 1440, height: 900 } });
+  const cut = await page.locator('.rail nav').evaluate((e) => e.scrollHeight - e.clientHeight);
+  ok('nothing in it is cut off', cut === 0, cut);
 });
