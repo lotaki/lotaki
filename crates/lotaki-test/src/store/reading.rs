@@ -236,7 +236,7 @@ pub fn promise_12(open: &dyn Fn() -> Arc<dyn Store>) {
     let last = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE, 0xFF];
     // In the order of their bytes.
     let keys: [&[u8]; 6] = [b"a", b"b", &long[1..], b"c", &END[1..], &last];
-    let odd: [&[u8]; 6] = [b"", b"\0", b"aa", &long, &END, &[0xFF; 9]];
+    let odd: [&[u8]; 7] = [b"", b"\0", b"aa", &long, &END, &[0xFF; 9], &[0xFF; 16]];
     let changes = keys.iter().map(|key| put(Table::Row, key, value(1, key)));
     store
         .write(&[transaction(1, &[1], changes.collect())], Save::Disk)
@@ -270,6 +270,21 @@ pub fn promise_12(open: &dyn Fn() -> Arc<dyn Store>) {
                 assert_eq!(found, wanted, "what a scan shows between any bytes");
             }
             inside.reverse();
+        }
+    }
+    // Every other table keeps reserved keys out of `get` and unbounded scans too.
+    let reserved: [&[u8]; 3] = [&END, &[0xFF; 9], &[0xFF; 16]];
+    for table in TABLES.into_iter().filter(|&table| table != Table::Row) {
+        for key in reserved {
+            assert_eq!(
+                view.get(table, key),
+                Ok(None),
+                "what get gives for reserved bytes"
+            );
+        }
+        for backwards in [false, true] {
+            let found = scan(&*view, table, (b"", None), backwards, usize::MAX);
+            assert!(found.is_empty(), "what a scan shows for reserved bytes");
         }
     }
 }

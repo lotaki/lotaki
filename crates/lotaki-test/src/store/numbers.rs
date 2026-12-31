@@ -64,6 +64,12 @@ pub fn promise_15(open: &dyn Fn() -> Arc<dyn Store>) {
     };
     let backwards = |next| Err(StoreError::Backwards { next: Lsn(next) });
 
+    // Before raising anything, 0 is backwards and the limit is too high.
+    skip(0, backwards(1), 1);
+    for high in too_high {
+        skip(high, Err(StoreError::TooHigh), 1);
+    }
+
     // First in an empty store, then after a transaction, and then up to the end.
     for (to, after) in [(5, 6), (20, 21), (LAST, Lsn::LIMIT)] {
         skip(to, Ok(()), to);

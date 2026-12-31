@@ -143,14 +143,14 @@ pub fn promise_20(open: &dyn Fn() -> Arc<dyn Store>) {
     for before in BEFORE {
         let oldest = written.store.trim(Lsn(before)).unwrap();
         let trimmed = Err(StoreError::Trimmed { oldest });
-        for after in 0..12 {
+        for after in (0..12).chain([Lsn::LIMIT, u64::MAX]) {
             let forgotten = |one: &Logged| one.lsn.0 > after && one.lsn < oldest;
             let forgotten = written.all.iter().any(forgotten);
             for tenant in [None, Some(1), Some(2), Some(5)] {
                 let read = written.read(tenant, after);
                 if forgotten {
                     assert_eq!(read, trimmed, "a transaction after {after} is forgotten");
-                } else if read != trimmed || after + 1 >= oldest.0 {
+                } else if read != trimmed || after.saturating_add(1) >= oldest.0 {
                     let fits = written.fits(&read.unwrap(), tenant, after, Lsn(9));
                     assert!(fits, "nothing after {after} is forgotten");
                 }
@@ -184,6 +184,7 @@ pub fn promise_21(open: &dyn Fn() -> Arc<dyn Store>) {
             )
         };
         let was = rest(&*written.store);
+        let flushed_before = written.store.flushed();
         let given = written.store.trim(Lsn(before)).unwrap();
         assert!(given >= oldest, "what trim gives goes down");
         assert!(
@@ -191,7 +192,7 @@ pub fn promise_21(open: &dyn Fn() -> Arc<dyn Store>) {
             "trim forgets more than it was asked to"
         );
         assert!(
-            given.0 <= written.store.flushed().0 + 1,
+            given.0 <= flushed_before.0 + 1,
             "trim forgets what isn't flushed"
         );
         assert_eq!(rest(&*written.store), was, "trim changes something else");
@@ -210,4 +211,29 @@ pub fn promise_21(open: &dyn Fn() -> Arc<dyn Store>) {
             assert!(read.is_err(), "something before {given:?} is still there");
         }
     }
+
+    // Trimming past the last usable LSN must stay within 1..=Lsn::LIMIT.
+    let at_limit = open();
+    let last = Lsn::LIMIT - 1;
+    at_limit.skip_to(Lsn(last)).unwrap();
+    let end = transaction(last, &[1], Vec::new());
+    at_limit
+        .write(std::slice::from_ref(&end), Save::Disk)
+        .unwrap();
+    let given = at_limit.trim(Lsn(u64::MAX)).unwrap();
+    assert!(
+        given >= Lsn(1) && given <= Lsn(Lsn::LIMIT),
+        "what trim gives at the limit"
+    );
+    let read: Vec<_> = at_limit
+        .log(Lsn(given.0 - 1))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let expected = if given.0 <= last {
+        vec![logged(&end)]
+    } else {
+        Vec::new()
+    };
+    assert_eq!(read, expected, "the log after trim at the limit");
 }

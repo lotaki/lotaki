@@ -281,6 +281,14 @@ fn names_once(store: &dyn Store) {
                 put(row, b"c"),
             ],
         ),
+        (
+            "an empty range before its key",
+            vec![range(b"b", b"b"), put(row, b"b")],
+        ),
+        (
+            "a reversed range before an interior key",
+            vec![range(b"c", b"a"), put(row, b"b")],
+        ),
     ];
     for (what, changes) in fine {
         takes(store, what, changes);
@@ -448,10 +456,11 @@ pub fn promise_8(open: &dyn Fn() -> Arc<dyn Store>) {
     }
 
     // The ninth byte of a key is 3 in some, and in one it's the last byte.
+    let shorter = [3; 7];
     let short = [3; 8];
     let ninth = [1, 1, 1, 1, 1, 1, 1, 1, 3];
     let tenth = [3, 3, 3, 3, 3, 3, 3, 3, 2, 3];
-    let keys: [&[u8]; 3] = [&short, &ninth, &tenth];
+    let keys: [&[u8]; 4] = [&shorter, &short, &ninth, &tenth];
     for (table, key) in TABLES
         .into_iter()
         .flat_map(|table| keys.map(|key| (table, key)))
@@ -591,4 +600,20 @@ pub fn promise_10(open: &dyn Fn() -> Arc<dyn Store>) {
         transaction_of(limit, &[], Vec::new()),
     ];
     refuses(store, "two wrong transactions", &group, &replaced);
+
+    // And the same order holds inside the second transaction after a valid first one.
+    let first = transaction_of(2, &[7], Vec::new());
+    for (lsn, mistake) in [
+        (4, StoreError::OutOfOrder { next: Lsn(3) }),
+        (limit, StoreError::TooHigh),
+    ] {
+        let mut second = transaction_of(lsn, &[], vec![put(table, b"")]);
+        second.records = Vec::new();
+        refuses(
+            store,
+            "a second wrong transaction",
+            &[first.clone(), second],
+            &mistake,
+        );
+    }
 }

@@ -208,6 +208,7 @@ pub trait Reader: Send + Sync {
 }
 
 /// The tables while the log is repeated. Each call sees what the ones before it did.
+/// Repeating `put` or `delete` on the same key in one transaction is allowed here.
 pub trait Tables {
     /// Whether this table still needs this transaction. If not, leave it alone, reading included.
     fn needs(&self, table: Table) -> bool;
