@@ -42,7 +42,25 @@ pub enum CoreError {
 
 impl Display for CoreError {
     fn fmt(&self, to: &mut Formatter<'_>) -> fmt::Result {
-        to.write_str("stub")
+        match self {
+            Self::NotFound => to.write_str("not found"),
+            Self::Conflict => to.write_str("write conflict"),
+            Self::StaleSchema => to.write_str("schema version is stale"),
+            Self::PositionInvalid => to.write_str("position is invalid"),
+            Self::TxTooBig { bytes, limit } => {
+                write!(
+                    to,
+                    "transaction size {bytes} bytes exceeds limit of {limit} bytes; use bulk import"
+                )
+            }
+            Self::AlreadyExists => to.write_str("already exists"),
+            Self::InvalidInput(why) => write!(to, "invalid input: {why}"),
+            Self::Home(err) => Display::fmt(err, to),
+            Self::Row(err) => Display::fmt(err, to),
+            Self::Key(err) => Display::fmt(err, to),
+            Self::Store(err) => Display::fmt(err, to),
+            Self::Stopped(why) => write!(to, "stopped: {why}"),
+        }
     }
 }
 
@@ -55,25 +73,29 @@ impl Debug for CoreError {
 impl std::error::Error for CoreError {}
 
 impl From<HomeError> for CoreError {
-    fn from(_err: HomeError) -> Self {
-        Self::Stopped("stub".to_owned())
+    fn from(err: HomeError) -> Self {
+        match err {
+            HomeError::TenantNotFound => Self::NotFound,
+            HomeError::DuplicateTenantName => Self::AlreadyExists,
+            other => Self::Home(other),
+        }
     }
 }
 
 impl From<RowError> for CoreError {
-    fn from(_err: RowError) -> Self {
-        Self::Stopped("stub".to_owned())
+    fn from(err: RowError) -> Self {
+        Self::Row(err)
     }
 }
 
 impl From<KeyError> for CoreError {
-    fn from(_err: KeyError) -> Self {
-        Self::Stopped("stub".to_owned())
+    fn from(err: KeyError) -> Self {
+        Self::Key(err)
     }
 }
 
 impl From<StoreError> for CoreError {
-    fn from(_err: StoreError) -> Self {
-        Self::Stopped("stub".to_owned())
+    fn from(err: StoreError) -> Self {
+        Self::Store(err)
     }
 }

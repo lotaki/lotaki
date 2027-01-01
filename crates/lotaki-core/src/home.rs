@@ -431,8 +431,10 @@ pub fn encode_meta_timelines(entries: &[TimelineEntry], tx_lsn: Lsn) -> Result<V
     Ok(out)
 }
 
-/// Decodes `meta` `2` timelines.
-pub fn decode_meta_timelines(bytes: &[u8], tx_lsn: Lsn) -> Result<Vec<TimelineEntry>, HomeError> {
+pub(crate) fn take_meta_timelines(
+    bytes: &[u8],
+    tx_lsn: Lsn,
+) -> Result<(Vec<TimelineEntry>, usize), HomeError> {
     check_lsn(tx_lsn)?;
     let mut rest = bytes;
     let count = take_count(&mut rest, MIN_TIMELINE_BYTES)?;
@@ -449,8 +451,14 @@ pub fn decode_meta_timelines(bytes: &[u8], tx_lsn: Lsn) -> Result<Vec<TimelineEn
             lane,
         });
     }
-    ensure_home(rest.is_empty(), HomeError::TrailingBytes)?;
     validate_timelines(&entries, tx_lsn)?;
+    Ok((entries, bytes.len().wrapping_sub(rest.len())))
+}
+
+/// Decodes `meta` `2` timelines.
+pub fn decode_meta_timelines(bytes: &[u8], tx_lsn: Lsn) -> Result<Vec<TimelineEntry>, HomeError> {
+    let (entries, consumed) = take_meta_timelines(bytes, tx_lsn)?;
+    ensure_home(consumed == bytes.len(), HomeError::TrailingBytes)?;
     Ok(entries)
 }
 
