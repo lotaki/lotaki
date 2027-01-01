@@ -38,13 +38,18 @@ fn u64_le(b: &[u8], i: usize) -> u64 {
         .map_or(0, u64::from_le_bytes)
 }
 
-#[allow(
-    clippy::cast_possible_truncation,
-    reason = "extracting low and high 64-bit halves of u128 product"
-)]
-fn fold(a: u64, b: u64) -> u64 {
+fn mul64_to128(a: u64, b: u64) -> (u64, u64) {
     let p = u128::from(a).wrapping_mul(u128::from(b));
-    (p as u64) ^ ((p >> 64) as u64)
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "extracting low and high 64-bit halves of u128 product"
+    )]
+    (p as u64, (p >> 64) as u64)
+}
+
+fn fold(a: u64, b: u64) -> u64 {
+    let (lo, hi) = mul64_to128(a, b);
+    lo ^ hi
 }
 
 fn mix(mut h: u64) -> u64 {
@@ -81,7 +86,35 @@ fn stripe(acc: &mut [u64; 8], data: &[u8], di: usize, secret: &[u8], si: usize) 
     }
 }
 
-fn hash_long(data: &[u8], seed: u64) -> u64 {
+fn mix32_b(
+    mut acc: (u64, u64),
+    data: &[u8],
+    i1: usize,
+    i2: usize,
+    s: &[u8],
+    si: usize,
+    seed: u64,
+) -> (u64, u64) {
+    acc.0 = acc.0.wrapping_add(mix16(data, i1, s, si, seed));
+    acc.0 ^= u64_le(data, i2).wrapping_add(u64_le(data, i2.wrapping_add(8)));
+    acc.1 = acc
+        .1
+        .wrapping_add(mix16(data, i2, s, si.wrapping_add(16), seed));
+    acc.1 ^= u64_le(data, i1).wrapping_add(u64_le(data, i1.wrapping_add(8)));
+    acc
+}
+
+fn finish128(acc: (u64, u64), n64: u64, seed: u64) -> u128 {
+    let lo = mix(acc.0.wrapping_add(acc.1));
+    let hi = 0u64.wrapping_sub(mix(acc
+        .0
+        .wrapping_mul(P64_0)
+        .wrapping_add(acc.1.wrapping_mul(P64_3))
+        .wrapping_add(n64.wrapping_sub(seed).wrapping_mul(P64_1))));
+    u128::from(lo) | (u128::from(hi) << 64)
+}
+
+fn long_acc(data: &[u8], seed: u64) -> ([u64; 8], [u8; 192]) {
     let len = data.len();
     let mut secret = SECRET;
     if seed != 0 {
@@ -121,15 +154,32 @@ fn hash_long(data: &[u8], seed: u64) -> u64 {
         }
     }
     stripe(&mut acc, data, len.wrapping_sub(64), &secret, 121);
-    let mut sum = (len as u64).wrapping_mul(P64_0);
+    (acc, secret)
+}
+
+fn merge_accs(acc: &[u64; 8], secret: &[u8; 192], secret_off: usize, start: u64) -> u64 {
+    let mut sum = start;
     for (k, [a0, a1]) in acc.as_chunks::<2>().0.iter().enumerate() {
-        let off = 11_usize.wrapping_add(k.wrapping_mul(16));
+        let off = secret_off.wrapping_add(k.wrapping_mul(16));
         sum = sum.wrapping_add(fold(
-            a0 ^ u64_le(&secret, off),
-            a1 ^ u64_le(&secret, off.wrapping_add(8)),
+            a0 ^ u64_le(secret, off),
+            a1 ^ u64_le(secret, off.wrapping_add(8)),
         ));
     }
     mix(sum)
+}
+
+fn hash_long(data: &[u8], seed: u64) -> u64 {
+    let (acc, secret) = long_acc(data, seed);
+    merge_accs(&acc, &secret, 11, (data.len() as u64).wrapping_mul(P64_0))
+}
+
+fn hash_long128(data: &[u8], seed: u64) -> u128 {
+    let n64 = data.len() as u64;
+    let (acc, secret) = long_acc(data, seed);
+    let lo = merge_accs(&acc, &secret, 11, n64.wrapping_mul(P64_0));
+    let hi = merge_accs(&acc, &secret, 117, !n64.wrapping_mul(P64_1));
+    u128::from(lo) | (u128::from(hi) << 64)
 }
 
 /// Unseeded 64-bit xxh3 digest.
@@ -220,6 +270,102 @@ pub fn hash128(data: &[u8]) -> u128 {
 
 /// Seeded 128-bit xxh3 digest.
 #[must_use]
-pub fn hash128_with_seed(_data: &[u8], _seed: u64) -> u128 {
-    0
+pub fn hash128_with_seed(data: &[u8], mut seed: u64) -> u128 {
+    let n = data.len();
+    let n64 = n as u64;
+    let s = &SECRET;
+    if n == 0 {
+        let lo = mix64(seed ^ u64_le(s, 64) ^ u64_le(s, 72));
+        let hi = mix64(seed ^ u64_le(s, 80) ^ u64_le(s, 88));
+        return u128::from(lo) | (u128::from(hi) << 64);
+    }
+    if n < 4 {
+        let c0 = u32::from(data.first().copied().unwrap_or(0));
+        let cm = u32::from(data.get(n >> 1).copied().unwrap_or(0));
+        let cl = u32::from(data.last().copied().unwrap_or(0));
+        #[allow(clippy::cast_possible_truncation, reason = "n is in 1..=3")]
+        let input_lo = (c0 << 16) | (cm << 24) | cl | ((n as u32) << 8);
+        let input_hi = input_lo.swap_bytes().rotate_left(13);
+        let flip_lo = u64::from(u32_le(s, 0) ^ u32_le(s, 4)).wrapping_add(seed);
+        let flip_hi = u64::from(u32_le(s, 8) ^ u32_le(s, 12)).wrapping_sub(seed);
+        let lo = mix64(u64::from(input_lo) ^ flip_lo);
+        let hi = mix64(u64::from(input_hi) ^ flip_hi);
+        return u128::from(lo) | (u128::from(hi) << 64);
+    }
+    if n < 9 {
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "low 32 bits byte-swapped per xxh3 spec"
+        )]
+        let swapped = u64::from((seed as u32).swap_bytes()) << 32;
+        seed ^= swapped;
+        let input_64 = u64::from(u32_le(data, 0))
+            .wrapping_add(u64::from(u32_le(data, n.wrapping_sub(4))) << 32);
+        let keyed = input_64 ^ (u64_le(s, 16) ^ u64_le(s, 24)).wrapping_add(seed);
+        let (mut lo, mut hi) = mul64_to128(keyed, P64_0.wrapping_add(n64 << 2));
+        hi = hi.wrapping_add(lo << 1);
+        lo ^= hi >> 3;
+        lo = (lo ^ (lo >> 35)).wrapping_mul(MIX_B);
+        lo ^= lo >> 28;
+        hi = mix(hi);
+        return u128::from(lo) | (u128::from(hi) << 64);
+    }
+    if n < 17 {
+        let flip_lo = (u64_le(s, 32) ^ u64_le(s, 40)).wrapping_sub(seed);
+        let flip_hi = (u64_le(s, 48) ^ u64_le(s, 56)).wrapping_add(seed);
+        let input_lo = u64_le(data, 0);
+        let mut input_hi = u64_le(data, n.wrapping_sub(8));
+        let (mut mlo, mut mhi) = mul64_to128(input_lo ^ input_hi ^ flip_lo, P64_0);
+        mlo = mlo.wrapping_add(n64.wrapping_sub(1) << 54);
+        input_hi ^= flip_hi;
+        mhi = mhi.wrapping_add(
+            input_hi.wrapping_add((input_hi & 0xFFFF_FFFF).wrapping_mul(P32_1.wrapping_sub(1))),
+        );
+        mlo ^= mhi.swap_bytes();
+        let (rlo, mut rhi) = mul64_to128(mlo, P64_1);
+        rhi = rhi.wrapping_add(mhi.wrapping_mul(P64_1));
+        let lo = mix(rlo);
+        let hi = mix(rhi);
+        return u128::from(lo) | (u128::from(hi) << 64);
+    }
+    if n < 129 {
+        let mut acc = (n64.wrapping_mul(P64_0), 0);
+        for i in (0..=(n.wrapping_sub(1) >> 5)).rev() {
+            acc = mix32_b(
+                acc,
+                data,
+                i.wrapping_mul(16),
+                n.wrapping_sub(i.wrapping_add(1).wrapping_mul(16)),
+                s,
+                i.wrapping_mul(32),
+                seed,
+            );
+        }
+        return finish128(acc, n64, seed);
+    }
+    if n < 241 {
+        let mut acc = (n64.wrapping_mul(P64_0), 0);
+        for i in 0..4_usize {
+            let p = i.wrapping_mul(32);
+            acc = mix32_b(acc, data, p, p.wrapping_add(16), s, p, seed);
+        }
+        acc.0 = mix(acc.0);
+        acc.1 = mix(acc.1);
+        for i in 4..(n >> 5) {
+            let p = i.wrapping_mul(32);
+            let si = 3_usize.wrapping_add(i.wrapping_sub(4).wrapping_mul(32));
+            acc = mix32_b(acc, data, p, p.wrapping_add(16), s, si, seed);
+        }
+        acc = mix32_b(
+            acc,
+            data,
+            n.wrapping_sub(16),
+            n.wrapping_sub(32),
+            s,
+            103,
+            0u64.wrapping_sub(seed),
+        );
+        return finish128(acc, n64, seed);
+    }
+    hash_long128(data, seed)
 }
