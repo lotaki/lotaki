@@ -6,10 +6,12 @@ mod error;
 pub mod key;
 mod lane;
 pub mod log;
+pub mod lsm_check;
 mod memory;
 mod nfc_tables;
 mod standin;
 mod store;
+pub mod value;
 pub mod xxh3;
 
 pub use disk::{Disk, DiskFile, LaneOptions, OpenMode, OsDisk};

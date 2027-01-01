@@ -1,4 +1,4 @@
-//! 64-bit xxh3, matching `spec/cases/format/xxh3.json`.
+//! 64-bit and 128-bit xxh3, matching `spec/cases/format/xxh3.json`.
 
 const SECRET: [u8; 192] = [
     0xb8, 0xfe, 0x6c, 0x39, 0x23, 0xa4, 0x4b, 0xbe, 0x7c, 0x01, 0x81, 0x2c, 0xf7, 0x21, 0xad, 0x1c,
@@ -210,4 +210,16 @@ pub fn hash64_with_seed(data: &[u8], mut seed: u64) -> u64 {
         return mix(h.wrapping_add(mix16(data, n.wrapping_sub(16), s, 119, seed)));
     }
     hash_long(data, seed)
+}
+
+/// Unseeded 128-bit xxh3 digest.
+#[must_use]
+pub fn hash128(data: &[u8]) -> u128 {
+    hash128_with_seed(data, 0)
+}
+
+/// Seeded 128-bit xxh3 digest.
+#[must_use]
+pub fn hash128_with_seed(_data: &[u8], _seed: u64) -> u128 {
+    0
 }

@@ -409,7 +409,7 @@ pub fn decode_reached(block: &[u8; BLOCK_BYTES]) -> Result<ReachedBlock, StoreEr
 }
 
 #[allow(clippy::cast_possible_truncation, reason = "masked 7b or <0x80")]
-fn encode_varint(out: &mut Vec<u8>, mut v: u64) {
+pub(crate) fn encode_varint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         out.push((v as u8 & 0x7F) | 0x80);
         v >>= 7;
@@ -417,7 +417,7 @@ fn encode_varint(out: &mut Vec<u8>, mut v: u64) {
     out.push(v as u8);
 }
 
-fn decode_varint(mut bytes: &[u8]) -> Result<(u64, &[u8]), StoreError> {
+pub(crate) fn decode_varint(mut bytes: &[u8]) -> Result<(u64, &[u8]), StoreError> {
     let (mut val, mut shift) = (0u64, 0u32);
     loop {
         let (&b, rest) = bytes.split_first().ok_or_else(|| err("truncated varint"))?;
