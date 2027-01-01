@@ -1453,10 +1453,16 @@ fn run_memory_baseline_validates_and_measures() {
     assert!(run.stats.p50_median_ns <= run.stats.p50_max_ns);
     assert!(run.stats.p99_min_ns <= run.stats.p99_median_ns);
     assert!(run.stats.p99_median_ns <= run.stats.p99_max_ns);
-    assert!(run.counters.throughput_ops_per_sec.is_some());
     assert!(run.counters.bytes_written.is_some());
     assert!(run.counters.bytes_read.is_some());
     assert!(run.counters.open_ns.is_some());
+    let ops = run.counters.throughput_ops_per_sec.expect("throughput");
+    assert!(ops > 0);
+    assert!(
+        ops <= 1_000_000_000 / run.stats.p50_min_ns.max(1) + 1,
+        "implausible throughput {ops} for p50_min_ns {}",
+        run.stats.p50_min_ns
+    );
 
     let encoded = encode_run_json(&run).expect("encode memory run");
     assert_eq!(decode_run_json(&encoded), Ok(run));
@@ -1510,7 +1516,11 @@ fn run_lane_reached_pair_validates_and_measures() {
         assert!(side.stats.p99_median_ns <= side.stats.p99_max_ns);
         assert!(side.counters.bytes_written.is_some());
         assert!(side.counters.bytes_read.is_some());
-        assert!(side.counters.disk_bytes.is_some());
+        let disk = side.counters.disk_bytes.expect("disk_bytes");
+        assert!(
+            (64 * 4_096..64 * 1024 * 1024).contains(&disk),
+            "unexpected 64-lane disk_bytes {disk} (expected spare_bytes=0 footprint)"
+        );
         assert!(side.counters.open_ns.is_some());
         assert_eq!(side.counters.thread_count, Some(64));
 
@@ -1827,4 +1837,30 @@ fn run_lane_reached_pair_reports_honest_counter_scope() {
         assert!(side.counters.bytes_written.is_some_and(|v| v > 0));
         assert!(side.counters.bytes_read.is_some_and(|v| v > 0));
     }
+}
+
+#[test]
+fn json_accepts_exact_boundary_values_and_rejects_65538_string() {
+    let mut one_sample = full_valid_run();
+    one_sample.stats = make_stats((10, 20, 30), (100, 200, 300), None, 1);
+    let encoded_one = encode_run_json(&one_sample).expect("encode sample_count == 1");
+    assert_eq!(decode_run_json(&encoded_one), Ok(one_sample));
+
+    let mut max_str_run = full_valid_run();
+    max_str_run.reason = "a".repeat(65_536);
+    let encoded_str = encode_run_json(&max_str_run).expect("encode 65536-byte string");
+    assert_eq!(decode_run_json(&encoded_str), Ok(max_str_run));
+
+    assert_mutated_malformed(
+        "baseline capture",
+        &"a".repeat(65_538),
+        "string 65538 bytes",
+    );
+
+    let max_payload = format!(
+        "{}{CANONICAL_FULL_JSON}",
+        " ".repeat(1_048_576 - CANONICAL_FULL_JSON.len())
+    );
+    assert_eq!(max_payload.len(), 1_048_576);
+    assert_eq!(decode_run_json(&max_payload), Ok(full_valid_run()));
 }
