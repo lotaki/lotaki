@@ -2597,3 +2597,213 @@ fn row_error_display_debug_and_privacy() {
         assert!(!text.contains("deadbeef"), "leaked raw hex: {text}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// 7. Round 1 review (S1, L1) and mutant-killing regressions
+// ---------------------------------------------------------------------------
+
+const ASYMMETRIC_POWERS_OF_TWO: &[(i32, &str, u64)] = &[
+    (-1017, "7.120236347223045e-307", 0x0060_0000_0000_0000),
+    (-1007, "7.291122019556398e-304", 0x0100_0000_0000_0000),
+    (-957, "8.209073602596753e-289", 0x0420_0000_0000_0000),
+    (-921, "5.641232424577593e-278", 0x0660_0000_0000_0000),
+    (-808, "5.858190679279809e-244", 0x0d70_0000_0000_0000),
+    (-791, "7.678447687145631e-239", 0x0e80_0000_0000_0000),
+    (-788, "6.142758149716505e-238", 0x0eb0_0000_0000_0000),
+    (-778, "6.290184345309701e-235", 0x0f50_0000_0000_0000),
+    (-705, "5.940911144672375e-213", 0x13e0_0000_0000_0000),
+    (-695, "6.083493012144512e-210", 0x1480_0000_0000_0000),
+    (-662, "5.225680706521042e-200", 0x1690_0000_0000_0000),
+    (-652, "5.351097043477547e-197", 0x1730_0000_0000_0000),
+    (-549, "5.426657103235053e-166", 0x1da0_0000_0000_0000),
+    (-509, "5.966672584960166e-154", 0x2020_0000_0000_0000),
+    (-496, "4.887898181599368e-150", 0x20f0_0000_0000_0000),
+    (-489, "6.256509672447191e-148", 0x2160_0000_0000_0000),
+    (-383, "5.075883674631299e-116", 0x2800_0000_0000_0000),
+    (-366, "6.653062250012736e-111", 0x2910_0000_0000_0000),
+    (-296, "7.854549544476363e-90", 0x2d70_0000_0000_0000),
+    (-140, "7.174648137343064e-43", 0x3730_0000_0000_0000),
+    (-97, "6.310887241768095e-30", 0x39e0_0000_0000_0000),
+    (-77, "6.617444900424222e-24", 0x3b20_0000_0000_0000),
+    (-44, "5.684341886080802e-14", 0x3d30_0000_0000_0000),
+    (-24, "5.960464477539063e-08", 0x3e70_0000_0000_0000),
+    (89, "6.189700196426902e+26", 0x4580_0000_0000_0000),
+    (122, "5.316911983139664e+36", 0x4790_0000_0000_0000),
+    (132, "5.444517870735016e+39", 0x4830_0000_0000_0000),
+    (172, "5.986310706507379e+51", 0x4ab0_0000_0000_0000),
+    (182, "6.129982163463556e+54", 0x4b50_0000_0000_0000),
+    (275, "6.070840288205404e+82", 0x5120_0000_0000_0000),
+    (305, "6.518515124270356e+91", 0x5300_0000_0000_0000),
+    (345, "7.167183174968974e+103", 0x5580_0000_0000_0000),
+    (378, "6.156563468186638e+113", 0x5790_0000_0000_0000),
+    (398, "6.455624695217272e+119", 0x58d0_0000_0000_0000),
+    (405, "8.263199609878108e+121", 0x5940_0000_0000_0000),
+    (481, "6.243497100631985e+144", 0x5e00_0000_0000_0000),
+    (534, "5.623642243178996e+160", 0x6150_0000_0000_0000),
+    (544, "5.758609657015292e+163", 0x61f0_0000_0000_0000),
+    (554, "5.896816288783659e+166", 0x6290_0000_0000_0000),
+    (574, "6.183260036827614e+172", 0x63d0_0000_0000_0000),
+    (594, "6.483618076376552e+178", 0x6510_0000_0000_0000),
+    (710, "5.386379163185535e+213", 0x6c50_0000_0000_0000),
+    (803, "5.334411546303884e+241", 0x7220_0000_0000_0000),
+    (863, "6.150157786156811e+259", 0x75e0_0000_0000_0000),
+    (896, "5.282945311356653e+269", 0x77f0_0000_0000_0000),
+    (976, "6.386688990511104e+293", 0x7cf0_0000_0000_0000),
+];
+
+#[test]
+fn s1_asymmetric_powers_of_two_encode_and_reject_tag_five() {
+    assert_eq!(ASYMMETRIC_POWERS_OF_TWO.len(), 46);
+    for &(k, text, bits) in ASYMMETRIC_POWERS_OF_TWO {
+        assert_eq!(2.0_f64.powi(k).to_bits(), bits, "expected bits for 2^{k}");
+        let mut want_pos = vec![0x04];
+        want_pos.extend_from_slice(&bits.to_be_bytes());
+        assert_eq!(
+            parse_and_encode_json(text),
+            Ok(want_pos),
+            "2^{k} ({text}) must encode as tag 4 float"
+        );
+        let neg_text = format!("-{text}");
+        let mut want_neg = vec![0x04];
+        want_neg.extend_from_slice(&(bits | (1_u64 << 63)).to_be_bytes());
+        assert_eq!(
+            parse_and_encode_json(&neg_text),
+            Ok(want_neg),
+            "-2^{k} ({neg_text}) must encode as tag 4 float"
+        );
+    }
+
+    // Exact neighbor right below 2^-24 rounds to 0x3e6fffffffffffff, not 2^-24.
+    assert_eq!(
+        parse_and_encode_json("5.960464477539062e-08"),
+        Ok(decode_hex("043e6fffffffffffff"))
+    );
+
+    // All 8 signed powers of two inside decimal bounds must reject tag 5 and JsonValue::Decimal.
+    let in_bounds: &[(i128, u8, &str)] = &[
+        (5_684_341_886_080_802, 29, "051d071431e0fae6d722"),
+        (-5_684_341_886_080_802, 29, "051d07ebce1f051928de"),
+        (5_960_464_477_539_063, 23, "051707152d02c7e14af7"),
+        (-5_960_464_477_539_063, 23, "051707ead2fd381eb509"),
+        (
+            618_970_019_642_690_200_000_000_000,
+            0,
+            "05000c020000000000000e904bf000",
+        ),
+        (
+            -618_970_019_642_690_200_000_000_000,
+            0,
+            "05000cfdfffffffffffff16fb41000",
+        ),
+        (
+            5_316_911_983_139_664_000_000_000_000_000_000_000,
+            0,
+            "050010040000000000001b8f41886072000000",
+        ),
+        (
+            -5_316_911_983_139_664_000_000_000_000_000_000_000,
+            0,
+            "050010fbffffffffffffe470be779f8e000000",
+        ),
+    ];
+    for &(unscaled, scale, hex) in in_bounds {
+        assert_eq!(
+            decode_json(&decode_hex(hex)),
+            Err(RowError::NonCanonical),
+            "decode_json({hex}) must reject tag 5"
+        );
+        assert_eq!(
+            encode_json(&JsonValue::Decimal { unscaled, scale }),
+            Err(RowError::NonCanonical),
+            "encode_json({unscaled}, {scale}) must reject Decimal"
+        );
+    }
+}
+
+#[test]
+fn nfc_json_all_entries_match_unicode_17() {
+    let text_ty = ColumnType::Scalar(ScalarType::Text);
+    let root = RawJsonParser::parse(NFC_JSON);
+    assert_eq!(root.field("unicode").as_str(), "17.0.0");
+
+    for section in ["changes", "pairs", "mixed"] {
+        let rows = root.field(section).as_array();
+        for (idx, row) in rows.iter().enumerate() {
+            let pair = row.as_array();
+            let src = parse_codepoints(pair[0].as_str());
+            let dst = parse_codepoints(pair[1].as_str());
+            assert_eq!(
+                encode_cell(text_ty, &CellValue::Text(src.clone())),
+                Ok(dst.as_bytes().to_vec()),
+                "nfc.json {section}[{idx}] encode src"
+            );
+            let expected_src_decode = if src == dst {
+                Ok(CellValue::Text(dst.clone()))
+            } else {
+                Err(RowError::NotNfc)
+            };
+            assert_eq!(
+                decode_cell(text_ty, src.as_bytes()),
+                expected_src_decode,
+                "nfc.json {section}[{idx}] decode src"
+            );
+            assert_eq!(
+                decode_cell(text_ty, dst.as_bytes()),
+                Ok(CellValue::Text(dst)),
+                "nfc.json {section}[{idx}] decode dst"
+            );
+        }
+    }
+}
+
+#[test]
+fn round_one_mutant_regression_assertions() {
+    assert_eq!(parse_and_encode_json("2e308"), Err(RowError::Overflow));
+
+    let dec1 = parse_and_encode_json("1.0000000000000011").expect("1.0000000000000011");
+    assert_eq!(dec1, decode_hex("0510072386f26fc1000b"));
+    assert_eq!(
+        decode_json(&dec1),
+        Ok(JsonValue::Decimal {
+            unscaled: 10_000_000_000_000_011,
+            scale: 16,
+        })
+    );
+
+    let dec2 = parse_and_encode_json("288230376151714430.0").expect("288230376151714430.0");
+    assert_eq!(dec2, decode_hex("0500080400000000000a7e"));
+    assert_eq!(
+        decode_json(&dec2),
+        Ok(JsonValue::Decimal {
+            unscaled: 288_230_376_151_714_430,
+            scale: 0,
+        })
+    );
+
+    let flt = parse_and_encode_json("288230376151712830.0").expect("288230376151712830.0");
+    assert_eq!(flt, decode_hex("044390000000000011"));
+    assert_json_eq(
+        &decode_json(&flt).expect("decode float"),
+        &JsonValue::Float(2.882_303_761_517_128_3e17),
+        "288230376151712830.0",
+    );
+
+    assert_eq!(decode_json(&[8, 2, 0, 99]), Err(RowError::Truncated));
+
+    let delta0_v9 = encode_row_part(
+        0,
+        &RowPart {
+            version: Some(9),
+            columns: vec![col(2, ColumnFlag::Empty, vec![])],
+        },
+    )
+    .expect("delta0_v9");
+    assert_eq!(
+        merge_row_part(1, &[], &delta0_v9, true),
+        Err(RowError::BadRowVersion)
+    );
+    assert_eq!(
+        merge_row_part(1, &[], &[], true),
+        Err(RowError::BadRowVersion)
+    );
+}
