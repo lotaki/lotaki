@@ -1292,7 +1292,9 @@ fn time_parse_overflow_and_offset_bounds() {
         "-50505469855533200-01-01T00:00:00Z",
         "-50505469855532800-01-01T00:00:00Z",
         "294248-01-01T00:00:00Z",
+        "294248-bad",
         "-290309-01-01T00:00:00Z",
+        "-290309-02-29T00:00:00Z",
         "9223372036854775807-01-01T00:00:00Z",
         "9223372036854775808-02-29T00:00:00Z",
         "-9223372036854775808-02-29T00:00:00Z",
@@ -1480,6 +1482,29 @@ fn zone_supported_names_aliases_version_and_unknowns() {
             must_ok(sample_date.end_of_day(z), gmt_alias).to_string(),
             "2027-01-15T23:59:59.999999Z",
             "{gmt_alias} end_of_day"
+        );
+    }
+
+    for h in 1..=12_u8 {
+        let name = format!("Etc/GMT+{h}");
+        let z = must_ok(Zone::parse(&name), &name);
+        assert_eq!(z.name(), name);
+        let expected = format!("2027-01-16T{:02}:59:59.999999Z", h - 1);
+        assert_eq!(
+            must_ok(sample_date.end_of_day(z), &name).to_string(),
+            expected,
+            "{name} end_of_day"
+        );
+    }
+    for h in 1..=14_u8 {
+        let name = format!("Etc/GMT-{h}");
+        let z = must_ok(Zone::parse(&name), &name);
+        assert_eq!(z.name(), name);
+        let expected = format!("2027-01-15T{:02}:59:59.999999Z", 23 - h);
+        assert_eq!(
+            must_ok(sample_date.end_of_day(z), &name).to_string(),
+            expected,
+            "{name} end_of_day"
         );
     }
 
