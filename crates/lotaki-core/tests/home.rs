@@ -561,6 +561,8 @@ impl Reader for SimpleReader {
 struct OverrideView {
     inner: Arc<dyn View>,
     overrides: Vec<(Table, Vec<u8>, Value)>,
+    get_error: Option<StoreError>,
+    scan_error: Option<StoreError>,
 }
 
 impl View for OverrideView {
@@ -569,6 +571,9 @@ impl View for OverrideView {
     }
 
     fn get(&self, table: Table, key: &[u8]) -> Result<Option<Value>, StoreError> {
+        if let Some(err) = &self.get_error {
+            return Err(err.clone());
+        }
         if let Some((_, _, v)) = self
             .overrides
             .iter()
@@ -587,6 +592,9 @@ impl View for OverrideView {
         backwards: bool,
         each: &mut dyn FnMut(&[u8], &Value) -> ControlFlow<()>,
     ) -> Result<(), StoreError> {
+        if let Some(err) = &self.scan_error {
+            return Err(err.clone());
+        }
         self.inner.scan(table, from, to, backwards, each)
     }
 }
@@ -596,6 +604,9 @@ struct OverrideStore {
     overrides: Vec<(Table, Vec<u8>, Value)>,
     next_override: Option<Lsn>,
     write_error: Mutex<Option<StoreError>>,
+    view_error: Option<StoreError>,
+    get_error: Option<StoreError>,
+    scan_error: Option<StoreError>,
 }
 
 impl OverrideStore {
@@ -606,6 +617,9 @@ impl OverrideStore {
             overrides: vec![(Table::Meta, key, value)],
             next_override: None,
             write_error: Mutex::new(None),
+            view_error: None,
+            get_error: None,
+            scan_error: None,
         })
     }
 
@@ -615,6 +629,9 @@ impl OverrideStore {
             overrides: Vec::new(),
             next_override: Some(next),
             write_error: Mutex::new(None),
+            view_error: None,
+            get_error: None,
+            scan_error: None,
         })
     }
 
@@ -624,6 +641,45 @@ impl OverrideStore {
             overrides: Vec::new(),
             next_override: None,
             write_error: Mutex::new(Some(err)),
+            view_error: None,
+            get_error: None,
+            scan_error: None,
+        })
+    }
+
+    fn with_view_error(inner: Arc<Memory>, err: StoreError) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            overrides: Vec::new(),
+            next_override: None,
+            write_error: Mutex::new(None),
+            view_error: Some(err),
+            get_error: None,
+            scan_error: None,
+        })
+    }
+
+    fn with_get_error(inner: Arc<Memory>, err: StoreError) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            overrides: Vec::new(),
+            next_override: None,
+            write_error: Mutex::new(None),
+            view_error: None,
+            get_error: Some(err),
+            scan_error: None,
+        })
+    }
+
+    fn with_scan_error(inner: Arc<Memory>, err: StoreError) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            overrides: Vec::new(),
+            next_override: None,
+            write_error: Mutex::new(None),
+            view_error: None,
+            get_error: None,
+            scan_error: Some(err),
         })
     }
 }
@@ -637,9 +693,14 @@ impl Store for OverrideStore {
     }
 
     fn view(&self) -> Result<Arc<dyn View>, StoreError> {
+        if let Some(err) = &self.view_error {
+            return Err(err.clone());
+        }
         Ok(Arc::new(OverrideView {
             inner: self.inner.view()?,
             overrides: self.overrides.clone(),
+            get_error: self.get_error.clone(),
+            scan_error: self.scan_error.clone(),
         }))
     }
 
@@ -861,6 +922,7 @@ fn bad_single_col_shapes(valid_payload: &[u8]) -> Vec<Vec<RawColumn>> {
             plain_col(1, valid_payload.to_vec()),
             plain_col(2, Vec::new()),
         ],
+        vec![plain_col(2, valid_payload.to_vec())],
         Vec::new(),
         vec![RawColumn {
             id: 1,
@@ -1389,6 +1451,45 @@ fn meta_timelines_two_entry_and_wire_errors() {
         decode_meta_timelines(&trailing, Lsn(5)),
         Err(HomeError::TrailingBytes)
     );
+
+    // Multi-byte varint exhaustion inside entry 0 leaves entry 1 short at take_u64_le.
+    let mut entry1_short = varint_bytes(2);
+    entry1_short.extend_from_slice(&1_u64.to_le_bytes());
+    entry1_short.extend_from_slice(&varint_bytes(1 << 60));
+    entry1_short.extend_from_slice(&varint_bytes(1 << 60));
+    entry1_short.extend_from_slice(&1_u32.to_le_bytes());
+    assert_eq!(
+        decode_meta_timelines(&entry1_short, Lsn(Lsn::LIMIT - 1)),
+        Err(HomeError::Truncated)
+    );
+
+    // Truncated varint/lane fields after passing MIN_TIMELINE_BYTES = 14.
+    let mut trunc_first = varint_bytes(1);
+    trunc_first.extend_from_slice(&1_u64.to_le_bytes());
+    trunc_first.extend_from_slice(&[0x80; 6]);
+    assert_eq!(
+        decode_meta_timelines(&trunc_first, Lsn(5)),
+        Err(HomeError::Row(RowError::Truncated))
+    );
+
+    let mut trunc_last = varint_bytes(1);
+    trunc_last.extend_from_slice(&1_u64.to_le_bytes());
+    trunc_last.extend_from_slice(&varint_bytes(1));
+    trunc_last.extend_from_slice(&[0x80; 5]);
+    assert_eq!(
+        decode_meta_timelines(&trunc_last, Lsn(5)),
+        Err(HomeError::Row(RowError::Truncated))
+    );
+
+    let mut trunc_lane = varint_bytes(1);
+    trunc_lane.extend_from_slice(&1_u64.to_le_bytes());
+    trunc_lane.extend_from_slice(&varint_bytes(1 << 20));
+    trunc_lane.extend_from_slice(&varint_bytes(0));
+    trunc_lane.extend_from_slice(&[0; 2]);
+    assert_eq!(
+        decode_meta_timelines(&trunc_lane, Lsn(1 << 21)),
+        Err(HomeError::Truncated)
+    );
 }
 
 #[test]
@@ -1442,6 +1543,8 @@ fn meta_tenant_keys_and_erasing_edge_cases() {
         ));
     }
 
+    assert_eq!(decode_meta_tenant_keys(&[0; 15]), Err(HomeError::Truncated));
+    assert_eq!(decode_meta_tenant_keys(&[0; 31]), Err(HomeError::Truncated));
     assert_eq!(decode_meta_tenant_keys(&[0; 47]), Err(HomeError::Truncated));
     let mut forged_m3 = vec![0; 48];
     forged_m3.extend_from_slice(&varint_bytes(u64::MAX));
@@ -1450,6 +1553,41 @@ fn meta_tenant_keys_and_erasing_edge_cases() {
         decode_meta_tenant_keys(&forged_m3),
         Err(HomeError::Truncated)
     );
+
+    // Truncated month varint and key_id after passing MIN_MONTHLY_KEY_BYTES = 17.
+    let mut trunc_month_m3 = vec![0; 48];
+    trunc_month_m3.extend_from_slice(&varint_bytes(2));
+    let max_month = varint_bytes(u64::MAX);
+    let entry0_len = max_month.len() + 16;
+    trunc_month_m3.extend_from_slice(&max_month);
+    trunc_month_m3.extend_from_slice(&[1; 16]);
+    trunc_month_m3.resize(trunc_month_m3.len() + (34 - entry0_len), 0x80);
+    assert_eq!(
+        decode_meta_tenant_keys(&trunc_month_m3),
+        Err(HomeError::Row(RowError::Truncated))
+    );
+
+    let mut trunc_key_id_m3 = vec![0; 48];
+    trunc_key_id_m3.extend_from_slice(&varint_bytes(1));
+    trunc_key_id_m3.extend_from_slice(&varint_bytes(1 << 20));
+    trunc_key_id_m3.extend_from_slice(&[2; 14]);
+    assert_eq!(
+        decode_meta_tenant_keys(&trunc_key_id_m3),
+        Err(HomeError::Truncated)
+    );
+
+    // Well-formed wire bytes with non-ascending months fail validate_monthly_keys.
+    let mut unsorted_m3 = vec![0; 48];
+    unsorted_m3.extend_from_slice(&varint_bytes(2));
+    unsorted_m3.extend_from_slice(&varint_bytes(5));
+    unsorted_m3.extend_from_slice(&[1; 16]);
+    unsorted_m3.extend_from_slice(&varint_bytes(5));
+    unsorted_m3.extend_from_slice(&[2; 16]);
+    assert!(matches!(
+        decode_meta_tenant_keys(&unsorted_m3),
+        Err(HomeError::InvalidMetaKeys(_))
+    ));
+
     let mut trailing_m3 = enc_edge;
     trailing_m3.push(0);
     assert_eq!(
@@ -1598,6 +1736,8 @@ fn allocate_number_rejects_corrupt_ranges_and_bad_lsn() {
             Kind::Ordinary,
             single_col_part_bytes(1, [first_bytes.clone(), vec![0]].concat()),
         ),
+        (Kind::Ordinary, single_col_part_bytes(1, vec![0x80])),
+        (Kind::Ordinary, vec![0x00]),
         (Kind::Ordinary, vec![0xFF, 0xFF]),
     ];
     for cols in bad_single_col_shapes(&first_bytes) {
@@ -2158,7 +2298,7 @@ fn schema_wire_errors_and_preallocation_bounds() {
     forged_idx_cols.extend_from_slice(&[0; 2]);
     assert_eq!(decode_schema(&forged_idx_cols), Err(HomeError::Truncated));
 
-    let mut with_no_idx = with_col;
+    let mut with_no_idx = with_col.clone();
     with_no_idx.push(0);
 
     let mut forged_links = with_no_idx.clone();
@@ -2166,7 +2306,7 @@ fn schema_wire_errors_and_preallocation_bounds() {
     forged_links.extend_from_slice(&[0; 13]);
     assert_eq!(decode_schema(&forged_links), Err(HomeError::Truncated));
 
-    let mut forged_link_cols = with_no_idx;
+    let mut forged_link_cols = with_no_idx.clone();
     forged_link_cols.push(1);
     put_u32_le(1, &mut forged_link_cols);
     put_bytes(b"lk", &mut forged_link_cols);
@@ -2174,6 +2314,31 @@ fn schema_wire_errors_and_preallocation_bounds() {
     forged_link_cols.extend_from_slice(&varint_bytes(u64::MAX));
     forged_link_cols.extend_from_slice(&[0; 2]);
     assert_eq!(decode_schema(&forged_link_cols), Err(HomeError::Truncated));
+
+    // Entry 0 consumes the MIN_INDEX_BYTES/MIN_LINK_BYTES budget, truncating entry 1's number.
+    let mut idx1_short = with_col;
+    idx1_short.push(2);
+    put_u32_le(1, &mut idx1_short);
+    put_bytes(&[b'a'; 14], &mut idx1_short);
+    idx1_short.push(0);
+    idx1_short.push(1);
+    put_u16_le(1, &mut idx1_short);
+    assert_eq!(decode_schema(&idx1_short), Err(HomeError::Truncated));
+
+    let mut link1_short = with_no_idx;
+    link1_short.push(2);
+    put_u32_le(1, &mut link1_short);
+    put_bytes(&[b'l'; 14], &mut link1_short);
+    put_u32_le(USER_TABLE_START, &mut link1_short);
+    link1_short.push(1);
+    put_u16_le(1, &mut link1_short);
+    assert_eq!(decode_schema(&link1_short), Err(HomeError::Truncated));
+
+    // Well-formed wire schema with version 0 fails validate_schema.
+    assert!(matches!(
+        decode_schema(&[0, 0]),
+        Err(HomeError::InvalidSchema(_))
+    ));
 }
 
 #[test]
@@ -2184,8 +2349,12 @@ fn schema_wire_rejects_invalid_tags() {
     put_u32_le(USER_TABLE_START, &mut bad_utf8);
     put_bytes(&[0xFF], &mut bad_utf8);
     bad_utf8.push(0);
+    assert_eq!(decode_schema(&bad_utf8), Err(HomeError::Truncated));
+
+    let mut bad_utf8_padded = bad_utf8;
+    bad_utf8_padded.resize(bad_utf8_padded.len() + 22, 0);
     assert!(matches!(
-        decode_schema(&bad_utf8),
+        decode_schema(&bad_utf8_padded),
         Err(HomeError::InvalidSchema(_))
     ));
 
@@ -2194,8 +2363,12 @@ fn schema_wire_rejects_invalid_tags() {
     put_u32_le(USER_TABLE_START, &mut bad_bool);
     put_bytes(b"t", &mut bad_bool);
     bad_bool.push(2);
+    assert_eq!(decode_schema(&bad_bool), Err(HomeError::Truncated));
+
+    let mut bad_bool_padded = bad_bool;
+    bad_bool_padded.resize(bad_bool_padded.len() + 22, 0);
     assert!(matches!(
-        decode_schema(&bad_bool),
+        decode_schema(&bad_bool_padded),
         Err(HomeError::InvalidSchema(_))
     ));
 
@@ -3372,6 +3545,164 @@ fn home_write_forwards_store_errors_and_limit() {
     );
 }
 
+#[test]
+fn home_tenant_and_schema_reject_corrupt_row_parts_and_payloads() {
+    // Corrupt row part bytes and corrupt inner tenant payload.
+    let mem = Arc::new(Memory::new());
+    let _ = write_raw(&mem, Table::Row, tenant_key(16), Kind::Ordinary, vec![0x00]);
+    let home = home_of(&mem);
+    assert!(matches!(
+        home.get_tenant(16),
+        Err(HomeError::InvalidTenant(_))
+    ));
+    assert!(matches!(
+        home.list_tenants(),
+        Err(HomeError::InvalidTenant(_))
+    ));
+
+    let mem = Arc::new(Memory::new());
+    let _ = write_raw_part(&mem, tenant_key(16), 1, vec![plain_col(1, vec![0xFF])]);
+    let home = home_of(&mem);
+    assert_eq!(
+        home.get_tenant(16),
+        Err(HomeError::Row(RowError::Truncated))
+    );
+    assert_eq!(
+        home.list_tenants(),
+        Err(HomeError::Row(RowError::Truncated))
+    );
+
+    // Well-formed wire tenant with id 0 fails validate_tenant inside decode_tenant.
+    let mut bad_wire_tenant = varint_bytes(0);
+    put_bytes(b"ok", &mut bad_wire_tenant);
+    bad_wire_tenant.extend_from_slice(&[1; 16]);
+    put_u32_le(1, &mut bad_wire_tenant);
+    bad_wire_tenant.extend_from_slice(&[0, 2, 0, 0]);
+    assert!(matches!(
+        decode_tenant(&bad_wire_tenant),
+        Err(HomeError::InvalidTenant(_))
+    ));
+
+    // Invalid tenant passed to put_tenant_changes fails encode_tenant before reading the view.
+    let view = mem.view().expect("view");
+    assert!(matches!(
+        put_tenant_changes(&*view, &sample_tenant(1, "bad"), Expect::Absent, Lsn(1)),
+        Err(HomeError::InvalidTenant(_))
+    ));
+
+    // Corrupt row part bytes and corrupt inner schema payload.
+    let mem = Arc::new(Memory::new());
+    let _ = write_raw(&mem, Table::Row, schema_key(1), Kind::Ordinary, vec![0x00]);
+    let home = home_of(&mem);
+    assert!(matches!(
+        home.current_schema(),
+        Err(HomeError::InvalidSchema(_))
+    ));
+    assert!(matches!(
+        home.schema_version(1),
+        Err(HomeError::InvalidSchema(_))
+    ));
+
+    let mem = Arc::new(Memory::new());
+    let _ = write_raw_part(&mem, schema_key(1), 1, vec![plain_col(1, vec![0xFF])]);
+    let home = home_of(&mem);
+    assert_eq!(
+        home.current_schema(),
+        Err(HomeError::Row(RowError::Truncated))
+    );
+    assert_eq!(
+        home.schema_version(1),
+        Err(HomeError::Row(RowError::Truncated))
+    );
+}
+
+#[test]
+fn home_reads_and_meta_forward_store_and_key_errors() {
+    let mem = Arc::new(Memory::new());
+    // Reserved tenant key u64::MAX fails meta_key inside read_meta.
+    let meta_home = home_of(&mem);
+    assert_eq!(
+        meta_home.meta_last_lsn(u64::MAX),
+        Err(HomeError::Key(KeyError::ReservedTenant))
+    );
+    assert_eq!(
+        meta_home.meta_timelines(u64::MAX),
+        Err(HomeError::Key(KeyError::ReservedTenant))
+    );
+    assert_eq!(
+        meta_home.meta_tenant_keys(u64::MAX),
+        Err(HomeError::Key(KeyError::ReservedTenant))
+    );
+    assert_eq!(
+        meta_home.meta_erasing(u64::MAX),
+        Err(HomeError::Key(KeyError::ReservedTenant))
+    );
+
+    // StoreError propagation from store.view().
+    let store_err = HomeError::Store(StoreError::BadRecords);
+    let view_err_home = Home::new(OverrideStore::with_view_error(
+        Arc::clone(&mem),
+        StoreError::BadRecords,
+    ));
+    assert_eq!(
+        view_err_home.put_tenant(&sample_tenant(16, "acme"), Expect::Absent),
+        Err(store_err.clone())
+    );
+    assert_eq!(
+        view_err_home.allocate_number(NumberKind::Table),
+        Err(store_err.clone())
+    );
+    assert_eq!(
+        view_err_home.put_schema(&minimal_schema(1)),
+        Err(store_err.clone())
+    );
+    assert_eq!(view_err_home.get_tenant(16), Err(store_err.clone()));
+    assert_eq!(view_err_home.list_tenants(), Err(store_err.clone()));
+    assert_eq!(view_err_home.current_schema(), Err(store_err.clone()));
+    assert_eq!(view_err_home.schema_version(1), Err(store_err.clone()));
+    assert_eq!(view_err_home.meta_last_lsn(16), Err(store_err.clone()));
+    assert_eq!(view_err_home.meta_timelines(16), Err(store_err.clone()));
+    assert_eq!(view_err_home.meta_tenant_keys(16), Err(store_err.clone()));
+    assert_eq!(view_err_home.meta_erasing(16), Err(store_err.clone()));
+
+    // StoreError propagation from view.get().
+    let get_err_store = OverrideStore::with_get_error(Arc::clone(&mem), StoreError::BadRecords);
+    let get_err_view = get_err_store.view().expect("view");
+    assert_eq!(
+        put_tenant_changes(
+            &*get_err_view,
+            &sample_tenant(16, "acme"),
+            Expect::Absent,
+            Lsn(1)
+        ),
+        Err(store_err.clone())
+    );
+    assert_eq!(
+        allocate_number_changes(&*get_err_view, NumberKind::Table, Lsn(1)),
+        Err(store_err.clone())
+    );
+    let get_err_home = Home::new(get_err_store);
+    assert_eq!(get_err_home.get_tenant(16), Err(store_err.clone()));
+    assert_eq!(get_err_home.schema_version(1), Err(store_err.clone()));
+    assert_eq!(get_err_home.meta_last_lsn(16), Err(store_err.clone()));
+    assert_eq!(get_err_home.meta_timelines(16), Err(store_err.clone()));
+    assert_eq!(get_err_home.meta_tenant_keys(16), Err(store_err.clone()));
+    assert_eq!(get_err_home.meta_erasing(16), Err(store_err.clone()));
+
+    // StoreError propagation from view.scan().
+    let scan_err_home = Home::new(OverrideStore::with_scan_error(
+        Arc::clone(&mem),
+        StoreError::BadRecords,
+    ));
+    assert_eq!(scan_err_home.list_tenants(), Err(store_err.clone()));
+    assert_eq!(
+        scan_err_home.resolve_tenant_by_name("acme"),
+        Err(store_err.clone())
+    );
+    assert_eq!(scan_err_home.current_schema(), Err(store_err.clone()));
+    assert_eq!(scan_err_home.put_schema(&minimal_schema(1)), Err(store_err));
+}
+
 // ---------------------------------------------------------------------------
 // Real Lane persistence test (uses local SimpleReader + OsDisk in temp dir)
 // ---------------------------------------------------------------------------
@@ -3436,6 +3767,9 @@ fn lane_round_trip_with_change_builders() {
         Save::Disk,
     )
     .expect("write schema");
+    drop(v1);
+    drop(v2);
+    drop(v3);
     lane.close().expect("close lane");
 
     let reopened = Lane::open(&dir, opts, disk, reader).expect("reopen lane");
