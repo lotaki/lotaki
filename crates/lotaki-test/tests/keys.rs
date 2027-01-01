@@ -683,7 +683,7 @@ fn tree_keys_json_vectors_match_and_validate() {
 // Unicode 17.0.0 NFC tests
 // ---------------------------------------------------------------------------
 
-// covers: `é` typed two different ways
+// covers: é typed two different ways
 #[test]
 fn nfc_vectors_and_e_acute_equivalence() {
     let decomposed = "e\u{0301}";
