@@ -1,0 +1,353 @@
+//! Integration tests for `check_rust_access_lotaki` closed allowlist rules.
+
+use lotaki_schema::{SchemaError, check_rust_access_lotaki};
+
+#[track_caller]
+fn assert_ok(source: &str, label: &str) {
+    let res = check_rust_access_lotaki(source);
+    assert!(
+        res.is_ok(),
+        "{label}: expected Ok, got {res:?}\nsource:\n{source}"
+    );
+}
+
+#[track_caller]
+fn assert_drift(source: &str, label: &str) -> (u32, u32) {
+    match check_rust_access_lotaki(source) {
+        Err(SchemaError::AccessRuleDrift { line, column, .. }) => {
+            assert!(line >= 1, "{label}: expected 1-based line, got {line}");
+            assert!(
+                column >= 1,
+                "{label}: expected 1-based column, got {column}"
+            );
+            (line, column)
+        }
+        other => panic!("{label}: expected AccessRuleDrift, got {other:?}\nsource:\n{source}"),
+    }
+}
+
+#[test]
+fn accepts_empty_and_comment_only_files() {
+    assert_ok("", "empty file");
+    assert_ok("   \n\t\n  \n", "whitespace only");
+    assert_ok(
+        "// only comments\n// choice status { open, done }\n// email: string\n",
+        "comments only",
+    );
+}
+
+#[test]
+fn accepts_all_twelve_table_rule_forms_in_table_and_shared_table() {
+    let rules = [
+        "belongs to site",
+        "belongs to folder as parent, team as owner",
+        "share owner > editor > viewer with person, team, service, link",
+        "viewer also from parent",
+        "editor also from parent as viewer",
+        "owner can hand on",
+        "allow read when can(read)",
+        "allow read, insert when member",
+        "allow update of status, note when can(\"payment.approve\")",
+        "allow update when editor",
+        "require purpose == \"treatment\" except support, services",
+        "require set status \"paid\" when amount > 100",
+        "require set status \"paid\" approved by 2 with \"payment.approve\" within 7 days when amount > 10000 except services",
+        "require set status approved by 1 with \"a.b\" when x == 1",
+        "limit 200 different patient per person per day except services",
+        "limit 50 different patient via p per login per hour",
+        "limit one side of competitor_group for 365 days except support",
+        "limit one side of competitor_group",
+        "level secret",
+        "level from clearance",
+        "salary level secret",
+        "label medical, legal",
+        "label from tags",
+        "notes label medical, legal",
+        "show card_number as last(4) unless can(\"customer.card\")",
+        "show email as domain when guest",
+        "show dob as year unless support",
+        "show name as first(2) unless member",
+        "show salary as hidden when not can(read)",
+        "region opens with \"customer.move\"",
+        "amount opens freely",
+        "status opens with asset.approve",
+        "never limit",
+    ];
+
+    for kind in ["table", "shared table"] {
+        for rule in rules {
+            let src = format!("{kind} item {{\n  {rule}\n}}\n");
+            assert_ok(&src, &format!("{kind}: {rule}"));
+        }
+        let combined = format!("{kind} item {{\n  {}\n}}\n", rules.join("\n  "));
+        assert_ok(&combined, &format!("{kind}: all rules combined"));
+    }
+}
+
+#[test]
+fn accepts_full_spec_access_example_with_rules_may_use() {
+    let example = r#"
+levels public < internal < secret
+labels medical, legal
+never together "payment.enter", "payment.approve"
+rules may use normalize, score
+
+table folder {
+  belongs to folder as parent
+  share owner > editor > viewer with person, team, link
+  viewer also from parent
+  editor also from parent
+  owner  also from parent
+
+  allow read    when can(read) or viewer
+  allow insert  when can(insert) or editor
+  allow update  when can(update) or editor
+  allow delete  when owner
+}
+
+table patient_note {
+  belongs to patient
+  level secret
+  label medical
+
+  allow read   when can(read)
+  allow insert when can(insert)
+
+  require purpose == "treatment" or (has patient.consent where it.kind == purpose)
+  require login.second_factor within 15 minutes   except services
+  limit 200 different patient per person per day  except services
+}
+
+table payment {
+  allow read, insert when can(insert)
+  allow update of status when can("payment.approve") or can(insert)
+
+  require set status "paid" approved by 2 with "payment.approve" within 7 days
+          when amount > 10000 or sum(amount, same supplier, by paid_at, 7 days where status == "paid") > 10000
+}
+
+table customer {
+  allow read when can(read)
+  show card_number as last(4) unless can("customer.card")
+  limit one side of competitor_group for 365 days
+  region opens with "customer.move"
+}
+
+role clerk   { payment.insert, customer.read }
+role lead    includes clerk {
+  "payment.approve"
+  may give clerk, membership of night_shift
+}
+role doctor  { patient_note.read; cleared to secret; cleared for medical }
+role on_call includes doctor { emergency for 60 minutes past limits }
+never lent "payment.approve"
+fact shift string
+
+total salary_by_department from employee by department counting person at least 10 {
+  people  = count()
+  average = avg(salary)
+}
+"#;
+    assert_ok(example, "full spec/access.md example");
+}
+
+#[test]
+fn accepts_semicolons_single_line_blocks_and_continuations() {
+    assert_ok(
+        "role doctor { patient_note.read; cleared to secret; cleared for medical; }",
+        "semicolons in role block",
+    );
+    assert_ok(
+        "table asset { allow read when can(read); allow insert when member }",
+        "single-line table block with semicolon",
+    );
+    assert_ok(
+        "shared table cfg { allow read when can(read); allow update when editor; }",
+        "single-line shared table block with semicolon",
+    );
+
+    let open_paren = "table asset {\n  allow read when (\n    can(read)\n    or viewer\n  )\n}\n";
+    assert_ok(open_paren, "continuation via open paren");
+
+    let trailing_comma = "table asset {\n  allow read,\n    insert when member\n}\n";
+    assert_ok(trailing_comma, "continuation via trailing comma");
+
+    let continuations = [
+        "table asset {\n  allow read when can(read)\n  and viewer\n}\n",
+        "table asset {\n  allow read when can(read)\n  or editor\n}\n",
+        "table asset {\n  require set status \"paid\"\n  when amount > 100\n}\n",
+        "table asset {\n  show card_number as last(4)\n  unless can(\"customer.card\")\n}\n",
+        "table asset {\n  require purpose == \"treatment\"\n  except support, services\n}\n",
+        "table asset {\n  require set status \"paid\"\n  approved by 2 with \"payment.approve\"\n}\n",
+        "table asset {\n  require set status \"paid\" approved by 2 with \"payment.approve\"\n  within 7 days\n}\n",
+    ];
+    for (idx, src) in continuations.iter().enumerate() {
+        assert_ok(src, &format!("keyword continuation {idx}"));
+    }
+
+    // Spec line-81 exception: column rules whose name happens to be a continuation keyword.
+    let exceptions = [
+        "table asset {\n  allow read when can(read)\nand level secret\n}\n",
+        "table asset {\n  allow read when can(read)\nor label medical\n}\n",
+        "table asset {\n  allow read when can(read)\nwhen opens freely\n}\n",
+        "table asset {\n  allow read when can(read)\nand opens with \"asset.move\"\n}\n",
+        "table asset {\n  allow read when can(read)\nand level secret\n  allow insert when member\n}\n",
+        "table asset {\n  allow read when can(read)\nand level < 5\n}\n",
+    ];
+    for (idx, src) in exceptions.iter().enumerate() {
+        assert_ok(src, &format!("line-81 exception/continuation {idx}"));
+    }
+}
+
+#[test]
+fn accepts_plugin_blocks_and_rejects_tabs_in_indented_blocks() {
+    let valid_plugins = [
+        "agent triage:\n  model = \"x\"\n  tools:\n    search\n",
+        "agent triage {\n  model = \"x\"\n  tools {\n    search\n  }\n}\n",
+        "models {\n  fast = \"local\"\n}\n",
+        "tool search:\n  description = \"finds rows\"\n",
+        "agent triage:\n  model = \"x\"\n\ntable asset {\n  allow read when member\n}\n",
+    ];
+    for (idx, src) in valid_plugins.iter().enumerate() {
+        assert_ok(src, &format!("valid plugin block {idx}"));
+    }
+
+    assert_drift("agent triage:\n\tmodel = \"x\"\n", "leading tab indent");
+    assert_drift(
+        "agent triage:\n  \tmodel = \"x\"\n",
+        "mixed space-tab indent",
+    );
+    assert_drift("agent triage:\nnext_line\n", "unindented plugin body");
+    assert_drift("agent triage:\n", "empty indented plugin block");
+    assert_drift(
+        "agent triage:\n  model = \"x\"\n  tools:\n\tsearch\n",
+        "tab inside nested indented plugin block",
+    );
+}
+
+#[test]
+fn handles_comments_and_strings_properly() {
+    let src = r#"
+// choice x { a }
+// email: string
+// people
+// } ;
+table asset {
+  // email: string
+  allow read when note == "a:b;c{d}e//f\"g" // people } ;
+  require purpose == "check // not comment"
+}
+"#;
+    assert_ok(src, "comments and strings with special chars");
+
+    assert_drift(
+        "table asset {\n  allow read when note == \"unclosed\n}\n",
+        "unclosed string literal",
+    );
+}
+
+#[test]
+fn rejects_top_level_drift_and_malformed_syntax() {
+    let cases = [
+        ("choice status { open, done }", "top-level choice brace"),
+        ("choice status:", "top-level choice colon"),
+        ("choices status { open, done }", "typoed choices header"),
+        (
+            "tables asset { allow read when member }",
+            "typoed tables header",
+        ),
+        (
+            "table asset:\n  allow read when member\n",
+            "colon form for table",
+        ),
+        (
+            "shared table asset:\n  allow read when member\n",
+            "colon form for shared table",
+        ),
+        ("role clerk:\n  asset.read\n", "colon form for role"),
+        (
+            "total t from x by y counting z:\n  c = count()\n",
+            "colon form for total",
+        ),
+        ("email: string", "bare top-level column"),
+        (
+            "table asset {\n  allow read when member\n",
+            "unclosed brace",
+        ),
+        ("}", "stray closing brace"),
+        (
+            "table asset {\n  allow read when (can(read)\n}\n",
+            "unclosed paren",
+        ),
+        ("role clerk {\n  asset.read\n", "unclosed role brace"),
+        ("role { asset.read }", "role missing name"),
+        ("levels", "empty levels"),
+        ("labels", "empty labels"),
+        ("never together \"a.read\"", "incomplete never together"),
+        ("never lent", "empty never lent"),
+        ("fact shift", "fact missing type"),
+        ("rules may use", "empty rules may use"),
+        (
+            "total t from x by y { c = count() }",
+            "total missing counting",
+        ),
+        ("total t from x by y counting z", "total missing body"),
+        ("total t from x by y counting z {", "total unclosed body"),
+    ];
+    for (src, label) in cases {
+        assert_drift(src, label);
+    }
+
+    let (line, col) = assert_drift(
+        "// ok\n\nchoice status { open, done }\n",
+        "line and column reporting",
+    );
+    assert_eq!(line, 3);
+    assert!(col >= 1);
+}
+
+#[test]
+fn rejects_schema_drift_and_bad_rules_inside_table_and_shared_table() {
+    let bad_lines = [
+        "people",
+        "merge",
+        "merge(count)",
+        "history = 90 days",
+        "ttl = 24 hours",
+        "id: id key",
+        "email: string? unique personal",
+        "total: decimal(2) = `price * count`",
+        "key(source, at)",
+        "unique(site, title)",
+        "index(site, status)",
+        "search(title)",
+        "meaning(from(title), size = 768)",
+        "never_log",
+        "check(views >= 0)",
+        "delete_with",
+        "status = \"open\"",
+        "allow read",
+        "allow read of col when member",
+        "allow read, update of col when member",
+        "allow read when",
+        "require",
+        "require set",
+        "require except members",
+        "share owner > editor with nobody",
+        "limit 10 different t per admin per day",
+        "show x as middle(2) unless member",
+        "x opens now",
+        "never stop",
+        "belongs to",
+        "level",
+        "label",
+    ];
+    for kind in ["table", "shared table"] {
+        for bad in bad_lines {
+            let src = format!("{kind} asset {{\n  allow read when member\n  {bad}\n}}\n");
+            let (line, col) = assert_drift(&src, &format!("{kind}: {bad}"));
+            assert_eq!(line, 3, "{kind}: {bad} should report line 3");
+            assert!(col >= 1, "{kind}: {bad} should report 1-based column");
+        }
+    }
+}

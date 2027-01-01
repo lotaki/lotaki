@@ -1,0 +1,2197 @@
+//! Integration tests for `AppSchema::validate`, `to_core_schema`, schema-file codec, and extraction.
+
+use lotaki_core::home::{CUSTOMER_NUMBER_START, Schema, USER_TABLE_START, validate_schema};
+use lotaki_core::row::{ColumnType, ScalarType};
+use lotaki_schema::{
+    AppColumn, AppColumnType, AppIndex, AppLink, AppSchema, AppTable, ChoiceDef, ColumnProtection,
+    IdAssigner, MeaningSpec, MergeMode, NamedSpec, SchemaError, SourceFile, decode_schema_file,
+    encode_schema_file, extract_schema_from_sources, write_schema_file,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
+
+static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+static CWD_LOCK: Mutex<()> = Mutex::new(());
+
+fn no_prot() -> ColumnProtection {
+    ColumnProtection {
+        sealed: false,
+        personal: false,
+        personal_by: None,
+        can_hide: false,
+    }
+}
+
+fn scalar(s: ScalarType) -> AppColumnType {
+    AppColumnType::Core(ColumnType::Scalar(s))
+}
+
+fn array(s: ScalarType) -> AppColumnType {
+    AppColumnType::Core(ColumnType::Array(s))
+}
+
+fn col(name: &str, ty: AppColumnType) -> AppColumn {
+    AppColumn {
+        name: name.to_owned(),
+        ty,
+        optional: false,
+        is_key: false,
+        unique: false,
+        protection: no_prot(),
+        merge_mode: None,
+        never_log: false,
+    }
+}
+
+fn key_col(name: &str, ty: AppColumnType) -> AppColumn {
+    let mut c = col(name, ty);
+    c.is_key = true;
+    c
+}
+
+fn id_key(table_name: &str) -> AppColumn {
+    key_col("id", AppColumnType::Id(table_name.to_owned()))
+}
+
+fn text_col(name: &str) -> AppColumn {
+    col(name, scalar(ScalarType::Text))
+}
+
+fn int_col(name: &str) -> AppColumn {
+    col(name, scalar(ScalarType::Int))
+}
+
+fn link_def(name: &str, target: &str, sources: &[&str], delete_with: bool) -> AppLink {
+    AppLink {
+        name: name.to_owned(),
+        target_table: target.to_owned(),
+        source_columns: sources.iter().map(|s| (*s).to_owned()).collect(),
+        delete_with,
+    }
+}
+
+fn table(name: &str, columns: Vec<AppColumn>) -> AppTable {
+    AppTable {
+        name: name.to_owned(),
+        shared: false,
+        is_people: false,
+        history: None,
+        ttl: None,
+        merge: false,
+        columns,
+        unique_groups: Vec::new(),
+        indexes: Vec::new(),
+        links: Vec::new(),
+        search: Vec::new(),
+        meaning: Vec::new(),
+    }
+}
+
+fn people_table(name: &str, extra: Vec<AppColumn>) -> AppTable {
+    let mut cols = vec![id_key(name)];
+    cols.extend(extra);
+    let mut t = table(name, cols);
+    t.is_people = true;
+    t
+}
+
+fn schema(tables: Vec<AppTable>) -> AppSchema {
+    AppSchema {
+        schema_version: 1,
+        choices: Vec::new(),
+        tables,
+        access_file: None,
+    }
+}
+
+fn simple_schema() -> AppSchema {
+    schema(vec![table(
+        "asset",
+        vec![id_key("asset"), text_col("title")],
+    )])
+}
+
+#[track_caller]
+fn assert_invalid(s: &AppSchema, label: &str) {
+    let res = s.validate();
+    assert!(
+        matches!(res, Err(SchemaError::InvalidSchema { .. })),
+        "{label}: expected InvalidSchema, got {res:?}"
+    );
+}
+
+#[track_caller]
+fn assert_valid(s: &AppSchema, label: &str) {
+    let res = s.validate();
+    assert!(res.is_ok(), "{label}: expected Ok, got {res:?}");
+}
+
+struct SeqAssigner {
+    next_table: u32,
+    next_col: BTreeMap<String, u16>,
+    next_index: u32,
+    next_link: u32,
+    index_id_calls: usize,
+}
+
+impl SeqAssigner {
+    fn new() -> Self {
+        Self {
+            next_table: USER_TABLE_START,
+            next_col: BTreeMap::new(),
+            next_index: 1,
+            next_link: 1,
+            index_id_calls: 0,
+        }
+    }
+}
+
+impl IdAssigner for SeqAssigner {
+    fn table_id(&mut self, _table: &str) -> Result<u32, SchemaError> {
+        let id = self.next_table;
+        self.next_table += 1;
+        Ok(id)
+    }
+
+    fn column_id(&mut self, table: &str, _column: &str) -> Result<u16, SchemaError> {
+        let entry = self.next_col.entry(table.to_owned()).or_insert(1);
+        let id = *entry;
+        *entry += 1;
+        Ok(id)
+    }
+
+    fn index_id(&mut self, _table: &str, _index: &str) -> Result<u32, SchemaError> {
+        self.index_id_calls += 1;
+        let id = self.next_index;
+        self.next_index += 1;
+        Ok(id)
+    }
+
+    fn link_id(&mut self, _table: &str, _link: &str) -> Result<u32, SchemaError> {
+        let id = self.next_link;
+        self.next_link += 1;
+        Ok(id)
+    }
+}
+
+struct DescAssigner {
+    next_table: u32,
+    next_col: BTreeMap<String, u16>,
+    next_index: u32,
+    next_link: u32,
+    col_ids: BTreeMap<(String, String), u16>,
+}
+
+impl DescAssigner {
+    fn new() -> Self {
+        Self {
+            next_table: 5000,
+            next_col: BTreeMap::new(),
+            next_index: 9000,
+            next_link: 8000,
+            col_ids: BTreeMap::new(),
+        }
+    }
+}
+
+impl IdAssigner for DescAssigner {
+    fn table_id(&mut self, _table: &str) -> Result<u32, SchemaError> {
+        let id = self.next_table;
+        self.next_table -= 17;
+        Ok(id)
+    }
+
+    fn column_id(&mut self, table: &str, column: &str) -> Result<u16, SchemaError> {
+        let entry = self.next_col.entry(table.to_owned()).or_insert(200);
+        let id = *entry;
+        *entry -= 3;
+        self.col_ids
+            .insert((table.to_owned(), column.to_owned()), id);
+        Ok(id)
+    }
+
+    fn index_id(&mut self, _table: &str, _index: &str) -> Result<u32, SchemaError> {
+        let id = self.next_index;
+        self.next_index -= 11;
+        Ok(id)
+    }
+
+    fn link_id(&mut self, _table: &str, _link: &str) -> Result<u32, SchemaError> {
+        let id = self.next_link;
+        self.next_link -= 13;
+        Ok(id)
+    }
+}
+
+struct FailingAssigner {
+    fail_on: &'static str,
+    next_t: u32,
+    next_c: BTreeMap<String, u16>,
+    next_i: u32,
+    next_l: u32,
+}
+
+impl FailingAssigner {
+    fn new(fail_on: &'static str) -> Self {
+        Self {
+            fail_on,
+            next_t: USER_TABLE_START,
+            next_c: BTreeMap::new(),
+            next_i: 1,
+            next_l: 1,
+        }
+    }
+}
+
+impl IdAssigner for FailingAssigner {
+    fn table_id(&mut self, _table: &str) -> Result<u32, SchemaError> {
+        if self.fail_on == "dup_table" {
+            return Ok(USER_TABLE_START);
+        }
+        if self.fail_on == "err_table" {
+            return Err(SchemaError::Overflow);
+        }
+        let id = self.next_t.min(CUSTOMER_NUMBER_START - 1);
+        self.next_t += 1;
+        Ok(id)
+    }
+
+    fn column_id(&mut self, table: &str, _column: &str) -> Result<u16, SchemaError> {
+        if self.fail_on == "dup_col" {
+            return Ok(1);
+        }
+        if self.fail_on == "err_col" {
+            return Err(SchemaError::Overflow);
+        }
+        let entry = self.next_c.entry(table.to_owned()).or_insert(1);
+        let id = *entry;
+        *entry += 1;
+        Ok(id)
+    }
+
+    fn index_id(&mut self, _table: &str, _index: &str) -> Result<u32, SchemaError> {
+        if self.fail_on == "dup_idx" {
+            return Ok(7);
+        }
+        if self.fail_on == "err_idx" {
+            return Err(SchemaError::Overflow);
+        }
+        let id = self.next_i;
+        self.next_i += 1;
+        Ok(id)
+    }
+
+    fn link_id(&mut self, _table: &str, _link: &str) -> Result<u32, SchemaError> {
+        if self.fail_on == "dup_link" {
+            return Ok(9);
+        }
+        if self.fail_on == "err_link" {
+            return Err(SchemaError::Overflow);
+        }
+        let id = self.next_l;
+        self.next_l += 1;
+        Ok(id)
+    }
+}
+
+fn link_table(name: &str, target: &str, optional: bool) -> AppTable {
+    let mut lnk = col("next", AppColumnType::Link(target.to_owned()));
+    lnk.optional = optional;
+    let mut t = table(name, vec![id_key(name), lnk]);
+    t.links.push(link_def("next", target, &["next"], false));
+    t
+}
+
+fn fifty_table_cyclic_schema() -> AppSchema {
+    let mut tables = Vec::with_capacity(50);
+    for i in 0..50_usize {
+        let name = format!("node_{i:02}");
+        let next = format!("node_{:02}", (i + 1) % 50);
+        let mut cols = vec![
+            id_key(&name),
+            col("next", AppColumnType::Link(next.clone())),
+        ];
+        for c in 0..10_usize {
+            let ty = match c % 4 {
+                0 => scalar(ScalarType::Text),
+                1 => scalar(ScalarType::Int),
+                2 => scalar(ScalarType::Decimal { scale: 2 }),
+                _ => scalar(ScalarType::Bool),
+            };
+            cols.push(col(&format!("c_{c}"), ty));
+        }
+        let mut t = table(&name, cols);
+        t.links.push(link_def("next", &next, &["next"], false));
+        tables.push(t);
+    }
+    schema(tables)
+}
+
+#[test]
+fn validate_accepts_minimal_cyclic_and_people_schemas() {
+    assert_valid(&simple_schema(), "minimal schema");
+    let mut email = text_col("email");
+    email.protection.personal = true;
+    let all = vec![
+        link_table("node_a", "node_b", false),
+        link_table("node_b", "node_a", false),
+        link_table("folder", "folder", true),
+        link_table("ca", "cb", false),
+        link_table("cb", "cc", false),
+        link_table("cc", "ca", false),
+        people_table("person", vec![email]),
+    ];
+    assert_valid(&schema(all), "cyclic + self-link + 1 people table");
+    assert_valid(&fifty_table_cyclic_schema(), "50-table cyclic schema");
+}
+
+#[test]
+fn validate_rejects_version_emptiness_and_table_or_column_collisions() {
+    let mut bad_ver = simple_schema();
+    bad_ver.schema_version = 0;
+    assert_invalid(&bad_ver, "schema_version == 0");
+    assert_invalid(&schema(Vec::new()), "empty tables");
+    assert_invalid(&schema(vec![table("empty", Vec::new())]), "empty columns");
+    assert_invalid(&schema(vec![table("nk", vec![int_col("x")])]), "no key");
+
+    let dup_t = table("asset", vec![id_key("asset")]);
+    assert_invalid(&schema(vec![dup_t.clone(), dup_t]), "dup table");
+    let camel = table("WorkOrder", vec![id_key("WorkOrder")]);
+    let snake = table("work_order", vec![id_key("work_order")]);
+    assert_invalid(&schema(vec![camel, snake]), "snake_case table collision");
+    assert_invalid(
+        &schema(vec![table(
+            "",
+            vec![key_col("id", scalar(ScalarType::Int))],
+        )]),
+        "empty table name",
+    );
+    assert_invalid(
+        &schema(vec![table(
+            "a",
+            vec![id_key("a"), int_col("x"), int_col("x")],
+        )]),
+        "dup column name",
+    );
+    assert_invalid(
+        &schema(vec![table(
+            "a",
+            vec![id_key("a"), int_col("WorkOrder"), int_col("work_order")],
+        )]),
+        "snake_case column collision",
+    );
+    assert_invalid(
+        &schema(vec![table("a", vec![id_key("a"), int_col("")])]),
+        "empty column name",
+    );
+    assert_invalid(
+        &schema(vec![people_table("p1", vec![]), people_table("p2", vec![])]),
+        "two people tables",
+    );
+}
+
+#[test]
+fn validate_rejects_choice_reference_and_decimal_scale_errors() {
+    let bad_choices = [
+        (
+            "dup choice",
+            vec![
+                ChoiceDef {
+                    name: "st".to_owned(),
+                    variants: vec!["open".to_owned()],
+                },
+                ChoiceDef {
+                    name: "st".to_owned(),
+                    variants: vec!["done".to_owned()],
+                },
+            ],
+        ),
+        (
+            "empty choice name",
+            vec![ChoiceDef {
+                name: String::new(),
+                variants: vec!["open".to_owned()],
+            }],
+        ),
+        (
+            "empty variants",
+            vec![ChoiceDef {
+                name: "st".to_owned(),
+                variants: Vec::new(),
+            }],
+        ),
+        (
+            "empty variant",
+            vec![ChoiceDef {
+                name: "st".to_owned(),
+                variants: vec![String::new()],
+            }],
+        ),
+        (
+            "dup variant",
+            vec![ChoiceDef {
+                name: "st".to_owned(),
+                variants: vec!["a".to_owned(), "a".to_owned()],
+            }],
+        ),
+        (
+            "snake_case variant collision",
+            vec![ChoiceDef {
+                name: "st".to_owned(),
+                variants: vec!["FooBar".to_owned(), "foo_bar".to_owned()],
+            }],
+        ),
+    ];
+    for (label, choices) in bad_choices {
+        let mut s = simple_schema();
+        s.choices = choices;
+        assert_invalid(&s, label);
+    }
+}
+
+#[test]
+fn validate_rejects_bad_references_and_decimal_scale_39() {
+    assert_invalid(
+        &schema(vec![table(
+            "a",
+            vec![
+                id_key("a"),
+                col("st", AppColumnType::Choice("no".to_owned())),
+            ],
+        )]),
+        "unknown choice ref",
+    );
+    assert_invalid(
+        &schema(vec![table(
+            "a",
+            vec![id_key("a"), col("o", AppColumnType::Id("no".to_owned()))],
+        )]),
+        "unknown Id ref",
+    );
+    assert_invalid(
+        &schema(vec![
+            table("a", vec![key_col("id", AppColumnType::Id("b".to_owned()))]),
+            table("b", vec![id_key("b")]),
+        ]),
+        "Id(other) as key",
+    );
+    assert_invalid(
+        &schema(vec![table(
+            "a",
+            vec![id_key("a"), col("l", AppColumnType::Link("no".to_owned()))],
+        )]),
+        "unknown Link ref",
+    );
+    assert_invalid(
+        &schema(vec![table(
+            "a",
+            vec![
+                id_key("a"),
+                col("d", scalar(ScalarType::Decimal { scale: 39 })),
+            ],
+        )]),
+        "scalar scale 39",
+    );
+    assert_invalid(
+        &schema(vec![table(
+            "a",
+            vec![
+                id_key("a"),
+                col("d", array(ScalarType::Decimal { scale: 39 })),
+            ],
+        )]),
+        "array scale 39",
+    );
+    assert_valid(
+        &schema(vec![table(
+            "a",
+            vec![
+                id_key("a"),
+                col("d", scalar(ScalarType::Decimal { scale: 38 })),
+            ],
+        )]),
+        "scale 38",
+    );
+}
+
+#[test]
+fn validate_checks_three_way_protection_matrix() {
+    let person = people_table("person", vec![]);
+    let item = table("item", vec![id_key("item")]);
+
+    let mut both = text_col("s");
+    both.protection.sealed = true;
+    both.protection.personal = true;
+    assert_invalid(
+        &schema(vec![table("a", vec![id_key("a"), both])]),
+        "sealed && personal",
+    );
+
+    let mut bare_p = text_col("s");
+    bare_p.protection.personal = true;
+    assert_invalid(
+        &schema(vec![person.clone(), table("a", vec![id_key("a"), bare_p])]),
+        "bare personal on non-people",
+    );
+
+    let mut p_by_people = text_col("secret");
+    p_by_people.protection.personal = true;
+    p_by_people.protection.personal_by = Some("owner".to_owned());
+    assert_invalid(
+        &schema(vec![people_table(
+            "person",
+            vec![
+                col("owner", AppColumnType::Link("person".to_owned())),
+                p_by_people,
+            ],
+        )]),
+        "personal_by on people table",
+    );
+
+    let mut not_p = text_col("s");
+    not_p.protection.personal_by = Some("owner".to_owned());
+    assert_invalid(
+        &schema(vec![
+            person.clone(),
+            table(
+                "a",
+                vec![
+                    id_key("a"),
+                    col("owner", AppColumnType::Link("person".to_owned())),
+                    not_p,
+                ],
+            ),
+        ]),
+        "personal_by without personal",
+    );
+
+    let check_owner = |owner_col: Option<AppColumn>, label: &str| {
+        let mut s_col = text_col("note");
+        s_col.protection.personal = true;
+        s_col.protection.personal_by = Some("owner".to_owned());
+        let mut cols = vec![id_key("a")];
+        if let Some(oc) = owner_col {
+            cols.push(oc);
+        }
+        cols.push(s_col);
+        assert_invalid(
+            &schema(vec![person.clone(), item.clone(), table("a", cols)]),
+            label,
+        );
+    };
+    check_owner(None, "personal_by missing owner");
+    check_owner(Some(text_col("owner")), "personal_by non-Link");
+    check_owner(
+        Some(col("owner", AppColumnType::Link("item".to_owned()))),
+        "personal_by non-people Link",
+    );
+    let mut opt = col("owner", AppColumnType::Link("person".to_owned()));
+    opt.optional = true;
+    check_owner(Some(opt), "personal_by optional owner");
+    let mut hide = col("owner", AppColumnType::Link("person".to_owned()));
+    hide.protection.can_hide = true;
+    check_owner(Some(hide), "personal_by can_hide owner");
+    let mut pers = col("owner", AppColumnType::Link("person".to_owned()));
+    pers.protection.personal = true;
+    pers.protection.personal_by = Some("owner".to_owned());
+    check_owner(Some(pers), "personal_by personal owner");
+
+    let mut sc = text_col("sc");
+    sc.protection.sealed = true;
+    sc.protection.can_hide = true;
+    let mut pc = text_col("pc");
+    pc.protection.personal = true;
+    pc.protection.personal_by = Some("owner".to_owned());
+    pc.protection.can_hide = true;
+    assert_valid(
+        &schema(vec![
+            person,
+            table(
+                "doc",
+                vec![
+                    id_key("doc"),
+                    col("owner", AppColumnType::Link("person".to_owned())),
+                    sc,
+                    pc,
+                ],
+            ),
+        ]),
+        "sealed+can_hide and personal+can_hide",
+    );
+}
+
+#[test]
+fn validate_checks_keys_and_unique_columns() {
+    type ColMut = fn(&mut AppColumn);
+    let bad_flags: &[(&str, ColMut)] = &[
+        ("optional", |c| c.optional = true),
+        ("sealed", |c| c.protection.sealed = true),
+        ("personal", |c| c.protection.personal = true),
+        ("can_hide", |c| c.protection.can_hide = true),
+    ];
+    for (label, mutate) in bad_flags {
+        let mut k = key_col("k", scalar(ScalarType::Int));
+        mutate(&mut k);
+        assert_invalid(&schema(vec![table("a", vec![k])]), &format!("key {label}"));
+    }
+    for (label, ty) in [
+        ("Bool", scalar(ScalarType::Bool)),
+        ("Float", scalar(ScalarType::Float)),
+        ("Bytes", scalar(ScalarType::Bytes)),
+        ("Array", array(ScalarType::Int)),
+        ("Json", AppColumnType::Core(ColumnType::Json)),
+    ] {
+        assert_invalid(
+            &schema(vec![table("a", vec![key_col("k", ty)])]),
+            &format!("key {label}"),
+        );
+    }
+    for (label, ty) in [
+        ("Int", scalar(ScalarType::Int)),
+        ("Date", scalar(ScalarType::Date)),
+        ("Time", scalar(ScalarType::Time)),
+        ("Decimal", scalar(ScalarType::Decimal { scale: 2 })),
+        ("Uuid", scalar(ScalarType::Uuid)),
+        ("Text", scalar(ScalarType::Text)),
+        ("Choice", AppColumnType::Choice("st".to_owned())),
+        ("Id(self)", AppColumnType::Id("a".to_owned())),
+    ] {
+        let mut s = schema(vec![table("a", vec![key_col("k", ty)])]);
+        s.choices.push(ChoiceDef {
+            name: "st".to_owned(),
+            variants: vec!["open".to_owned()],
+        });
+        assert_valid(&s, &format!("valid key {label}"));
+    }
+    for (label, ty) in [
+        ("Array", array(ScalarType::Text)),
+        ("Json", AppColumnType::Core(ColumnType::Json)),
+    ] {
+        let mut u = col("u", ty);
+        u.unique = true;
+        assert_invalid(
+            &schema(vec![table("a", vec![id_key("a"), u])]),
+            &format!("unique {label}"),
+        );
+    }
+
+    let mut us = text_col("us");
+    us.unique = true;
+    us.protection.sealed = true;
+    let mut up = col("up", scalar(ScalarType::Decimal { scale: 2 }));
+    up.unique = true;
+    up.protection.personal = true;
+    up.protection.personal_by = Some("owner".to_owned());
+    let mut uh = col("uh", AppColumnType::Choice("st".to_owned()));
+    uh.unique = true;
+    uh.protection.can_hide = true;
+    let mut ui = col("ui", AppColumnType::Id("person".to_owned()));
+    ui.unique = true;
+    let mut ul = col("ul", AppColumnType::Link("person".to_owned()));
+    ul.unique = true;
+    let mut s = schema(vec![
+        people_table("person", vec![]),
+        table(
+            "a",
+            vec![
+                id_key("a"),
+                col("owner", AppColumnType::Link("person".to_owned())),
+                us,
+                up,
+                uh,
+                ui,
+                ul,
+            ],
+        ),
+    ]);
+    s.choices.push(ChoiceDef {
+        name: "st".to_owned(),
+        variants: vec!["open".to_owned()],
+    });
+    assert_valid(&s, "unique guarded/id/link scalars");
+}
+
+#[test]
+fn validate_checks_groups_indexes_links_search_meaning_and_access_file() {
+    let base_t = || {
+        table(
+            "a",
+            vec![
+                id_key("a"),
+                text_col("x"),
+                text_col("y"),
+                col("arr", array(ScalarType::Int)),
+                col("j", AppColumnType::Core(ColumnType::Json)),
+            ],
+        )
+    };
+    let svec = |xs: &[&str]| xs.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    for (label, groups) in [
+        ("len 0", vec![vec![]]),
+        ("len 1", vec![svec(&["x"])]),
+        ("missing", vec![svec(&["x", "nope"])]),
+        ("dup col", vec![svec(&["x", "x"])]),
+        ("array", vec![svec(&["x", "arr"])]),
+        ("json", vec![svec(&["x", "j"])]),
+        ("reordered dup", vec![svec(&["x", "y"]), svec(&["y", "x"])]),
+    ] {
+        let mut t = base_t();
+        t.unique_groups = groups;
+        assert_invalid(&schema(vec![t]), &format!("unique_groups {label}"));
+    }
+    for (label, idxs) in [
+        (
+            "empty name",
+            vec![AppIndex {
+                name: String::new(),
+                unique: false,
+                columns: svec(&["x"]),
+            }],
+        ),
+        (
+            "dup name",
+            vec![
+                AppIndex {
+                    name: "ix".to_owned(),
+                    unique: false,
+                    columns: svec(&["x"]),
+                },
+                AppIndex {
+                    name: "ix".to_owned(),
+                    unique: false,
+                    columns: svec(&["y"]),
+                },
+            ],
+        ),
+        (
+            "empty cols",
+            vec![AppIndex {
+                name: "ix".to_owned(),
+                unique: false,
+                columns: Vec::new(),
+            }],
+        ),
+        (
+            "missing col",
+            vec![AppIndex {
+                name: "ix".to_owned(),
+                unique: false,
+                columns: svec(&["no"]),
+            }],
+        ),
+        (
+            "dup col",
+            vec![AppIndex {
+                name: "ix".to_owned(),
+                unique: false,
+                columns: svec(&["x", "x"]),
+            }],
+        ),
+        (
+            "array col",
+            vec![AppIndex {
+                name: "ix".to_owned(),
+                unique: false,
+                columns: svec(&["arr"]),
+            }],
+        ),
+        (
+            "json col",
+            vec![AppIndex {
+                name: "ix".to_owned(),
+                unique: false,
+                columns: svec(&["j"]),
+            }],
+        ),
+    ] {
+        let mut t = base_t();
+        t.indexes = idxs;
+        assert_invalid(&schema(vec![t]), &format!("index {label}"));
+    }
+}
+
+#[test]
+fn validate_checks_search_meaning_and_lexical_access_file() {
+    let base_t = || table("a", vec![id_key("a"), text_col("x")]);
+    let svec = |xs: &[&str]| xs.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let mut ts = base_t();
+    ts.search.push(NamedSpec {
+        name: None,
+        columns: Vec::new(),
+    });
+    assert_invalid(&schema(vec![ts]), "empty search");
+    let mut ts = base_t();
+    ts.search.push(NamedSpec {
+        name: None,
+        columns: svec(&["missing"]),
+    });
+    assert_invalid(&schema(vec![ts]), "missing search col");
+    let mut tm = base_t();
+    tm.meaning.push(MeaningSpec {
+        name: None,
+        from: Vec::new(),
+        size: 768,
+    });
+    assert_invalid(&schema(vec![tm]), "empty meaning from");
+    let mut tm = base_t();
+    tm.meaning.push(MeaningSpec {
+        name: None,
+        from: svec(&["missing"]),
+        size: 768,
+    });
+    assert_invalid(&schema(vec![tm]), "missing meaning col");
+    let mut tm = base_t();
+    tm.meaning.push(MeaningSpec {
+        name: None,
+        from: svec(&["x"]),
+        size: 0,
+    });
+    assert_invalid(&schema(vec![tm]), "zero meaning size");
+
+    for bad_path in [
+        "",
+        "/abs/access.lotaki",
+        "../access.lotaki",
+        "a/../b.lotaki",
+        "a\0b",
+    ] {
+        let mut s = simple_schema();
+        s.access_file = Some(bad_path.to_owned());
+        assert_invalid(&s, &format!("bad access_file {bad_path:?}"));
+    }
+    for ok_path in ["access.lotaki", "config/nonexistent_access.lotaki"] {
+        let mut s = simple_schema();
+        s.access_file = Some(ok_path.to_owned());
+        assert_valid(&s, &format!("ok access_file {ok_path:?}"));
+    }
+}
+
+#[test]
+fn validate_checks_app_links() {
+    let person = people_table("person", vec![]);
+    let target = table(
+        "tgt",
+        vec![
+            key_col("k1", scalar(ScalarType::Int)),
+            key_col("k2", scalar(ScalarType::Text)),
+        ],
+    );
+    let make_src = |links: Vec<AppLink>| {
+        let mut sk = int_col("sk");
+        sk.protection.sealed = true;
+        let mut pl = col("pl", AppColumnType::Link("person".to_owned()));
+        pl.protection.personal = true;
+        pl.protection.personal_by = Some("p_link".to_owned());
+        let mut src = table(
+            "src",
+            vec![
+                id_key("src"),
+                int_col("a"),
+                text_col("b"),
+                col("bad", scalar(ScalarType::Bool)),
+                col("p_link", AppColumnType::Link("person".to_owned())),
+                sk,
+                pl,
+            ],
+        );
+        src.links = links;
+        schema(vec![person.clone(), target.clone(), src])
+    };
+    for (label, lnk) in [
+        ("empty name", link_def("", "tgt", &["a", "b"], false)),
+        ("missing target", link_def("l", "nope", &["a"], false)),
+        ("empty src", link_def("l", "tgt", &[], false)),
+        ("missing src", link_def("l", "tgt", &["no", "b"], false)),
+        ("dup src", link_def("l", "tgt", &["a", "a"], false)),
+        ("sealed src", link_def("l", "person", &["sk"], false)),
+        ("personal src", link_def("l", "person", &["pl"], false)),
+        ("arity mismatch", link_def("l", "tgt", &["a"], false)),
+        ("type mismatch", link_def("l", "tgt", &["bad", "b"], false)),
+    ] {
+        assert_invalid(&make_src(vec![lnk]), &format!("link {label}"));
+    }
+    assert_invalid(
+        &make_src(vec![
+            link_def("dup", "person", &["p_link"], false),
+            link_def("dup", "person", &["p_link"], false),
+        ]),
+        "duplicate link name",
+    );
+    assert_valid(
+        &make_src(vec![
+            link_def("to_tgt", "tgt", &["a", "b"], false),
+            link_def("to_p", "person", &["p_link"], true),
+        ]),
+        "valid scalar and Link links",
+    );
+}
+
+#[test]
+fn to_core_schema_projects_types_flags_indexes_and_non_monotonic_ids() {
+    let mut s_col = text_col("s_col");
+    s_col.protection.sealed = true;
+    let mut p_col = text_col("p_col");
+    p_col.protection.personal = true;
+    p_col.protection.personal_by = Some("owner".to_owned());
+    let mut u_col = text_col("email");
+    u_col.unique = true;
+    let mut doc_tbl = table(
+        "doc",
+        vec![
+            id_key("doc"),
+            key_col("seq", scalar(ScalarType::Int)),
+            col("status", AppColumnType::Choice("st".to_owned())),
+            col("owner", AppColumnType::Link("person".to_owned())),
+            col("raw", scalar(ScalarType::Bytes)),
+            col("raws", array(ScalarType::Bytes)),
+            s_col,
+            p_col,
+            u_col,
+            text_col("z"),
+            text_col("a"),
+        ],
+    );
+    doc_tbl
+        .unique_groups
+        .push(vec!["z".to_owned(), "a".to_owned()]);
+    doc_tbl.indexes.push(AppIndex {
+        name: "idx_raw".to_owned(),
+        unique: false,
+        columns: vec!["z".to_owned()],
+    });
+    doc_tbl
+        .links
+        .push(link_def("owner", "person", &["owner"], true));
+
+    let mut s = schema(vec![people_table("person", vec![]), doc_tbl]);
+    s.choices.push(ChoiceDef {
+        name: "st".to_owned(),
+        variants: vec!["open".to_owned(), "done".to_owned()],
+    });
+    let mut assigner = DescAssigner::new();
+    let core: Schema = s.to_core_schema(&mut assigner).expect("to_core_schema");
+    validate_schema(&core).expect("validate_schema");
+
+    assert!(core.tables.windows(2).all(|w| w[0].number < w[1].number));
+    for tb in &core.tables {
+        assert!(!tb.shared);
+        assert!(tb.columns.windows(2).all(|w| w[0].number < w[1].number));
+        assert!(tb.indexes.windows(2).all(|w| w[0].number < w[1].number));
+        assert!(tb.links.windows(2).all(|w| w[0].number < w[1].number));
+        assert!(tb.columns.iter().all(|c| c.default_bytes.is_none()));
+    }
+    let doc = core.tables.iter().find(|tb| tb.name == "doc").expect("doc");
+    let fc = |n: &str| doc.columns.iter().find(|c| c.name == n).expect(n);
+    assert_eq!(fc("id").ty, ColumnType::Scalar(ScalarType::Uuid));
+    assert_eq!(fc("status").ty, ColumnType::Scalar(ScalarType::Text));
+    assert_eq!(fc("owner").ty, ColumnType::Scalar(ScalarType::Uuid));
+    assert_eq!(fc("raw").ty, ColumnType::Scalar(ScalarType::Bytes));
+    assert_eq!(fc("raws").ty, ColumnType::Array(ScalarType::Bytes));
+    assert!(fc("s_col").sealed && !fc("s_col").personal);
+    assert!(!fc("p_col").sealed && fc("p_col").personal);
+
+    let id_num = assigner.col_ids[&("doc".to_owned(), "id".to_owned())];
+    let seq_num = assigner.col_ids[&("doc".to_owned(), "seq".to_owned())];
+    assert!(id_num > seq_num);
+    assert_eq!(doc.row_key_columns, vec![id_num, seq_num]);
+
+    let idx_names: BTreeSet<&str> = doc.indexes.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(
+        idx_names,
+        BTreeSet::from(["unique_doc_email", "unique_doc_z_a", "idx_raw"])
+    );
+    let grp = doc
+        .indexes
+        .iter()
+        .find(|i| i.name == "unique_doc_z_a")
+        .expect("grp");
+    let z_num = assigner.col_ids[&("doc".to_owned(), "z".to_owned())];
+    let a_num = assigner.col_ids[&("doc".to_owned(), "a".to_owned())];
+    assert!(grp.unique);
+    assert_eq!(grp.columns, vec![z_num, a_num]);
+
+    let mut seq = SeqAssigner::new();
+    let fifty = fifty_table_cyclic_schema()
+        .to_core_schema(&mut seq)
+        .expect("50-table");
+    validate_schema(&fifty).expect("50-table validates");
+    assert_eq!(fifty.tables.len(), 50);
+}
+
+#[test]
+fn to_core_schema_rejects_index_collisions_before_index_id_and_assigner_errors() {
+    let assert_no_idx_call = |t: AppTable, label: &str| {
+        let mut spy = SeqAssigner::new();
+        let res = schema(vec![t]).to_core_schema(&mut spy);
+        assert!(
+            matches!(res, Err(SchemaError::InvalidSchema { .. })),
+            "{label}: {res:?}"
+        );
+        assert_eq!(spy.index_id_calls, 0, "{label}: called index_id");
+    };
+
+    let mut email = text_col("email");
+    email.unique = true;
+    let mut t1 = table("t", vec![id_key("t"), email]);
+    t1.indexes.push(AppIndex {
+        name: "unique_t_email".to_owned(),
+        unique: false,
+        columns: vec!["email".to_owned()],
+    });
+    assert_no_idx_call(t1, "single vs explicit");
+
+    let mut ab = text_col("a_b");
+    ab.unique = true;
+    let mut t2 = table("t", vec![id_key("t"), ab, text_col("a"), text_col("b")]);
+    t2.unique_groups.push(vec!["a".to_owned(), "b".to_owned()]);
+    assert_no_idx_call(t2, "single vs group");
+
+    let mut t3 = table(
+        "t",
+        vec![
+            id_key("t"),
+            text_col("a_b"),
+            text_col("c"),
+            text_col("a"),
+            text_col("b_c"),
+        ],
+    );
+    t3.unique_groups
+        .push(vec!["a_b".to_owned(), "c".to_owned()]);
+    t3.unique_groups
+        .push(vec!["a".to_owned(), "b_c".to_owned()]);
+    assert_no_idx_call(t3, "group vs group");
+
+    let mut t4 = table("t", vec![id_key("t"), text_col("a"), text_col("b")]);
+    t4.unique_groups.push(vec!["a".to_owned(), "b".to_owned()]);
+    t4.indexes.push(AppIndex {
+        name: "unique_t_a_b".to_owned(),
+        unique: false,
+        columns: vec!["a".to_owned()],
+    });
+    assert_no_idx_call(t4, "group vs explicit");
+
+    let make_pair = |a: &str, b: &str| {
+        let mut u = text_col("u");
+        u.unique = true;
+        let mut t = table(
+            a,
+            vec![id_key(a), u, col(b, AppColumnType::Link(b.to_owned()))],
+        );
+        t.links.push(link_def(b, b, &[b], false));
+        t
+    };
+    let two = schema(vec![make_pair("ta", "tb"), make_pair("tb", "ta")]);
+    for mode in [
+        "dup_table",
+        "dup_col",
+        "dup_idx",
+        "dup_link",
+        "err_table",
+        "err_col",
+        "err_idx",
+        "err_link",
+    ] {
+        let mut a = FailingAssigner::new(mode);
+        assert!(
+            two.to_core_schema(&mut a).is_err(),
+            "{mode}: expected error"
+        );
+    }
+}
+
+fn rich_schema() -> AppSchema {
+    let mut sh = text_col("sealed_hide");
+    sh.optional = true;
+    sh.protection.sealed = true;
+    sh.protection.can_hide = true;
+    sh.never_log = true;
+    let mut ph = text_col("pers_hide");
+    ph.protection.personal = true;
+    ph.protection.personal_by = Some("owner".to_owned());
+    ph.protection.can_hide = true;
+    ph.unique = true;
+    let mut mv = text_col("m_val");
+    mv.merge_mode = Some(MergeMode::Value);
+    let mut mc = int_col("m_cnt");
+    mc.merge_mode = Some(MergeMode::Count);
+    let cols = vec![
+        id_key("rich"),
+        col("c_bool", scalar(ScalarType::Bool)),
+        int_col("c_int"),
+        col("c_date", scalar(ScalarType::Date)),
+        col("c_time", scalar(ScalarType::Time)),
+        col("c_float", scalar(ScalarType::Float)),
+        col("c_d0", scalar(ScalarType::Decimal { scale: 0 })),
+        col("c_d38", scalar(ScalarType::Decimal { scale: 38 })),
+        text_col("c_text"),
+        col("c_bytes", scalar(ScalarType::Bytes)),
+        col("c_uuid", scalar(ScalarType::Uuid)),
+        col("a_bool", array(ScalarType::Bool)),
+        col("a_bytes", array(ScalarType::Bytes)),
+        col("a_d2", array(ScalarType::Decimal { scale: 2 })),
+        col("c_json", AppColumnType::Core(ColumnType::Json)),
+        col("c_choice", AppColumnType::Choice("status".to_owned())),
+        col("owner", AppColumnType::Link("person".to_owned())),
+        col("p2", AppColumnType::Link("person".to_owned())),
+        sh,
+        ph,
+        mv,
+        mc,
+    ];
+    let mut rich = table("rich", cols);
+    rich.history = Some("90 \"days\"\\\n\t\u{00e9}".to_owned());
+    rich.ttl = Some("24h \u{65e5}\u{672c}\u{8a9e}".to_owned());
+    rich.merge = true;
+    rich.unique_groups = vec![
+        vec!["c_text".to_owned(), "c_int".to_owned()],
+        vec!["c_bool".to_owned(), "c_date".to_owned()],
+    ];
+    rich.indexes = vec![
+        AppIndex {
+            name: "ix_z".to_owned(),
+            unique: false,
+            columns: vec!["c_int".to_owned()],
+        },
+        AppIndex {
+            name: "ix_a".to_owned(),
+            unique: true,
+            columns: vec!["c_text".to_owned()],
+        },
+    ];
+    rich.links = vec![
+        link_def("l_z", "person", &["p2"], true),
+        link_def("l_a", "person", &["owner"], false),
+    ];
+    rich.search = vec![
+        NamedSpec {
+            name: Some("s\"\\\n\t\u{03b1}".to_owned()),
+            columns: vec!["c_text".to_owned()],
+        },
+        NamedSpec {
+            name: None,
+            columns: vec!["c_text".to_owned(), "m_val".to_owned()],
+        },
+    ];
+    rich.meaning = vec![
+        MeaningSpec {
+            name: Some("m\"\\\n\t\u{2603}".to_owned()),
+            from: vec!["c_text".to_owned()],
+            size: 768,
+        },
+        MeaningSpec {
+            name: None,
+            from: vec!["m_val".to_owned()],
+            size: 384,
+        },
+    ];
+    AppSchema {
+        schema_version: 1,
+        choices: vec![
+            ChoiceDef {
+                name: "z_choice".to_owned(),
+                variants: vec!["one".to_owned()],
+            },
+            ChoiceDef {
+                name: "status".to_owned(),
+                variants: vec!["open".to_owned(), "done".to_owned()],
+            },
+        ],
+        tables: vec![rich, people_table("person", vec![])],
+        access_file: Some("access.lotaki".to_owned()),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum JVal {
+    Obj(Vec<(String, JVal)>),
+    Arr(Vec<JVal>),
+    Str(String),
+    Num(String),
+    Bool(bool),
+    Null,
+}
+
+fn j_skip(bytes: &[u8], i: &mut usize) {
+    while *i < bytes.len() && bytes[*i].is_ascii_whitespace() {
+        *i += 1;
+    }
+}
+
+fn j_str(bytes: &[u8], i: &mut usize) -> String {
+    assert_eq!(bytes[*i], b'"');
+    *i += 1;
+    let mut out = String::new();
+    while *i < bytes.len() {
+        let b = bytes[*i];
+        *i += 1;
+        if b == b'"' {
+            return out;
+        }
+        if b == b'\\' {
+            let esc = bytes[*i];
+            *i += 1;
+            match esc {
+                b'"' => out.push('"'),
+                b'\\' => out.push('\\'),
+                b'/' => out.push('/'),
+                b'b' => out.push('\u{08}'),
+                b'f' => out.push('\u{0c}'),
+                b'n' => out.push('\n'),
+                b'r' => out.push('\r'),
+                b't' => out.push('\t'),
+                b'u' => {
+                    let hex = std::str::from_utf8(&bytes[*i..*i + 4]).expect("hex");
+                    *i += 4;
+                    let code = u32::from_str_radix(hex, 16).expect("code");
+                    out.push(char::from_u32(code).expect("char"));
+                }
+                other => panic!("unexpected escape {other}"),
+            }
+        } else {
+            let start = *i - 1;
+            while *i < bytes.len() && (bytes[*i] & 0xC0) == 0x80 {
+                *i += 1;
+            }
+            out.push_str(std::str::from_utf8(&bytes[start..*i]).expect("utf8"));
+        }
+    }
+    panic!("unterminated json string");
+}
+
+fn j_parse(bytes: &[u8], i: &mut usize) -> JVal {
+    j_skip(bytes, i);
+    match bytes[*i] {
+        b'{' => j_parse_obj(bytes, i),
+        b'[' => j_parse_arr(bytes, i),
+        b'"' => JVal::Str(j_str(bytes, i)),
+        b't' => {
+            *i += 4;
+            JVal::Bool(true)
+        }
+        b'f' => {
+            *i += 5;
+            JVal::Bool(false)
+        }
+        b'n' => {
+            *i += 4;
+            JVal::Null
+        }
+        _ => {
+            let start = *i;
+            while *i < bytes.len()
+                && !bytes[*i].is_ascii_whitespace()
+                && !matches!(bytes[*i], b',' | b'}' | b']')
+            {
+                *i += 1;
+            }
+            JVal::Num(
+                std::str::from_utf8(&bytes[start..*i])
+                    .expect("num")
+                    .to_owned(),
+            )
+        }
+    }
+}
+
+fn j_parse_obj(bytes: &[u8], i: &mut usize) -> JVal {
+    *i += 1;
+    let mut items = Vec::new();
+    j_skip(bytes, i);
+    if bytes[*i] == b'}' {
+        *i += 1;
+        return JVal::Obj(items);
+    }
+    loop {
+        j_skip(bytes, i);
+        let k = j_str(bytes, i);
+        j_skip(bytes, i);
+        assert_eq!(bytes[*i], b':');
+        *i += 1;
+        items.push((k, j_parse(bytes, i)));
+        j_skip(bytes, i);
+        if bytes[*i] == b',' {
+            *i += 1;
+        } else {
+            assert_eq!(bytes[*i], b'}');
+            *i += 1;
+            return JVal::Obj(items);
+        }
+    }
+}
+
+fn j_parse_arr(bytes: &[u8], i: &mut usize) -> JVal {
+    *i += 1;
+    let mut items = Vec::new();
+    j_skip(bytes, i);
+    if bytes[*i] == b']' {
+        *i += 1;
+        return JVal::Arr(items);
+    }
+    loop {
+        items.push(j_parse(bytes, i));
+        j_skip(bytes, i);
+        if bytes[*i] == b',' {
+            *i += 1;
+        } else {
+            assert_eq!(bytes[*i], b']');
+            *i += 1;
+            return JVal::Arr(items);
+        }
+    }
+}
+
+fn j_write_str(s: &str, out: &mut String) {
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn j_write(v: &JVal, out: &mut String) {
+    match v {
+        JVal::Obj(items) => {
+            out.push('{');
+            for (idx, (k, val)) in items.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                j_write_str(k, out);
+                out.push(':');
+                j_write(val, out);
+            }
+            out.push('}');
+        }
+        JVal::Arr(items) => {
+            out.push('[');
+            for (idx, val) in items.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                j_write(val, out);
+            }
+            out.push(']');
+        }
+        JVal::Str(s) => j_write_str(s, out),
+        JVal::Num(n) => out.push_str(n),
+        JVal::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        JVal::Null => out.push_str("null"),
+    }
+}
+
+fn j_to_bytes(v: &JVal) -> Vec<u8> {
+    let mut s = String::new();
+    j_write(v, &mut s);
+    s.into_bytes()
+}
+
+fn j_mutate_first_diff(a: &mut JVal, b: &JVal, replacement: &str) -> bool {
+    match (a, b) {
+        (JVal::Obj(aa), JVal::Obj(bb)) => {
+            for (ak, av) in aa.iter_mut() {
+                if let Some((_, bv)) = bb.iter().find(|(bk, _)| bk == ak) {
+                    if j_mutate_first_diff(av, bv, replacement) {
+                        return true;
+                    }
+                } else {
+                    replacement.clone_into(ak);
+                    return true;
+                }
+            }
+            false
+        }
+        (JVal::Arr(aa), JVal::Arr(bb)) => aa
+            .iter_mut()
+            .zip(bb.iter())
+            .any(|(av, bv)| j_mutate_first_diff(av, bv, replacement)),
+        (JVal::Str(sa), JVal::Str(sb)) if sa != sb => {
+            replacement.clone_into(sa);
+            true
+        }
+        (JVal::Num(na), JVal::Num(nb)) if na != nb => {
+            replacement.clone_into(na);
+            true
+        }
+        _ => false,
+    }
+}
+
+#[test]
+fn schema_file_round_trips_deterministically_and_sorts_canonically() {
+    let s1 = rich_schema();
+    let b1 = encode_schema_file(&s1).expect("encode rich");
+    let b2 = encode_schema_file(&s1).expect("encode rich again");
+    assert_eq!(b1, b2, "encoding must be deterministic");
+
+    let mut i = 0;
+    let parsed = j_parse(&b1, &mut i);
+    j_skip(&b1, &mut i);
+    assert_eq!(i, b1.len(), "single JSON value");
+    let JVal::Obj(root) = parsed else {
+        panic!("root must be JSON object");
+    };
+    assert_eq!(
+        root.iter()
+            .find(|(k, _)| k == "schema_version")
+            .map(|(_, v)| v),
+        Some(&JVal::Num("1".to_owned()))
+    );
+
+    let mut s_reordered = s1.clone();
+    s_reordered.choices.reverse();
+    s_reordered.tables.reverse();
+    for tb in &mut s_reordered.tables {
+        tb.indexes.reverse();
+        tb.links.reverse();
+        tb.unique_groups.reverse();
+    }
+    assert_eq!(
+        b1,
+        encode_schema_file(&s_reordered).expect("encode reordered")
+    );
+
+    let decoded = decode_schema_file(&b1).expect("decode rich");
+    assert_eq!(
+        decoded
+            .choices
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["status", "z_choice"]
+    );
+    assert_eq!(
+        decoded
+            .tables
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["person", "rich"]
+    );
+    let rich = &decoded.tables[1];
+    assert_eq!(
+        rich.indexes
+            .iter()
+            .map(|ix| ix.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["ix_a", "ix_z"]
+    );
+    assert_eq!(
+        rich.links
+            .iter()
+            .map(|l| l.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["l_a", "l_z"]
+    );
+    assert_eq!(
+        rich.unique_groups,
+        vec![
+            vec!["c_bool".to_owned(), "c_date".to_owned()],
+            vec!["c_text".to_owned(), "c_int".to_owned()],
+        ]
+    );
+    assert_eq!(rich.columns, s1.tables[0].columns);
+    assert_eq!(rich.search, s1.tables[0].search);
+    assert_eq!(rich.meaning, s1.tables[0].meaning);
+    assert_eq!(rich.history, s1.tables[0].history);
+    assert_eq!(rich.ttl, s1.tables[0].ttl);
+    assert_eq!(decoded.access_file, Some("access.lotaki".to_owned()));
+}
+
+#[test]
+fn schema_file_preserves_declared_order_of_columns_keys_groups_search_and_meaning() {
+    let mut base = table(
+        "t",
+        vec![
+            key_col("k1", scalar(ScalarType::Int)),
+            key_col("k2", scalar(ScalarType::Text)),
+            text_col("a"),
+            text_col("b"),
+        ],
+    );
+    base.unique_groups = vec![vec!["a".to_owned(), "b".to_owned()]];
+    base.search = vec![
+        NamedSpec {
+            name: None,
+            columns: vec!["a".to_owned()],
+        },
+        NamedSpec {
+            name: None,
+            columns: vec!["b".to_owned()],
+        },
+    ];
+    base.meaning = vec![
+        MeaningSpec {
+            name: None,
+            from: vec!["a".to_owned()],
+            size: 128,
+        },
+        MeaningSpec {
+            name: None,
+            from: vec!["b".to_owned()],
+            size: 256,
+        },
+    ];
+    let base_bytes = encode_schema_file(&schema(vec![base.clone()])).expect("base enc");
+
+    let mut swapped_col = base.clone();
+    swapped_col.columns.swap(2, 3);
+    let b = encode_schema_file(&schema(vec![swapped_col])).expect("enc");
+    assert_ne!(base_bytes, b);
+    assert_eq!(
+        decode_schema_file(&b).expect("dec").tables[0].columns[2].name,
+        "b"
+    );
+
+    let mut swapped_key = base.clone();
+    swapped_key.columns.swap(0, 1);
+    let b = encode_schema_file(&schema(vec![swapped_key])).expect("enc");
+    assert_ne!(base_bytes, b);
+    assert_eq!(
+        decode_schema_file(&b).expect("dec").tables[0].columns[0].name,
+        "k2"
+    );
+
+    let mut swapped_grp = base.clone();
+    swapped_grp.unique_groups = vec![vec!["b".to_owned(), "a".to_owned()]];
+    let b = encode_schema_file(&schema(vec![swapped_grp])).expect("enc");
+    assert_ne!(base_bytes, b);
+    assert_eq!(
+        decode_schema_file(&b).expect("dec").tables[0].unique_groups[0],
+        vec!["b", "a"]
+    );
+
+    let mut swapped_search = base.clone();
+    swapped_search.search.swap(0, 1);
+    let b = encode_schema_file(&schema(vec![swapped_search])).expect("enc");
+    assert_ne!(base_bytes, b);
+    assert_eq!(
+        decode_schema_file(&b).expect("dec").tables[0].search[0].columns,
+        vec!["b"]
+    );
+
+    let mut swapped_meaning = base;
+    swapped_meaning.meaning.swap(0, 1);
+    let b = encode_schema_file(&schema(vec![swapped_meaning])).expect("enc");
+    assert_ne!(base_bytes, b);
+    assert_eq!(
+        decode_schema_file(&b).expect("dec").tables[0].meaning[0].size,
+        256
+    );
+}
+
+#[test]
+fn schema_file_rejects_invalid_schemas_and_malformed_json() {
+    let mut bad = simple_schema();
+    bad.schema_version = 0;
+    assert!(encode_schema_file(&bad).is_err());
+    assert!(decode_schema_file(&[0xFF, 0xFE]).is_err());
+    assert!(decode_schema_file(b"{bad").is_err());
+
+    let valid_bytes = encode_schema_file(&simple_schema()).expect("encode");
+    let mut trailing = valid_bytes.clone();
+    trailing.extend_from_slice(b" {}");
+    assert!(decode_schema_file(&trailing).is_err());
+
+    let parse_root = |b: &[u8]| {
+        let mut i = 0;
+        match j_parse(b, &mut i) {
+            JVal::Obj(entries) => entries,
+            other => panic!("expected object, got {other:?}"),
+        }
+    };
+    let mut dup = parse_root(&valid_bytes);
+    dup.push(("schema_version".to_owned(), JVal::Num("1".to_owned())));
+    assert!(decode_schema_file(&j_to_bytes(&JVal::Obj(dup))).is_err());
+
+    for bad_ver in [
+        JVal::Num("0".to_owned()),
+        JVal::Num("1.0".to_owned()),
+        JVal::Str("1".to_owned()),
+    ] {
+        let mut entries = parse_root(&valid_bytes);
+        if let Some((_, v)) = entries.iter_mut().find(|(k, _)| k == "schema_version") {
+            *v = bad_ver;
+        }
+        assert!(decode_schema_file(&j_to_bytes(&JVal::Obj(entries))).is_err());
+    }
+    let mut missing = parse_root(&valid_bytes);
+    missing.retain(|(k, _)| k != "schema_version");
+    assert!(decode_schema_file(&j_to_bytes(&JVal::Obj(missing))).is_err());
+    let mut extra = parse_root(&valid_bytes);
+    extra.push(("unknown_extra_field".to_owned(), JVal::Bool(true)));
+    assert!(decode_schema_file(&j_to_bytes(&JVal::Obj(extra))).is_err());
+}
+
+#[test]
+fn schema_file_rejects_mutated_enums_scales_and_broken_links() {
+    let diff_reject = |a: &AppSchema, b: &AppSchema, replacement: &str, label: &str| {
+        let ba = encode_schema_file(a).expect(label);
+        let bb = encode_schema_file(b).expect(label);
+        let (mut ia, mut ib) = (0, 0);
+        let mut ja = j_parse(&ba, &mut ia);
+        let jb = j_parse(&bb, &mut ib);
+        assert!(
+            j_mutate_first_diff(&mut ja, &jb, replacement),
+            "{label}: expected diff"
+        );
+        assert!(
+            decode_schema_file(&j_to_bytes(&ja)).is_err(),
+            "{label}: mutated JSON must fail"
+        );
+    };
+
+    let mut m_val = simple_schema();
+    let mut mc = int_col("m");
+    mc.merge_mode = Some(MergeMode::Value);
+    m_val.tables[0].columns.push(mc);
+    let mut m_cnt = m_val.clone();
+    m_cnt.tables[0].columns[2].merge_mode = Some(MergeMode::Count);
+    diff_reject(&m_val, &m_cnt, "invalid_merge_mode", "MergeMode");
+
+    let mut k_sc = simple_schema();
+    k_sc.tables[0].columns.push(int_col("x"));
+    let mut k_ar = simple_schema();
+    k_ar.tables[0]
+        .columns
+        .push(col("x", array(ScalarType::Int)));
+    diff_reject(&k_sc, &k_ar, "invalid_kind", "AppColumnType kind");
+
+    let mut t_int = simple_schema();
+    t_int.tables[0].columns.push(int_col("x"));
+    let mut t_bool = simple_schema();
+    t_bool.tables[0]
+        .columns
+        .push(col("x", scalar(ScalarType::Bool)));
+    diff_reject(&t_int, &t_bool, "invalid_scalar", "ScalarType");
+
+    let mut d2 = simple_schema();
+    d2.tables[0]
+        .columns
+        .push(col("x", scalar(ScalarType::Decimal { scale: 2 })));
+    let mut d3 = simple_schema();
+    d3.tables[0]
+        .columns
+        .push(col("x", scalar(ScalarType::Decimal { scale: 3 })));
+    diff_reject(&d2, &d3, "39", "Decimal scale 39");
+
+    let make_lnk = |target: &str| {
+        let mut t1 = table(
+            "a",
+            vec![
+                id_key("a"),
+                col("l", AppColumnType::Link(target.to_owned())),
+            ],
+        );
+        t1.links.push(link_def("l", target, &["l"], false));
+        schema(vec![t1, table("b", vec![id_key("b")])])
+    };
+    diff_reject(&make_lnk("a"), &make_lnk("b"), "missing_tbl", "broken link");
+}
+
+fn src(path: &str, contents: &str) -> SourceFile {
+    SourceFile {
+        path: path.to_owned(),
+        contents: contents.to_owned(),
+    }
+}
+
+const LIB_FIXTURE: &str = r###"
+// #[derive(Table)] struct CommentFake { id: Id<CommentFake> }
+/// app! { DocFake { tables: [CommentFake] } }
+/* outer /* nested #[derive(Table)] struct BlockFake { id: Id<BlockFake> } */ still comment */
+use lotaki_schema::{Date, Decimal, Guarded, Id, Link, Time};
+use crate::types::{HTTPStatus, Person};
+use crate::sub::{self as submod, WorkOrder as OrderAlias};
+const S1: &str = "fake \" #[derive(Table)] app! { StrFake { tables: [A] } }";
+const C1: char = '"';
+const R1: &str = r#"#[derive(Table)] struct RawFake { id: Id<RawFake> }"#;
+const R2: &str = r##"app! { RawApp { tables: [RawFake] } }"##;
+pub mod types;
+pub mod sub;
+fn broken_queries() {
+    let _ = dql!("source task | where old_name == 1");
+    let _ = dql! { source broken };
+}
+#[cfg(test)]
+struct CfgFake { #[key] id: Id<CfgFake> }
+#[cfg(test)]
+mod tests {
+    #[derive(Table)]
+    struct TestOnly { #[key] id: Id<TestOnly> }
+}
+app! {
+    MainApp {
+        tables: [Person, OrderAlias,],
+        access: "access.lotaki",
+    }
+}
+"###;
+
+const TYPES_FIXTURE: &str = r"
+use lotaki_schema::{Id, Guarded};
+#[derive(Choice)]
+pub enum HTTPStatus { Open, ApiV2, ID, r#type }
+#[derive(lotaki_schema::Table)]
+#[table(people)]
+pub struct Person {
+    #[key] pub id: Id<Person>,
+    #[personal] #[unique] pub email: Guarded<String>,
+    #[personal] pub bio: Guarded<Option<String>>,
+}
+";
+
+const WORK_ORDER_FIXTURE: &str = r#"
+use lotaki_schema::{Date, Decimal, Guarded, Id, Link, Time};
+use super::super::types::{HTTPStatus, Person};
+#[derive(Table)]
+#[table(unique(site, title))]
+#[table(index(site, status))]
+#[table(history = "90 days")]
+#[table(ttl = "24 hours")]
+#[table(merge)]
+#[table(search(title))]
+#[table(meaning(from(title), size = 768))]
+pub struct WorkOrder {
+    #[key] pub id: Id<WorkOrder>,
+    #[link(delete_with)] pub owner: Link<Person>,
+    pub site: String,
+    pub title: String,
+    pub status: HTTPStatus,
+    pub r#type: String,
+    pub active: bool,
+    #[merge(count)] pub views: i64,
+    pub ratio: f64,
+    pub day: Date,
+    pub at: Time,
+    pub price: Decimal<2>,
+    pub raw: Vec<u8>,
+    pub data: JsonValue,
+    pub tags: Vec<String>,
+    pub opt_tags: Vec<Option<String>>,
+    pub blobs: Vec<Vec<u8>>,
+    pub opt_blobs: Vec<Option<Vec<u8>>>,
+    #[sealed] #[never_log] pub secret: String,
+    #[personal(by = owner)] pub note: Guarded<Option<String>>,
+    #[can_hide] #[merge] pub salary: Guarded<Decimal<2>>,
+    #[sealed] #[can_hide] pub margin: Guarded<String>,
+}
+"#;
+
+#[test]
+fn extract_handles_broken_dql_comments_strings_cfg_test_and_all_attributes() {
+    let sources = vec![
+        src("src/lib.rs", LIB_FIXTURE),
+        src("src/types.rs", TYPES_FIXTURE),
+        src(
+            "src/sub/mod.rs",
+            "pub mod leaf;\npub use self::leaf::WorkOrder;\n",
+        ),
+        src("src/sub/leaf.rs", WORK_ORDER_FIXTURE),
+        src(
+            "tests/something.rs",
+            "#[derive(Table)] struct ShouldSkip { #[key] id: Id<ShouldSkip> }\n",
+        ),
+    ];
+    let s1 = extract_schema_from_sources(&sources, None).expect("extract 1");
+    let s2 = extract_schema_from_sources(&sources, None).expect("extract 2");
+    assert_eq!(s1, s2);
+    assert_eq!(
+        encode_schema_file(&s1).expect("enc1"),
+        encode_schema_file(&s2).expect("enc2")
+    );
+    let mut assigner = SeqAssigner::new();
+    let core = s1.to_core_schema(&mut assigner).expect("to_core");
+    validate_schema(&core).expect("core validates");
+
+    assert_eq!(s1.access_file, Some("access.lotaki".to_owned()));
+    let choice = s1
+        .choices
+        .iter()
+        .find(|c| c.name == "http_status")
+        .expect("http_status");
+    assert_eq!(choice.variants, vec!["open", "api_v2", "id", "type"]);
+    let wo = s1
+        .tables
+        .iter()
+        .find(|t| t.name == "work_order")
+        .expect("work_order");
+    assert_eq!(wo.history.as_deref(), Some("90 days"));
+    assert_eq!(wo.ttl.as_deref(), Some("24 hours"));
+    assert!(wo.merge);
+    assert_eq!(
+        wo.unique_groups,
+        vec![vec!["site".to_owned(), "title".to_owned()]]
+    );
+    assert_eq!(wo.indexes.len(), 1);
+    assert_eq!(wo.search.len(), 1);
+    assert_eq!(wo.meaning.len(), 1);
+    assert_eq!(wo.meaning[0].size, 768);
+    assert!(wo.links.iter().any(|l| l.name == "owner" && l.delete_with));
+    assert!(wo.columns.iter().any(|c| c.name == "type"));
+    assert!(
+        wo.columns
+            .iter()
+            .any(|c| c.name == "raw" && c.ty == scalar(ScalarType::Bytes))
+    );
+    assert!(
+        wo.columns
+            .iter()
+            .any(|c| c.name == "blobs" && c.ty == array(ScalarType::Bytes))
+    );
+    assert!(
+        wo.columns
+            .iter()
+            .any(|c| c.name == "opt_blobs" && c.ty == array(ScalarType::Bytes))
+    );
+    assert!(
+        wo.columns
+            .iter()
+            .any(|c| c.name == "views" && c.merge_mode == Some(MergeMode::Count))
+    );
+    assert!(wo.columns.iter().any(|c| c.name == "salary"
+        && c.merge_mode == Some(MergeMode::Value)
+        && c.protection.can_hide));
+    assert!(
+        wo.columns
+            .iter()
+            .any(|c| c.name == "secret" && c.never_log && c.protection.sealed)
+    );
+}
+
+#[test]
+fn extract_resolves_duplicate_module_names_and_app_selection() {
+    let sources = vec![
+        src(
+            "src/main.rs",
+            "mod billing;\nmod sales;\napp! { BillingApp { tables: [billing::Item] } }\napp! { SalesApp { tables: [sales::Item] } }\napp! { BothApp { tables: [billing::Item, sales::Item] } }\n",
+        ),
+        src(
+            "src/billing.rs",
+            "#[derive(Table)] pub struct Item { #[key] pub id: Id<Item>, pub invoice_total: i64 }\n",
+        ),
+        src(
+            "src/sales.rs",
+            "#[derive(Table)] pub struct Item { #[key] pub id: Id<Item>, pub lead_score: i64 }\n",
+        ),
+    ];
+    assert!(extract_schema_from_sources(&sources, None).is_err());
+    assert!(extract_schema_from_sources(&sources, Some("Missing")).is_err());
+    assert!(extract_schema_from_sources(&sources, Some("BothApp")).is_err());
+    assert!(
+        extract_schema_from_sources(&sources, Some("BillingApp"))
+            .expect("BillingApp")
+            .tables[0]
+            .columns
+            .iter()
+            .any(|c| c.name == "invoice_total")
+    );
+    assert!(
+        extract_schema_from_sources(&sources, Some("SalesApp"))
+            .expect("SalesApp")
+            .tables[0]
+            .columns
+            .iter()
+            .any(|c| c.name == "lead_score")
+    );
+
+    let grouped = vec![
+        src(
+            "src/lib.rs",
+            "mod m;\nuse crate::m::{self, A as A2, B};\napp! { G { tables: [A2, B] } }\n",
+        ),
+        src(
+            "src/m.rs",
+            "#[derive(Table)] pub struct A { #[key] pub id: Id<A> }\n#[derive(Table)] pub struct B { #[key] pub id: Id<B>, pub a: Link<A> }\n",
+        ),
+    ];
+    assert!(extract_schema_from_sources(&grouped, None).is_ok());
+    assert!(extract_schema_from_sources(&[src("src/lib.rs", "fn f() {}")], None).is_err());
+    assert!(
+        extract_schema_from_sources(&[src("src/lib.rs", "app! { Empty { tables: [] } }")], None)
+            .is_err()
+    );
+    assert!(
+        extract_schema_from_sources(
+            &[src(
+                "src/lib.rs",
+                "#[derive(Table)] struct A { #[key] id: Id<A> }\napp! { Dup { tables: [A, A] } }"
+            )],
+            None
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn extract_rejects_bad_types_guarded_misuse_and_choices() {
+    let bad_tables = [
+        (
+            "Vec<Link<T>>",
+            "struct T { #[key] id: Id<T>, xs: Vec<Link<T>> }",
+        ),
+        (
+            "Vec<Option<Link<T>>>",
+            "struct T { #[key] id: Id<T>, xs: Vec<Option<Link<T>>> }",
+        ),
+        ("i32", "struct T { #[key] id: Id<T>, x: i32 }"),
+        ("u64", "struct T { #[key] id: Id<T>, x: u64 }"),
+        ("f32", "struct T { #[key] id: Id<T>, x: f32 }"),
+        (
+            "Vec<JsonValue>",
+            "struct T { #[key] id: Id<T>, x: Vec<JsonValue> }",
+        ),
+        (
+            "Vec<Vec<i64>>",
+            "struct T { #[key] id: Id<T>, x: Vec<Vec<i64>> }",
+        ),
+        (
+            "Option<Guarded<String>>",
+            "struct T { #[key] id: Id<T>, #[can_hide] x: Option<Guarded<String>> }",
+        ),
+        (
+            "plain personal",
+            "struct T { #[key] id: Id<T>, #[personal] x: String }",
+        ),
+        (
+            "plain can_hide",
+            "struct T { #[key] id: Id<T>, #[can_hide] x: String }",
+        ),
+        (
+            "unguarded Guarded",
+            "struct T { #[key] id: Id<T>, x: Guarded<String> }",
+        ),
+        (
+            "sealed Guarded",
+            "struct T { #[key] id: Id<T>, #[sealed] x: Guarded<String> }",
+        ),
+    ];
+    for (label, def) in bad_tables {
+        let code = format!("#[derive(Table)]\n{def}\napp! {{ A {{ tables: [T] }} }}\n");
+        let res = extract_schema_from_sources(&[src("src/lib.rs", &code)], None);
+        assert!(
+            matches!(res, Err(SchemaError::InvalidSchema { .. })),
+            "{label}: {res:?}"
+        );
+    }
+    let bad_choices = [
+        ("collision", "#[derive(Choice)] enum E { FooBar, foo_bar }"),
+        ("empty", "#[derive(Choice)] enum E {}"),
+        ("tuple", "#[derive(Choice)] enum E { A(i64) }"),
+        ("struct", "#[derive(Choice)] enum E { A { x: i64 } }"),
+        ("discriminant", "#[derive(Choice)] enum E { A = 1 }"),
+        ("generic", "#[derive(Choice)] enum E<T> { A }"),
+    ];
+    for (label, def) in bad_choices {
+        let code = format!(
+            "{def}\n#[derive(Table)] struct T {{ #[key] id: Id<T>, e: E }}\napp! {{ A {{ tables: [T] }} }}\n"
+        );
+        assert!(
+            extract_schema_from_sources(&[src("src/lib.rs", &code)], None).is_err(),
+            "choice {label}"
+        );
+    }
+}
+
+#[test]
+fn extract_rejects_bad_module_paths_and_missing_entry() {
+    assert!(
+        extract_schema_from_sources(
+            &[src(
+                "src/lib.rs",
+                "#[path = \"../escape.rs\"] mod x; app! { A { tables: [] } }"
+            )],
+            None
+        )
+        .is_err()
+    );
+    assert!(extract_schema_from_sources(&[src("src/lib.rs", "mod missing;\n#[derive(Table)] struct T { #[key] id: Id<T> }\napp! { A { tables: [T] } }")], None).is_err());
+    assert!(
+        extract_schema_from_sources(
+            &[
+                src("src/lib.rs", "mod foo;\n#[derive(Table)] struct T { #[key] id: Id<T> }\napp! { A { tables: [T] } }"),
+                src("src/foo.rs", ""),
+                src("src/foo/mod.rs", ""),
+            ],
+            None
+        )
+        .is_err()
+    );
+    assert!(extract_schema_from_sources(&[src("other/file.rs", "")], None).is_err());
+    assert!(
+        extract_schema_from_sources(
+            &[
+                src(
+                    "src/lib.rs",
+                    "#[derive(Table)] struct T { #[key] id: Id<T> }\napp! { A { tables: [T] } }"
+                ),
+                src("src/../evil.rs", ""),
+            ],
+            None
+        )
+        .is_err()
+    );
+}
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(prefix: &str) -> Self {
+        let base = std::env::temp_dir();
+        loop {
+            let n = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+            let path = base.join(format!("{prefix}-{}-{n}", std::process::id()));
+            if fs::create_dir(&path).is_ok() {
+                return Self { path };
+            }
+        }
+    }
+
+    fn write(&self, rel: &str, contents: &str) -> PathBuf {
+        let full = self.path.join(rel);
+        if let Some(parent) = full.parent() {
+            fs::create_dir_all(parent).expect("create parent");
+        }
+        fs::write(&full, contents).expect("write fixture");
+        full
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+struct CwdGuard {
+    original: PathBuf,
+}
+
+impl Drop for CwdGuard {
+    fn drop(&mut self) {
+        let _ = std::env::set_current_dir(&self.original);
+    }
+}
+
+fn assert_no_tmp_files(dir: &Path) {
+    for entry in fs::read_dir(dir).expect("read_dir") {
+        let name = entry
+            .expect("entry")
+            .file_name()
+            .to_string_lossy()
+            .into_owned();
+        assert!(!name.contains(".tmp"), "leftover temp file: {name}");
+    }
+}
+
+#[test]
+fn write_schema_file_writes_atomically_and_handles_bare_relative_output() {
+    let crate_dir = TempDir::new("lotaki-wsf-crate");
+    crate_dir.write(
+        "src/lib.rs",
+        "mod models;\nmod sub;\nuse models::Asset;\nuse sub::leaf::Leaf;\napp! { MyApp { tables: [Asset, Leaf], access: \"access.lotaki\" } }\n",
+    );
+    crate_dir.write(
+        "src/models.rs",
+        "#[derive(Table)] pub struct Asset { #[key] pub id: Id<Asset>, pub title: String }\n",
+    );
+    crate_dir.write("src/sub/mod.rs", "pub mod leaf;\n");
+    crate_dir.write(
+        "src/sub/leaf.rs",
+        "#[derive(Table)] pub struct Leaf { #[key] pub id: Id<Leaf> }\n",
+    );
+    crate_dir.write(
+        "access.lotaki",
+        "table asset {\n  allow read when member\n}\n",
+    );
+    crate_dir.write(
+        "tests/it.rs",
+        "#[derive(Table)] pub struct Fake { #[key] pub id: Id<Fake> }\n",
+    );
+
+    let out_dir = TempDir::new("lotaki-wsf-out");
+    let nested_out = out_dir.path.join("deep/lotaki.schema.json");
+    let s1 = write_schema_file(&crate_dir.path, None, &nested_out).expect("first write");
+    let b1 = fs::read(&nested_out).expect("read first");
+    let s2 = write_schema_file(&crate_dir.path, None, &nested_out).expect("second write");
+    assert_eq!(s1, s2);
+    assert_eq!(b1, fs::read(&nested_out).expect("read second"));
+    assert_eq!(decode_schema_file(&b1).expect("decode written"), s1);
+    assert_no_tmp_files(nested_out.parent().expect("parent"));
+
+    let _lock = CWD_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let _guard = CwdGuard {
+        original: std::env::current_dir().expect("cwd"),
+    };
+    let rel_dir = TempDir::new("lotaki-wsf-rel");
+    std::env::set_current_dir(&rel_dir.path).expect("chdir");
+    let rel_out = Path::new("lotaki.schema.json");
+    assert_eq!(
+        write_schema_file(&crate_dir.path, None, rel_out).expect("rel write"),
+        s1
+    );
+    assert_eq!(fs::read(rel_dir.path.join(rel_out)).expect("read rel"), b1);
+    assert_no_tmp_files(&rel_dir.path);
+}
+
+#[test]
+fn write_schema_file_refuses_missing_root_parent_traversal_and_symlinks() {
+    let out_dir = TempDir::new("lotaki-wsf-esc-out");
+    let out_file = out_dir.path.join("lotaki.schema.json");
+    assert!(matches!(
+        write_schema_file(&out_dir.path.join("missing"), None, &out_file),
+        Err(SchemaError::Io { .. })
+    ));
+
+    let outside = TempDir::new("lotaki-wsf-outside");
+    let outside_rs = outside.write(
+        "outside.rs",
+        "#[derive(Table)] pub struct Bad { #[key] pub id: Id<Bad> }\n",
+    );
+    let outside_lotaki = outside.write("outside.lotaki", "table bad { allow read when member }\n");
+
+    let esc = TempDir::new("lotaki-wsf-esc");
+    esc.write(
+        "src/lib.rs",
+        "#[path = \"../outside.rs\"] mod bad;\napp! { A { tables: [bad::Bad] } }\n",
+    );
+    assert!(write_schema_file(&esc.path, None, &out_file).is_err());
+
+    let sym_mod = TempDir::new("lotaki-wsf-sym-mod");
+    sym_mod.write(
+        "src/lib.rs",
+        "mod bad;\napp! { A { tables: [bad::Bad] } }\n",
+    );
+    symlink(&outside_rs, sym_mod.path.join("src/bad.rs")).expect("symlink mod");
+    assert!(write_schema_file(&sym_mod.path, None, &out_file).is_err());
+
+    let sym_attr = TempDir::new("lotaki-wsf-sym-attr");
+    sym_attr.write(
+        "src/lib.rs",
+        "#[path = \"linked.rs\"] mod bad;\napp! { A { tables: [bad::Bad] } }\n",
+    );
+    symlink(&outside_rs, sym_attr.path.join("src/linked.rs")).expect("symlink attr");
+    assert!(write_schema_file(&sym_attr.path, None, &out_file).is_err());
+
+    let sym_acc = TempDir::new("lotaki-wsf-sym-acc");
+    sym_acc.write("src/lib.rs", "#[derive(Table)] pub struct OkT { #[key] pub id: Id<OkT> }\napp! { A { tables: [OkT], access: \"access.lotaki\" } }\n");
+    symlink(&outside_lotaki, sym_acc.path.join("access.lotaki")).expect("symlink access");
+    assert!(write_schema_file(&sym_acc.path, None, &out_file).is_err());
+}
