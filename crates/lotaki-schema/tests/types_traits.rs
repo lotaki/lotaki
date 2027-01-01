@@ -19,7 +19,7 @@ use std::io::{self, ErrorKind};
 use std::panic::catch_unwind;
 use std::str::FromStr;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const TEN_POW_38_MINUS_1: i128 = 99_999_999_999_999_999_999_999_999_999_999_999_999;
 const TEN_POW_38: i128 = 100_000_000_000_000_000_000_000_000_000_000_000_000;
@@ -64,11 +64,7 @@ const CONST_TRY_DAY_UNDER: Result<DurationSpan, DurationRangeError> = try_days(M
 
 #[track_caller]
 fn must_ok<T: Debug, E: Debug>(res: Result<T, E>, label: &str) -> T {
-    assert!(res.is_ok(), "{label}: expected Ok, got {res:?}");
-    match res {
-        Ok(val) => val,
-        Err(_) => unreachable!("asserted Ok above"),
-    }
+    res.unwrap_or_else(|err| panic!("{label}: expected Ok, got {err:?}"))
 }
 
 fn hash_of<T: Hash>(value: &T) -> u64 {
@@ -157,6 +153,47 @@ fn unix_ms_from_id<T>(id: Id<T>) -> u64 {
     u64::from_be_bytes([
         0, 0, bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5],
     ])
+}
+
+fn now_unix_ms() -> u64 {
+    let since_epoch = must_ok(
+        SystemTime::now().duration_since(UNIX_EPOCH),
+        "system clock before unix epoch",
+    );
+    must_ok(u64::try_from(since_epoch.as_millis()), "unix ms fits u64")
+}
+
+#[test]
+fn id_new_no_permanent_drift_after_burst() {
+    let mut prev = Id::<CircularA>::new();
+    let bytes = prev.as_bytes();
+    assert_eq!(bytes[6] >> 4, 7, "UUID version nibble must be 7");
+    assert_eq!(bytes[8] >> 6, 2, "UUID variant top bits must be 10");
+
+    for _ in 1..20_000_usize {
+        let id = Id::<CircularA>::new();
+        let bytes = id.as_bytes();
+        assert_eq!(bytes[6] >> 4, 7, "UUID version nibble must be 7");
+        assert_eq!(bytes[8] >> 6, 2, "UUID variant top bits must be 10");
+        assert!(prev < id, "burst Id::new values must strictly increase");
+        prev = id;
+    }
+
+    thread::sleep(Duration::from_millis(60));
+    let wall_before = now_unix_ms();
+    let id_after = Id::<CircularA>::new();
+    let wall_after = now_unix_ms();
+
+    let after_bytes = id_after.as_bytes();
+    assert_eq!(after_bytes[6] >> 4, 7, "UUID version nibble must be 7");
+    assert_eq!(after_bytes[8] >> 6, 2, "UUID variant top bits must be 10");
+    assert!(prev < id_after, "post-sleep Id::new must sort after burst");
+
+    let id_ms = unix_ms_from_id(id_after);
+    assert!(
+        (wall_before..=wall_after).contains(&id_ms),
+        "expected id_ms ({id_ms}) within wall clock [{wall_before}, {wall_after}]"
+    );
 }
 
 #[test]
@@ -1257,6 +1294,10 @@ fn time_parse_overflow_and_offset_bounds() {
         "294248-01-01T00:00:00Z",
         "-290309-01-01T00:00:00Z",
         "9223372036854775807-01-01T00:00:00Z",
+        "9223372036854775808-02-29T00:00:00Z",
+        "-9223372036854775808-02-29T00:00:00Z",
+        "9999999999999999999999996-02-29T00:00:00Z",
+        "-9999999999999999999999996-02-29T00:00:00Z",
     ] {
         assert_eq!(Time::from_str(over), Err(SchemaError::Overflow), "{over:?}");
     }
@@ -1625,9 +1666,13 @@ fn traits_column_handle_and_protection() {
         assert!(!DemoItem::IS_PEOPLE);
     }
     assert_eq!(DemoPerson::schema_def().name, "demo_person");
+    assert_eq!(DemoItem::schema_def().name, "demo_item");
+    assert!(!DemoItem::schema_def().is_people);
     assert_eq!(DemoStatus::NAME, "demo_status");
     assert_eq!(DemoStatus::VARIANTS, &["open", "done"]);
     assert_eq!(DemoStatus::Open.as_str(), "open");
+    assert_eq!(DemoStatus::Done.as_str(), "done");
+    assert_eq!(DemoStatus::parse("open"), Ok(DemoStatus::Open));
     assert_eq!(DemoStatus::parse("done"), Ok(DemoStatus::Done));
     assert_eq!(DemoStatus::parse("bad"), Err(SchemaError::InvalidChoice));
 
