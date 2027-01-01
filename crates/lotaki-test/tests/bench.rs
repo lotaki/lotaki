@@ -1518,3 +1518,313 @@ fn run_lane_reached_pair_validates_and_measures() {
         assert_eq!(decode_run_json(&encoded), Ok(side.clone()));
     }
 }
+
+#[test]
+fn run_interleaved_rejects_mismatched_sample_counts() {
+    let cfg = PairConfig {
+        rounds: 5,
+        warmup_ops: 0,
+        measure_ops: 4,
+    };
+
+    let mut base_five = || Ok((durations_from_ns(&[10; 5]), Counters::default(), true));
+    let mut cand_four = || Ok((durations_from_ns(&[10; 4]), Counters::default(), true));
+    assert_eq!(
+        run_interleaved("wl", "host", cfg, "r", &mut base_five, &mut cand_four),
+        Err(BenchError::InvalidRule)
+    );
+
+    let round = RefCell::new(0usize);
+    let mut base_drift = || {
+        let mut r = round.borrow_mut();
+        *r += 1;
+        let len = if *r == 1 { 4 } else { 3 };
+        Ok((durations_from_ns(&vec![10; len]), Counters::default(), true))
+    };
+    let mut cand_four = || Ok((durations_from_ns(&[10; 4]), Counters::default(), true));
+    assert_eq!(
+        run_interleaved("wl", "host", cfg, "r", &mut base_drift, &mut cand_four),
+        Err(BenchError::InvalidRule)
+    );
+
+    let mut base_four = || Ok((durations_from_ns(&[10; 4]), Counters::default(), true));
+    let mut cand_two = || Ok((durations_from_ns(&[10; 2]), Counters::default(), true));
+    assert_eq!(
+        run_interleaved("wl", "host", cfg, "r", &mut base_four, &mut cand_two),
+        Err(BenchError::InvalidRule)
+    );
+
+    let mut base_empty = || Ok((Vec::new(), Counters::default(), true));
+    let mut cand_four = || Ok((durations_from_ns(&[10; 4]), Counters::default(), true));
+    assert_eq!(
+        run_interleaved("wl", "host", cfg, "r", &mut base_empty, &mut cand_four),
+        Err(BenchError::EmptySamples)
+    );
+}
+
+#[test]
+fn compare_with_baseline_exact_ratio_boundaries_and_general_ratio() {
+    let exact_run = |wl: &str, label: &str, v: u64| {
+        make_run(
+            wl,
+            "host",
+            label,
+            true,
+            make_stats((v, v, v), (v, v, v), None, 5),
+        )
+    };
+    let b = 9_007_199_254_740_992_u64;
+    let hi_base = exact_run("wl-hi", "baseline", b);
+
+    let report = compare_with_baseline(
+        &hi_base,
+        &exact_run("wl-hi", "candidate", b + 1),
+        RegressionRule { max_ratio: 1.0 },
+        &[],
+    )
+    .expect("exact 1.0 comparison");
+    assert_eq!(report.p50, CompareVerdict::SlowerBlocked);
+    assert_eq!(report.p99, CompareVerdict::SlowerBlocked);
+    assert!(report.blocked);
+
+    let rule_105 = RegressionRule { max_ratio: 1.05 };
+    let report = compare_with_baseline(
+        &hi_base,
+        &exact_run("wl-hi", "candidate", 9_457_559_217_478_042),
+        rule_105,
+        &[],
+    )
+    .expect("exact 1.05 over comparison");
+    assert_eq!(report.p50, CompareVerdict::SlowerBlocked);
+    assert_eq!(report.p99, CompareVerdict::SlowerBlocked);
+    assert!(report.blocked);
+
+    let report = compare_with_baseline(
+        &hi_base,
+        &exact_run("wl-hi", "candidate", 9_457_559_217_478_041),
+        rule_105,
+        &[],
+    )
+    .expect("exact 1.05 allowed comparison");
+    assert_eq!(report.p50, CompareVerdict::SlowerAllowed);
+    assert_eq!(report.p99, CompareVerdict::SlowerAllowed);
+    assert!(!report.blocked);
+
+    let rule_120 = RegressionRule { max_ratio: 1.20 };
+    let base = make_run(
+        "wl-g",
+        "host",
+        "baseline",
+        true,
+        make_stats((95, 100, 100), (95, 100, 100), None, 5),
+    );
+    let cand_ok = make_run(
+        "wl-g",
+        "host",
+        "candidate",
+        true,
+        make_stats((101, 120, 125), (101, 120, 125), None, 5),
+    );
+    let report = compare_with_baseline(&base, &cand_ok, rule_120, &[]).expect("1.20 allowed");
+    assert_eq!(report.p50, CompareVerdict::SlowerAllowed);
+    assert_eq!(report.p99, CompareVerdict::SlowerAllowed);
+    assert!(!report.blocked);
+
+    let cand_bad = make_run(
+        "wl-g",
+        "host",
+        "candidate",
+        true,
+        make_stats((101, 121, 125), (101, 121, 125), None, 5),
+    );
+    let report = compare_with_baseline(&base, &cand_bad, rule_120, &[]).expect("1.20 blocked");
+    assert_eq!(report.p50, CompareVerdict::SlowerBlocked);
+    assert_eq!(report.p99, CompareVerdict::SlowerBlocked);
+    assert!(report.blocked);
+}
+
+#[test]
+fn compare_with_baseline_rejects_whitespace_only_waivers() {
+    let rule = RegressionRule { max_ratio: 1.05 };
+    let base = make_run(
+        "wl-ws",
+        "host",
+        "baseline",
+        true,
+        make_stats((95, 100, 100), (195, 200, 200), None, 5),
+    );
+    let cand = make_run(
+        "wl-ws",
+        "host",
+        "candidate",
+        true,
+        make_stats((101, 120, 130), (201, 240, 260), None, 5),
+    );
+    let waivers = [
+        Waiver {
+            workload: "wl-ws".to_owned(),
+            metric: "p50".to_owned(),
+            reason: "   \t".to_owned(),
+            approved_by: "owner".to_owned(),
+        },
+        Waiver {
+            workload: "wl-ws".to_owned(),
+            metric: "p99".to_owned(),
+            reason: "valid".to_owned(),
+            approved_by: "\n ".to_owned(),
+        },
+    ];
+    let report = compare_with_baseline(&base, &cand, rule, &waivers).expect("whitespace waivers");
+    assert_eq!(report.p50, CompareVerdict::SlowerBlocked);
+    assert_eq!(report.p99, CompareVerdict::SlowerBlocked);
+    assert!(report.blocked);
+}
+
+fn invalid_stats_cases() -> Vec<(&'static str, SampleStats)> {
+    let mut base = full_valid_run().stats;
+    base.rounds = 4;
+    let mut zero_samples = full_valid_run().stats;
+    zero_samples.sample_count = 0;
+    let mut p50_lo = full_valid_run().stats;
+    p50_lo.p50_min_ns = 25;
+    let mut p50_hi = full_valid_run().stats;
+    p50_hi.p50_max_ns = 15;
+    let mut p99_lo = full_valid_run().stats;
+    p99_lo.p99_min_ns = 250;
+    let mut p99_hi = full_valid_run().stats;
+    p99_hi.p99_max_ns = 150;
+    let mut partial_p99_9 = full_valid_run().stats;
+    partial_p99_9.p99_9_min_ns = None;
+    let mut p99_9_too_early = full_valid_run().stats;
+    p99_9_too_early.sample_count = 9_999;
+    let mut p99_9_missing = full_valid_run().stats;
+    p99_9_missing.p99_9_min_ns = None;
+    p99_9_missing.p99_9_median_ns = None;
+    p99_9_missing.p99_9_max_ns = None;
+    let mut p99_9_lo = full_valid_run().stats;
+    p99_9_lo.p99_9_min_ns = Some(2_500);
+    let mut p99_9_hi = full_valid_run().stats;
+    p99_9_hi.p99_9_max_ns = Some(1_500);
+
+    vec![
+        ("rounds < 5", base),
+        ("sample_count == 0", zero_samples),
+        ("p50_min > p50_median", p50_lo),
+        ("p50_median > p50_max", p50_hi),
+        ("p99_min > p99_median", p99_lo),
+        ("p99_median > p99_max", p99_hi),
+        ("partial p99_9", partial_p99_9),
+        ("p99_9 present with sample_count < 10_000", p99_9_too_early),
+        ("p99_9 absent with sample_count >= 10_000", p99_9_missing),
+        ("p99_9_min > p99_9_median", p99_9_lo),
+        ("p99_9_median > p99_9_max", p99_9_hi),
+    ]
+}
+
+#[test]
+fn encode_run_json_validates_invariants_and_escaped_string_limits() {
+    for (label, stats) in invalid_stats_cases() {
+        let mut run = full_valid_run();
+        run.stats = stats;
+        let result = encode_run_json(&run);
+        assert!(
+            matches!(result, Err(BenchError::MalformedJson(_))),
+            "expected MalformedJson for {label}, got {result:?}"
+        );
+    }
+
+    for (label, value) in [
+        ("raw > 65536 bytes", "a".repeat(65_537)),
+        ("control escape > 65536 raw bytes", "\x00".repeat(10_923)),
+    ] {
+        for field in 0..5 {
+            let mut run = full_valid_run();
+            match field {
+                0 => run.workload.clone_from(&value),
+                1 => run.machine.clone_from(&value),
+                2 => run.label.clone_from(&value),
+                3 => run.git_rev = Some(value.clone()),
+                _ => run.reason.clone_from(&value),
+            }
+            let result = encode_run_json(&run);
+            assert!(
+                matches!(result, Err(BenchError::MalformedJson(_))),
+                "expected MalformedJson for field {field} ({label}), got {result:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn compare_with_baseline_validates_stats_and_sample_count() {
+    let rule = RegressionRule { max_ratio: 1.05 };
+    let valid_base = full_valid_run();
+    let mut valid_cand = full_valid_run();
+    valid_cand.label = "candidate".to_owned();
+
+    for (label, stats) in invalid_stats_cases() {
+        let mut bad_base = valid_base.clone();
+        bad_base.stats = stats.clone();
+        assert_eq!(
+            compare_with_baseline(&bad_base, &valid_cand, rule, &[]),
+            Err(BenchError::InvalidRule),
+            "baseline {label}"
+        );
+
+        let mut bad_cand = valid_cand.clone();
+        bad_cand.stats = stats;
+        assert_eq!(
+            compare_with_baseline(&valid_base, &bad_cand, rule, &[]),
+            Err(BenchError::InvalidRule),
+            "candidate {label}"
+        );
+    }
+
+    let base_five = make_run(
+        "wl-sc",
+        "host",
+        "baseline",
+        true,
+        make_stats((10, 10, 10), (20, 20, 20), None, 5),
+    );
+    let cand_ten = make_run(
+        "wl-sc",
+        "host",
+        "candidate",
+        true,
+        make_stats((10, 10, 10), (20, 20, 20), None, 10),
+    );
+    assert_eq!(
+        compare_with_baseline(&base_five, &cand_ten, rule, &[]),
+        Err(BenchError::InvalidRule)
+    );
+}
+
+#[test]
+fn run_lane_reached_pair_reports_honest_counter_scope() {
+    let pair = run_lane_reached_pair(
+        PairConfig {
+            rounds: 5,
+            warmup_ops: 1,
+            measure_ops: 2,
+        },
+        "test-host",
+    )
+    .expect("lane reached pair");
+    for side in [&pair.baseline, &pair.candidate] {
+        assert!(
+            side.reason.contains("Lane::open"),
+            "expected Lane::open in reason, got {:?}",
+            side.reason
+        );
+        assert!(
+            side.reason.contains("64"),
+            "expected 64 in reason, got {:?}",
+            side.reason
+        );
+        assert!(side.counters.open_ns.is_some_and(|v| v > 0));
+        assert!(side.counters.disk_bytes.is_some_and(|v| v > 0));
+        assert!(side.counters.bytes_written.is_some_and(|v| v > 0));
+        assert!(side.counters.bytes_read.is_some_and(|v| v > 0));
+    }
+}
