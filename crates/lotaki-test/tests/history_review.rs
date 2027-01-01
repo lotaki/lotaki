@@ -15,14 +15,22 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 struct FloorEnforcingTarget {
     inner: HistoryOracle,
     roots: BTreeSet<SpaceId>,
+    reach_on: BTreeSet<SpaceId>,
     floors: BTreeMap<SpaceId, Lsn>,
     children_starts: BTreeMap<SpaceId, Vec<(SpaceId, Lsn)>>,
     parents: BTreeMap<SpaceId, SpaceId>,
+    layer_targets: BTreeMap<LayerId, SpaceId>,
 }
 
 impl FloorEnforcingTarget {
     fn new() -> Self {
         Self::default()
+    }
+
+    fn bump_root_floor_if_off(&mut self, space: SpaceId, lsn: Lsn) {
+        if self.roots.contains(&space) && !self.reach_on.contains(&space) {
+            self.floors.insert(space, lsn);
+        }
     }
 
     fn is_pinned_by_child(&self, root: SpaceId, at: Lsn) -> bool {
@@ -69,22 +77,28 @@ impl HistoryTarget for FloorEnforcingTarget {
             }
             let res = self.inner.set_history_reach(tenant, Some(reach));
             assert_eq!(res, Ok(()), "inner rejected valid reach {reach:?}");
+            self.reach_on.insert(tenant);
             self.floors.insert(tenant, reach);
             Ok(())
         } else {
             let res = self.inner.set_history_reach(tenant, None);
             assert_eq!(res, Ok(()), "inner rejected turning history off");
+            self.reach_on.remove(&tenant);
             self.floors.insert(tenant, now);
             Ok(())
         }
     }
 
     fn put(&mut self, space: SpaceId, key: &[u8], value: &[u8]) -> Result<Lsn, HistoryError> {
-        self.inner.put(space, key, value)
+        let lsn = self.inner.put(space, key, value)?;
+        self.bump_root_floor_if_off(space, lsn);
+        Ok(lsn)
     }
 
     fn delete(&mut self, space: SpaceId, key: &[u8]) -> Result<Lsn, HistoryError> {
-        self.inner.delete(space, key)
+        let lsn = self.inner.delete(space, key)?;
+        self.bump_root_floor_if_off(space, lsn);
+        Ok(lsn)
     }
 
     fn branch(
@@ -113,7 +127,9 @@ impl HistoryTarget for FloorEnforcingTarget {
     }
 
     fn start_layer(&mut self, layer: LayerId, target: SpaceId) -> Result<Lsn, HistoryError> {
-        self.inner.start_layer(layer, target)
+        let lsn = self.inner.start_layer(layer, target)?;
+        self.layer_targets.insert(layer, target);
+        Ok(lsn)
     }
 
     fn stage_put(&mut self, layer: LayerId, key: &[u8], value: &[u8]) -> Result<Lsn, HistoryError> {
@@ -134,7 +150,13 @@ impl HistoryTarget for FloorEnforcingTarget {
     }
 
     fn reveal_layer(&mut self, layer: LayerId) -> Result<Lsn, HistoryError> {
-        self.inner.reveal_layer(layer)
+        let lsn = self.inner.reveal_layer(layer)?;
+        if let Some(&target) = self.layer_targets.get(&layer)
+            && self.inner.clone().fold_keys(layer, &[]).is_ok()
+        {
+            self.bump_root_floor_if_off(target, lsn);
+        }
+        Ok(lsn)
     }
 
     fn cancel_layer(&mut self, layer: LayerId) -> Result<Lsn, HistoryError> {
@@ -593,6 +615,35 @@ fn set_history_reach_off_discards_history_passes_drive_history() {
     assert_eq!(oracle.set_history_reach(t, Some(Lsn(5))), Ok(()));
     assert_eq!(oracle.kept_moments(t).unwrap(), vec![Lsn(5)]);
 
+    // While history is off, put, delete, and non-empty reveal_layer each raise the floor.
+    oracle.set_history_reach(t, None).unwrap();
+    let l_put = oracle.put(t, b"k", b"v5").unwrap();
+    assert_eq!(
+        oracle.set_history_reach(t, Some(Lsn(5))),
+        Err(HistoryError::BackwardsReach)
+    );
+    assert_eq!(oracle.set_history_reach(t, Some(l_put)), Ok(()));
+
+    oracle.set_history_reach(t, None).unwrap();
+    let l_del = oracle.delete(t, b"k").unwrap();
+    assert_eq!(
+        oracle.set_history_reach(t, Some(Lsn(l_del.0 - 1))),
+        Err(HistoryError::BackwardsReach)
+    );
+    assert_eq!(oracle.set_history_reach(t, Some(l_del)), Ok(()));
+
+    oracle.set_history_reach(t, None).unwrap();
+    let lyr = LayerId(2);
+    oracle.start_layer(lyr, t).unwrap();
+    oracle.stage_put(lyr, b"k", b"v6").unwrap();
+    let l_rev = oracle.reveal_layer(lyr).unwrap();
+    assert_eq!(
+        oracle.set_history_reach(t, Some(Lsn(l_rev.0 - 1))),
+        Err(HistoryError::BackwardsReach)
+    );
+    assert_eq!(oracle.set_history_reach(t, Some(l_rev)), Ok(()));
+    assert_eq!(oracle.get_at(t, l_rev, b"k").unwrap(), Some(b"v6".to_vec()));
+
     // 200 seeds each of PHASE_1 and WITH_LAYERS against a floor-enforcing target.
     for seed in 0..200_u64 {
         let mut target = FloorEnforcingTarget::new();
@@ -600,6 +651,117 @@ fn set_history_reach_off_discards_history_passes_drive_history() {
     }
     for seed in 0..200_u64 {
         let mut target = FloorEnforcingTarget::new();
+        drive_history(seed, HistoryDriveConfig::WITH_LAYERS, &mut target);
+    }
+}
+
+/// Discards any version written before the latest `Some(reach)` whenever `oldest_kept` was `None`,
+/// confirming `drive_history` re-enables at `Some(now)` even when `t` had no write while off.
+#[derive(Clone, Debug, Default)]
+struct StartOffStrictTarget {
+    inner: FloorEnforcingTarget,
+}
+
+impl HistoryTarget for StartOffStrictTarget {
+    fn create_tenant(&mut self, tenant: SpaceId) -> Result<Lsn, HistoryError> {
+        self.inner.create_tenant(tenant)
+    }
+
+    fn set_history_reach(
+        &mut self,
+        tenant: SpaceId,
+        oldest_kept: Option<Lsn>,
+    ) -> Result<(), HistoryError> {
+        if let Some(reach) = oldest_kept
+            && self.inner.roots.contains(&tenant)
+            && !self.inner.reach_on.contains(&tenant)
+        {
+            let now = self.inner.inner.lsn();
+            if reach < now {
+                return Err(HistoryError::BackwardsReach);
+            }
+        }
+        self.inner.set_history_reach(tenant, oldest_kept)
+    }
+
+    fn put(&mut self, space: SpaceId, key: &[u8], value: &[u8]) -> Result<Lsn, HistoryError> {
+        self.inner.put(space, key, value)
+    }
+
+    fn delete(&mut self, space: SpaceId, key: &[u8]) -> Result<Lsn, HistoryError> {
+        self.inner.delete(space, key)
+    }
+
+    fn branch(
+        &mut self,
+        branch: SpaceId,
+        parent: SpaceId,
+        start: Lsn,
+    ) -> Result<Lsn, HistoryError> {
+        self.inner.branch(branch, parent, start)
+    }
+
+    fn drop_branch(&mut self, branch: SpaceId) -> Result<Lsn, HistoryError> {
+        self.inner.drop_branch(branch)
+    }
+
+    fn start_layer(&mut self, layer: LayerId, target: SpaceId) -> Result<Lsn, HistoryError> {
+        self.inner.start_layer(layer, target)
+    }
+
+    fn stage_put(&mut self, layer: LayerId, key: &[u8], value: &[u8]) -> Result<Lsn, HistoryError> {
+        self.inner.stage_put(layer, key, value)
+    }
+
+    fn stage_delete(&mut self, layer: LayerId, key: &[u8]) -> Result<Lsn, HistoryError> {
+        self.inner.stage_delete(layer, key)
+    }
+
+    fn settle_clash(
+        &mut self,
+        layer: LayerId,
+        key: &[u8],
+        keep_layer: bool,
+    ) -> Result<Lsn, HistoryError> {
+        self.inner.settle_clash(layer, key, keep_layer)
+    }
+
+    fn reveal_layer(&mut self, layer: LayerId) -> Result<Lsn, HistoryError> {
+        self.inner.reveal_layer(layer)
+    }
+
+    fn cancel_layer(&mut self, layer: LayerId) -> Result<Lsn, HistoryError> {
+        self.inner.cancel_layer(layer)
+    }
+
+    fn fold_keys(&mut self, layer: LayerId, keys: &[Vec<u8>]) -> Result<Lsn, HistoryError> {
+        self.inner.fold_keys(layer, keys)
+    }
+
+    fn get_at(&self, space: SpaceId, at: Lsn, key: &[u8]) -> Result<Option<Vec<u8>>, HistoryError> {
+        self.inner.get_at(space, at, key)
+    }
+
+    fn scan_at(
+        &self,
+        space: SpaceId,
+        at: Lsn,
+        from: &[u8],
+        to: Option<&[u8]>,
+        backwards: bool,
+    ) -> Result<KeyValues, HistoryError> {
+        self.inner.scan_at(space, at, from, to, backwards)
+    }
+}
+
+#[test]
+fn start_off_strict_target_passes_drive_history() {
+    for seed in 0..200_u64 {
+        let mut target = StartOffStrictTarget::default();
+        drive_history(seed, HistoryDriveConfig::PHASE_1, &mut target);
+    }
+    for seed in 0..200_u64 {
+        let mut target = StartOffStrictTarget::default();
         drive_history(seed, HistoryDriveConfig::WITH_LAYERS, &mut target);
     }
 }

@@ -201,6 +201,15 @@ impl FlatCopyTarget {
         self.maybe_mark_clash_on_stage(layer, key);
         Ok(self.bump_lsn())
     }
+
+    fn bump_root_floor_if_off(&mut self, space: SpaceId, lsn: Lsn) {
+        if let Some(entry) = self.spaces.get_mut(&space)
+            && entry.parent.is_none()
+            && entry.oldest_kept.is_none()
+        {
+            entry.floor = lsn;
+        }
+    }
 }
 
 impl HistoryTarget for FlatCopyTarget {
@@ -270,6 +279,7 @@ impl HistoryTarget for FlatCopyTarget {
         let wrapped = Arc::new(copied);
         entry.current = Arc::clone(&wrapped);
         entry.snaps.insert(next, wrapped);
+        self.bump_root_floor_if_off(space, next);
         self.record_target_change(space, next, &[key.to_vec()]);
         Ok(next)
     }
@@ -285,6 +295,7 @@ impl HistoryTarget for FlatCopyTarget {
         let wrapped = Arc::new(copied);
         entry.current = Arc::clone(&wrapped);
         entry.snaps.insert(next, wrapped);
+        self.bump_root_floor_if_off(space, next);
         self.record_target_change(space, next, &[key.to_vec()]);
         Ok(next)
     }
@@ -449,6 +460,7 @@ impl HistoryTarget for FlatCopyTarget {
         space.snaps.insert(next, wrapped);
         self.layers.get_mut(&layer).expect("layer exists").state =
             FlatLayerState::Revealed { reveal_lsn: next };
+        self.bump_root_floor_if_off(target, next);
         self.record_target_change(target, next, &changed_keys);
         Ok(next)
     }
