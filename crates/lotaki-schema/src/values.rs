@@ -1,6 +1,7 @@
 //! Typed row identifiers, foreign-key links, and guarded field wrappers.
 
 use crate::error::SchemaError;
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::fmt::{self, Debug, Display, Formatter};
 use std::fs::File;
@@ -12,8 +13,87 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-static ID_BASE_TICK: OnceLock<u64> = OnceLock::new();
-static ID_SEQ: AtomicU64 = AtomicU64::new(0);
+const ENTROPY_POOL_BYTES: usize = 512;
+
+static ID_LAST_MS: AtomicU64 = AtomicU64::new(0);
+static ID_SEQ: OnceLock<AtomicU64> = OnceLock::new();
+
+struct EntropyPool {
+    buf: [u8; ENTROPY_POOL_BYTES],
+    pos: usize,
+    refills: u64,
+}
+
+impl EntropyPool {
+    fn refill(&mut self) {
+        let _ok = File::open("/dev/urandom")
+            .and_then(|mut file| file.read_exact(&mut self.buf))
+            .is_ok();
+        self.refills = self.refills.wrapping_add(1);
+        let mut state = current_unix_nanos()
+            ^ u64::from(std::process::id()).rotate_left(32)
+            ^ self.refills.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let (chunks, _) = self.buf.as_chunks_mut::<8>();
+        for chunk in chunks {
+            let mixed = splitmix64(&mut state).to_le_bytes();
+            for (dst, src) in chunk.iter_mut().zip(mixed) {
+                *dst ^= src;
+            }
+        }
+        self.pos = 0;
+    }
+
+    fn next_8(&mut self) -> [u8; 8] {
+        if self.pos >= ENTROPY_POOL_BYTES {
+            self.refill();
+        }
+        let out = self
+            .buf
+            .get(self.pos..self.pos.wrapping_add(8))
+            .and_then(|slice| <[u8; 8]>::try_from(slice).ok())
+            .unwrap_or([0_u8; 8]);
+        self.pos = self.pos.wrapping_add(8);
+        out
+    }
+}
+
+thread_local! {
+    static ENTROPY_POOL: RefCell<EntropyPool> = const {
+        RefCell::new(EntropyPool {
+            buf: [0_u8; ENTROPY_POOL_BYTES],
+            pos: ENTROPY_POOL_BYTES,
+            refills: 0,
+        })
+    };
+}
+
+fn current_unix_ms() -> u64 {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let [m0, m1, m2, m3, m4, m5, ..] = millis.to_le_bytes();
+    u64::from_le_bytes([m0, m1, m2, m3, m4, m5, 0, 0])
+}
+
+fn current_unix_nanos() -> u64 {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let [n0, n1, n2, n3, n4, n5, n6, n7, ..] = nanos.to_le_bytes();
+    u64::from_le_bytes([n0, n1, n2, n3, n4, n5, n6, n7])
+}
+
+fn splitmix64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+fn next_random_bytes() -> [u8; 8] {
+    ENTROPY_POOL.with(|pool| pool.borrow_mut().next_8())
+}
 
 fn hex_nibble(byte: u8) -> Result<u8, SchemaError> {
     match byte {
@@ -38,30 +118,25 @@ pub struct Id<T> {
 impl<T> Id<T> {
     /// Generates a new RFC 9562 UUID v7 identifier with version `7` and variant `10` bits.
     ///
-    /// The timestamp prefix starts from process-start Unix milliseconds shifted left 12 bits and
-    /// advances monotonically via an atomic sequence counter so sequential calls strictly increase
-    /// even beyond 4,096 identifiers in a single millisecond.
+    /// The timestamp prefix reads live Unix milliseconds via an atomic `fetch_max` watermark so
+    /// the prefix advances with the clock and never moves backward. A process-wide atomic sequence
+    /// counter seeded from buffered entropy masked to `0x07FF` increments on each call so
+    /// sequential identifiers strictly increase even beyond 4,096 identifiers per millisecond.
+    /// Random bytes come from a thread-local 512-byte `/dev/urandom` pool (refilled once per 64
+    /// identifiers per thread) mixed by XOR with `SplitMix64` output seeded from Unix nanoseconds, process
+    /// ID, and a per-thread refill counter.
     #[must_use]
     pub fn new() -> Self {
-        let base = *ID_BASE_TICK.get_or_init(|| {
-            let millis = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis());
-            let [m0, m1, m2, m3, m4, m5, ..] = millis.to_le_bytes();
-            u64::from_le_bytes([m0, m1, m2, m3, m4, m5, 0, 0]) << 12
-        });
-        let tick = base.wrapping_add(ID_SEQ.fetch_add(1, AtomicOrdering::Relaxed));
+        let now_ms = current_unix_ms();
+        let prev_ms = ID_LAST_MS.fetch_max(now_ms, AtomicOrdering::AcqRel);
+        let base_ms = prev_ms.max(now_ms);
+        let seq = ID_SEQ
+            .get_or_init(|| AtomicU64::new(u64::from_le_bytes(next_random_bytes()) & 0x07FF))
+            .fetch_add(1, AtomicOrdering::Relaxed);
+        let tick = (base_ms << 12).wrapping_add(seq);
         let [_, _, t0, t1, t2, t3, t4, t5] = (tick >> 12).to_be_bytes();
         let [_, _, _, _, _, _, s_hi, s_lo] = tick.to_be_bytes();
-
-        let mut rand = [0_u8; 8];
-        let seeded = u8::from(
-            File::open("/dev/urandom")
-                .and_then(|mut file| file.read_exact(&mut rand))
-                .is_ok(),
-        );
-        let [r0, r1, r2, r3, r4, r5, r6, r7] = rand;
-        let [p0, p1, p2, p3] = std::process::id().to_le_bytes();
+        let [r0, r1, r2, r3, r4, r5, r6, r7] = next_random_bytes();
 
         Self::from_bytes([
             t0,
@@ -76,10 +151,10 @@ impl<T> Id<T> {
             r1,
             r2,
             r3,
-            r4 ^ p0,
-            r5 ^ p1,
-            r6 ^ p2,
-            r7 ^ p3 ^ seeded,
+            r4,
+            r5,
+            r6,
+            r7,
         ])
     }
 

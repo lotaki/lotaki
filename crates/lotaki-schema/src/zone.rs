@@ -307,9 +307,12 @@ pub struct Zone {
 
 impl Zone {
     /// Parses a supported IANA time zone name or Link alias.
+    ///
+    /// All zero-offset aliases (`"Etc/UTC"`, `"Etc/GMT"`, `"Etc/GMT0"`, `"Etc/GMT+0"`, and
+    /// `"Etc/GMT-0"`) canonicalize to `"UTC"`.
     pub fn parse(name: &str) -> Result<Self, SchemaError> {
         let canonical = match name {
-            "Etc/UTC" => "UTC",
+            "Etc/UTC" | "Etc/GMT" | "Etc/GMT0" | "Etc/GMT+0" | "Etc/GMT-0" => "UTC",
             "Asia/Calcutta" => "Asia/Kolkata",
             other => other,
         };
@@ -336,6 +339,9 @@ impl Zone {
     }
 
     /// Returns the bundled time zone rule table version identifier.
+    ///
+    /// The bundled table carries modern rules only (`2009` onward); historical DST transitions
+    /// before `2009` are omitted.
     #[must_use]
     pub fn data_version() -> &'static str {
         "2026f-core"

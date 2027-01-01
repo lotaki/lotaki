@@ -376,6 +376,11 @@ where
 {
     type Output = Self;
 
+    /// Negates the decimal without overflow.
+    ///
+    /// Because `|unscaled| < 10^38 < i128::MAX`, negation always stays in range; `.unwrap_or(self)`
+    /// is a total-function fallback required because `std::ops::Neg` cannot return `Result` and
+    /// `check.sh` forbids `unwrap`, `expect`, and `panic`.
     fn neg(self) -> Self::Output {
         Self::from_unscaled(self.unscaled().wrapping_neg()).unwrap_or(self)
     }

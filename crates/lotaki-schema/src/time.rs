@@ -198,6 +198,11 @@ impl Display for Date {
 impl FromStr for Date {
     type Err = SchemaError;
 
+    /// Parses a fixed-width `YYYY-MM-DD` date.
+    ///
+    /// Length and ASCII digit syntax are validated before year bounds `1..=9999`
+    /// (`SchemaError::DateOutOfRange`), which are validated before month and day validity
+    /// (`SchemaError::InvalidDate`), matching `Date::from_ymd`.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let Ok(raw) = <[u8; 10]>::try_from(text.as_bytes()) else {
             return Err(SchemaError::InvalidDate);
@@ -301,15 +306,16 @@ fn parse_rfc3339_year(bytes: &[u8]) -> Result<(i64, &[u8]), SchemaError> {
     if year_bytes.len() < 4 || (year_bytes.len() > 4 && year_bytes.first() == Some(&b'0')) {
         return Err(SchemaError::InvalidTime);
     }
-    let year_abs = year_bytes
-        .iter()
-        .try_fold(0_i64, |acc, &b| {
-            ascii_digit(b).and_then(|d| {
-                acc.checked_mul(10)
-                    .and_then(|v| v.checked_add(i64::from(d)))
-            })
-        })
-        .ok_or(SchemaError::InvalidTime)?;
+    if !year_bytes.iter().all(u8::is_ascii_digit) {
+        return Err(SchemaError::InvalidTime);
+    }
+    let year_abs = year_bytes.iter().fold(0_i64, |acc, &b| {
+        acc.saturating_mul(10)
+            .saturating_add(i64::from(b.wrapping_sub(b'0')))
+    });
+    if neg_year && year_abs == 0 {
+        return Err(SchemaError::InvalidTime);
+    }
     let year = if neg_year {
         year_abs.wrapping_neg()
     } else {
@@ -424,6 +430,9 @@ impl FromStr for Time {
         };
         let (frac_micros, tail) = parse_rfc3339_frac(dt.tail)?;
         let offset_micros = parse_rfc3339_offset(tail)?;
+        if !(-290_309..=294_248).contains(&year) {
+            return Err(SchemaError::Overflow);
+        }
         let days = i128::from(days_from_civil(year, dt.month, dt.day));
         let tod = i128::from(dt.hour)
             .wrapping_mul(i128::from(MICROS_PER_HOUR))
