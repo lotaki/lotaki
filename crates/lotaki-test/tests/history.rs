@@ -1182,14 +1182,11 @@ fn hand_written_s5_histories() {
     with_pair(|p| {
         let tenant = SpaceId(1);
         let layer = LayerId(2);
-        let l_create = p.create_tenant(tenant).unwrap();
-        assert_eq!(l_create, Lsn(1));
+        assert_eq!(p.create_tenant(tenant).unwrap(), Lsn(1));
         p.set_history_reach(tenant, Some(Lsn(1))).unwrap();
 
-        let l_v1 = p.put(tenant, b"k", b"v1").unwrap();
-        assert_eq!(l_v1, Lsn(2));
-        let l_start = p.start_layer(layer, tenant).unwrap();
-        assert_eq!(l_start, Lsn(3));
+        assert_eq!(p.put(tenant, b"k", b"v1").unwrap(), Lsn(2));
+        assert_eq!(p.start_layer(layer, tenant).unwrap(), Lsn(3));
         let l_stage = p.stage_put(layer, b"k", b"v2").unwrap();
         assert_eq!(l_stage, Lsn(4));
         let l_reveal = p.reveal_layer(layer).unwrap();
@@ -1245,8 +1242,6 @@ fn hand_written_s5_histories() {
         );
     });
 
-    // History 3: parent writes k = "p1", branch starts, layer in branch stages delete and reveals,
-    // hiding "p1" in the branch; later parent write k = "p2" stays invisible in the branch.
     with_pair(|p| {
         let parent = SpaceId(1);
         let branch = SpaceId(2);
@@ -1276,8 +1271,9 @@ fn hand_written_s5_histories() {
         );
 
         let l_parent_p2 = p.put(parent, b"k", b"p2").unwrap();
-        let l_parent_del_gone = p.delete(parent, b"gone").unwrap();
         assert_eq!(p.get_at(branch, l_parent_p2, b"k").unwrap(), None);
+        let l_parent_del_gone = p.delete(parent, b"gone").unwrap();
+        assert_eq!(p.get_at(branch, l_parent_del_gone, b"k").unwrap(), None);
         assert_eq!(
             p.get_at(branch, l_parent_del_gone, b"gone").unwrap(),
             Some(b"g1".to_vec())
@@ -1671,7 +1667,8 @@ fn layer_clashes_settle_and_parent_isolation() {
 
         // Writing to a parent does NOT clash with a layer targeting its child branch.
         let br = SpaceId(50);
-        let l_br = p.branch(br, t1, l_rev11).unwrap();
+        let l_cur = p.oracle.lsn();
+        let l_br = p.branch(br, t1, l_cur).unwrap();
         assert!(l_br > Lsn(0));
         let l_child = LayerId(51);
         p.start_layer(l_child, br).unwrap();
