@@ -4190,3 +4190,274 @@ fn recording_disk_error_and_edge_paths() {
     )
     .expect("noop replay");
 }
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers final 18 error and permission-failure regions across cuts.rs and record.rs"
+)]
+fn remaining_error_and_edge_regions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct RestorePerms(PathBuf);
+    impl Drop for RestorePerms {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    let root = Path::new("lane");
+    let ok_open = |_: &Path, _: Arc<RecordingDisk>, e: &ExpectedState| OpenOutcome::Opened {
+        store: Arc::new(Memory::new()),
+        recovered_lsn: e.must_have_lsn,
+    };
+    let ok_fu = |_: &dyn Store, e: &ExpectedState| Ok(e.clone());
+    let strict_cfg = PowerCutConfig {
+        seed: 1,
+        order: DiskOrder::StrictFlushedOnly,
+        tear: TearGranularity::WholeOp,
+        stride: 100,
+        random_subsets: 0,
+        second_cut: false,
+    };
+    let ordered_cfg = PowerCutConfig {
+        order: DiskOrder::OrderedWrites,
+        ..strict_cfg
+    };
+
+    let unmapped_trace = RecordedTrace {
+        ops: vec![DiskOp::CreateDirAll {
+            path: PathBuf::from("elsewhere"),
+        }],
+        poison_events: vec![],
+    };
+
+    // 1. cuts.rs L276, L355: invalid source_root under OrderedWrites.
+    assert!(matches!(
+        run_power_cuts(
+            &unmapped_trace,
+            Path::new("/"),
+            &expected_empty(),
+            ordered_cfg,
+            &ok_open,
+            &ok_fu,
+        ),
+        Err(RigError::InvalidConfig(_))
+    ));
+    // 2. cuts.rs L277: unmapped op path under OrderedWrites.
+    assert!(matches!(
+        run_power_cuts(
+            &unmapped_trace,
+            root,
+            &expected_empty(),
+            ordered_cfg,
+            &ok_open,
+            &ok_fu,
+        ),
+        Err(RigError::InvalidConfig(_))
+    ));
+    // 3. cuts.rs L368: unmapped op path under StrictFlushedOnly.
+    assert!(matches!(
+        run_power_cuts(
+            &unmapped_trace,
+            root,
+            &expected_empty(),
+            strict_cfg,
+            &ok_open,
+            &ok_fu,
+        ),
+        Err(RigError::InvalidConfig(_))
+    ));
+    // 4. cuts.rs L877: sweep_failed_flushes propagates RigError from run_power_cuts.
+    assert!(matches!(
+        sweep_failed_flushes(
+            &[FaultKind::SyncDir],
+            KernelWriteModel::DropUnwritten,
+            strict_cfg,
+            &|_| ExpectedFaultBehavior::IoOrDamaged,
+            &|d| {
+                let _ = d.create_dir_all(root);
+                let _ = d.sync_dir(Path::new("."));
+                let res = d.sync_dir(root);
+                WorkloadOutcome {
+                    source_root: root.to_path_buf(),
+                    store: None,
+                    expected: ExpectedState {
+                        must_have_lsn: Lsn(1),
+                        max_seen_lsn: Lsn(1),
+                        rows_by_lsn: vec![(Lsn(1), vec![])],
+                    },
+                    call_result: res,
+                }
+            },
+            &ok_open,
+            &|_, _| Ok(expected_empty()),
+        ),
+        Err(RigError::InvalidConfig(_))
+    ));
+
+    // 5. record.rs L677: resolve_entry on "/" and "." returns None (file_name() is None).
+    let disk = RecordingDisk::new(123);
+    assert!(disk.open_file(Path::new("/"), OpenMode::Read).is_err());
+    assert!(disk.remove_file(Path::new(".")).is_err());
+
+    // 6. record.rs L1088: PoisonMark::DirDirty outside source_root.
+    let tmp = TempDir::new("rem_err");
+    let bad_dir_poison = RecordedTrace {
+        ops: vec![DiskOp::CreateDirAll {
+            path: root.to_path_buf(),
+        }],
+        poison_events: vec![(
+            1,
+            PoisonMark::DirDirty {
+                path: PathBuf::from("elsewhere"),
+            },
+        )],
+    };
+    assert!(matches!(
+        RecordingDisk::materialize_cut(
+            &bad_dir_poison,
+            root,
+            &CutSpec {
+                cut_index: 0,
+                order: DiskOrder::StrictFlushedOnly,
+                tear: TearGranularity::WholeOp,
+                surviving_unflushed: vec![],
+                tear_len: None,
+                seed: 1,
+            },
+            &tmp.path().join("bad_dir_poison"),
+        ),
+        Err(RigError::InvalidConfig(_))
+    ));
+
+    // 7. record.rs L1604: tear_len with surviving SetLen and no WriteAllAt.
+    let sl_disk = RecordingDisk::new(124);
+    sl_disk.create_dir_all(root).unwrap();
+    sl_disk.sync_dir(Path::new(".")).unwrap();
+    let slf = sl_disk
+        .open_file(&root.join("s"), OpenMode::CreateNew)
+        .unwrap();
+    slf.sync_data().unwrap();
+    sl_disk.sync_dir(root).unwrap();
+    slf.set_len(16).unwrap();
+    let sl_trace = sl_disk.trace();
+    let setlen_idx = sl_trace.ops.len() - 1;
+    assert!(matches!(
+        RecordingDisk::materialize_cut(
+            &sl_trace,
+            root,
+            &CutSpec {
+                cut_index: setlen_idx,
+                order: DiskOrder::OrderedWrites,
+                tear: TearGranularity::Sector512,
+                surviving_unflushed: vec![setlen_idx],
+                tear_len: Some(1),
+                seed: 1,
+            },
+            &tmp.path().join("tear_setlen"),
+        ),
+        Err(RigError::InvalidConfig(_))
+    ));
+
+    // 8. record.rs L2022: write_all_at offset overflow on an unfaulted writable handle.
+    assert!(slf.write_all_at(u64::MAX - 10, &[1u8; 32]).is_err());
+
+    // 9. record.rs L2056: SetLen fault under KeepUnwrittenReadable leaves length unchanged.
+    let fd_sl_k = sl_disk.with_fault(
+        FaultKind::SetLen,
+        0,
+        KernelWriteModel::KeepUnwrittenReadable,
+    );
+    let slf_k = fd_sl_k
+        .open_file(&root.join("s"), OpenMode::ReadWrite)
+        .unwrap();
+    assert!(slf_k.set_len(32).is_err());
+    assert_eq!(slf_k.file_len().unwrap(), 16);
+
+    // 10. Real OS RigError::Io paths (L768, L774, L781, L852).
+    let ro_parent = tmp.path().join("ro_parent");
+    std::fs::create_dir_all(&ro_parent).unwrap();
+    let _guard_parent = RestorePerms(ro_parent.clone());
+    std::fs::set_permissions(&ro_parent, std::fs::Permissions::from_mode(0o555)).unwrap();
+    assert!(matches!(
+        sl_disk.materialize_to(&ro_parent.join("new"), MaterializeState::SyncedOnly),
+        Err(RigError::Io(_))
+    ));
+    assert!(matches!(
+        RecordingDisk::materialize_cut(
+            &sl_trace,
+            root,
+            &CutSpec {
+                cut_index: setlen_idx,
+                order: DiskOrder::StrictFlushedOnly,
+                tear: TearGranularity::WholeOp,
+                surviving_unflushed: vec![],
+                tear_len: None,
+                seed: 1,
+            },
+            &ro_parent.join("cut"),
+        ),
+        Err(RigError::Io(_))
+    ));
+
+    let ro_empty = tmp.path().join("ro_empty");
+    std::fs::create_dir_all(&ro_empty).unwrap();
+    let _guard_empty = RestorePerms(ro_empty.clone());
+    std::fs::set_permissions(&ro_empty, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let top_disk = RecordingDisk::new(125);
+    let tf = top_disk
+        .open_file(Path::new("top"), OpenMode::CreateNew)
+        .unwrap();
+    tf.write_all_at(0, b"hi").unwrap();
+    assert!(matches!(
+        top_disk.materialize_to(&ro_empty, MaterializeState::IncludeUnsynced),
+        Err(RigError::Io(_))
+    ));
+
+    let abs_disk = RecordingDisk::new(127);
+    let af = abs_disk
+        .open_file(Path::new("/abs_top"), OpenMode::CreateNew)
+        .unwrap();
+    af.write_all_at(0, b"hi").unwrap();
+    assert!(matches!(
+        abs_disk.materialize_to(&ro_empty, MaterializeState::IncludeUnsynced),
+        Err(RigError::Io(_))
+    ));
+
+    let nul_disk = RecordingDisk::new(126);
+    nul_disk.create_dir_all(root).unwrap();
+    let nf = nul_disk
+        .open_file(&root.join("a\0b"), OpenMode::CreateNew)
+        .unwrap();
+    nf.write_all_at(0, b"x").unwrap();
+    assert!(matches!(
+        nul_disk.materialize_to(&tmp.path().join("nul"), MaterializeState::IncludeUnsynced),
+        Err(RigError::Io(_))
+    ));
+
+    let unreadable = tmp.path().join("unreadable");
+    std::fs::create_dir_all(&unreadable).unwrap();
+    let _guard_unreadable = RestorePerms(unreadable.clone());
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(matches!(
+        sl_disk.materialize_to(&unreadable, MaterializeState::SyncedOnly),
+        Err(RigError::Io(_))
+    ));
+    assert!(matches!(
+        RecordingDisk::materialize_cut(
+            &sl_trace,
+            root,
+            &CutSpec {
+                cut_index: setlen_idx,
+                order: DiskOrder::StrictFlushedOnly,
+                tear: TearGranularity::WholeOp,
+                surviving_unflushed: vec![],
+                tear_len: None,
+                seed: 1,
+            },
+            &unreadable,
+        ),
+        Err(RigError::Io(_))
+    ));
+}
