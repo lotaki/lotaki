@@ -10,7 +10,7 @@ use std::fmt::{self, Display, Formatter};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc,
+    Arc, Barrier,
     atomic::{AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
@@ -394,14 +394,7 @@ pub fn run_interleaved(
     candidate: &mut dyn FnMut() -> Result<(Vec<Duration>, Counters, bool), BenchError>,
 ) -> Result<BenchPair, BenchError> {
     check_cfg(cfg)?;
-    let (mut bp, mut cp, mut bc, mut cc, mut bn, mut cn) = (
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        usize::MAX,
-        usize::MAX,
-    );
+    let (mut bp, mut cp, mut bc, mut cc) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let step = |f: &mut dyn FnMut() -> Result<(Vec<Duration>, Counters, bool), BenchError>| {
         let (s, c, ok) = f()?;
         if !ok {
@@ -409,20 +402,40 @@ pub fn run_interleaved(
                 workload: workload.to_owned(),
             });
         }
-        Ok((compute_percentiles(&s)?, c, s.len()))
+        if s.is_empty() {
+            return Err(BenchError::EmptySamples);
+        }
+        if s.len() != cfg.measure_ops {
+            return Err(BenchError::InvalidRule);
+        }
+        Ok((percentiles_nonempty(&s), c))
     };
     for _ in 0..cfg.rounds {
-        let (p, c, n) = step(baseline)?;
+        let (p, c) = step(baseline)?;
         bp.push(p);
         bc.push(c);
-        bn = bn.min(n);
-        let (p, c, n) = step(candidate)?;
+        let (p, c) = step(candidate)?;
         cp.push(p);
         cc.push(c);
-        cn = cn.min(n);
     }
-    let b = build_run(workload, machine, "baseline", reason, &bp, &bc, bn);
-    let c = build_run(workload, machine, "candidate", reason, &cp, &cc, cn);
+    let b = build_run(
+        workload,
+        machine,
+        "baseline",
+        reason,
+        &bp,
+        &bc,
+        cfg.measure_ops,
+    );
+    let c = build_run(
+        workload,
+        machine,
+        "candidate",
+        reason,
+        &cp,
+        &cc,
+        cfg.measure_ops,
+    );
     let (bs, cs) = (&b.stats, &c.stats);
     let p50_verdict = verdict(
         workload,
@@ -464,12 +477,27 @@ fn verdict(
     if c.2 < b.0 {
         return CompareVerdict::Faster;
     }
-    #[allow(clippy::cast_precision_loss, reason = "median ratio uses f64")]
-    if b.1 != 0 && (c.1 as f64) <= (b.1 as f64) * ratio {
+    #[allow(
+        clippy::float_cmp,
+        reason = "exact integer comparisons for default 1.0 and 1.05 thresholds"
+    )]
+    let allowed = if ratio == 1.0 {
+        c.1 <= b.1
+    } else if ratio == 1.05 {
+        u128::from(c.1) * 20 <= u128::from(b.1) * 21
+    } else {
+        #[allow(clippy::cast_precision_loss, reason = "general ratio uses f64")]
+        let ok = b.1 != 0 && (c.1 as f64) <= (b.1 as f64) * ratio;
+        ok
+    };
+    if allowed {
         return CompareVerdict::SlowerAllowed;
     }
     if waivers.iter().any(|w| {
-        w.workload == wl && w.metric == metric && !w.reason.is_empty() && !w.approved_by.is_empty()
+        w.workload == wl
+            && w.metric == metric
+            && !w.reason.trim().is_empty()
+            && !w.approved_by.trim().is_empty()
     }) {
         CompareVerdict::Waived
     } else {
@@ -492,6 +520,12 @@ pub fn compare_with_baseline(
         return Err(BenchError::MachineMismatch);
     }
     if !rule.max_ratio.is_finite() || rule.max_ratio < 1.0 {
+        return Err(BenchError::InvalidRule);
+    }
+    if !valid_stats(&baseline.stats)
+        || !valid_stats(&candidate.stats)
+        || baseline.stats.sample_count != candidate.stats.sample_count
+    {
         return Err(BenchError::InvalidRule);
     }
     let (wl, bs, cs) = (baseline.workload.clone(), &baseline.stats, &candidate.stats);
@@ -532,22 +566,52 @@ pub fn compare_with_baseline(
     })
 }
 
-fn push_str(out: &mut String, text: &str) {
-    out.push('"');
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\x08' => out.push_str("\\b"),
-            '\x0c' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
+fn valid_stats(s: &SampleStats) -> bool {
+    s.rounds >= 5
+        && s.sample_count > 0
+        && s.p50_min_ns <= s.p50_median_ns
+        && s.p50_median_ns <= s.p50_max_ns
+        && s.p99_min_ns <= s.p99_median_ns
+        && s.p99_median_ns <= s.p99_max_ns
+        && match (
+            s.sample_count >= 10_000,
+            s.p99_9_min_ns,
+            s.p99_9_median_ns,
+            s.p99_9_max_ns,
+        ) {
+            (true, Some(lo), Some(md), Some(hi)) => lo <= md && md <= hi,
+            (false, None, None, None) => true,
+            _ => false,
         }
+}
+
+fn push_str(out: &mut String, text: &str) -> Result<(), BenchError> {
+    out.push('"');
+    let (mut raw, mut buf) = (0usize, [0u8; 4]);
+    for ch in text.chars() {
+        let ctrl;
+        let part = match ch {
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            '\x08' => "\\b",
+            '\x0c' => "\\f",
+            '\n' => "\\n",
+            '\r' => "\\r",
+            '\t' => "\\t",
+            c if (c as u32) < 0x20 => {
+                ctrl = format!("\\u{:04x}", c as u32);
+                ctrl.as_str()
+            }
+            c => c.encode_utf8(&mut buf),
+        };
+        raw = raw.saturating_add(part.len());
+        if raw > MAX_STR {
+            return Err(bad("long str"));
+        }
+        out.push_str(part);
     }
     out.push('"');
+    Ok(())
 }
 
 fn push_map(out: &mut String, keys: &str, vals: &[Option<u64>]) {
@@ -566,6 +630,9 @@ fn push_map(out: &mut String, keys: &str, vals: &[Option<u64>]) {
 
 /// Encodes [`BenchRun`] in deterministic canonical JSON (no external crates).
 pub fn encode_run_json(run: &BenchRun) -> Result<String, BenchError> {
+    if !valid_stats(&run.stats) {
+        return Err(bad("stats"));
+    }
     let s = &run.stats;
     let ss = [
         Some(s.p50_max_ns),
@@ -584,7 +651,7 @@ pub fn encode_run_json(run: &BenchRun) -> Result<String, BenchError> {
     push_map(&mut out, C_KEYS, &c_vals(&run.counters));
     out.push_str(",\"git_rev\":");
     match &run.git_rev {
-        Some(r) => push_str(&mut out, r),
+        Some(r) => push_str(&mut out, r)?,
         None => out.push_str("null"),
     }
     for (k, v) in [
@@ -593,12 +660,12 @@ pub fn encode_run_json(run: &BenchRun) -> Result<String, BenchError> {
         ("reason", &run.reason),
     ] {
         out.push_str(&format!(",\"{k}\":"));
-        push_str(&mut out, v);
+        push_str(&mut out, v)?;
     }
     out.push_str(",\"stats\":");
     push_map(&mut out, S_KEYS, &ss);
     out.push_str(",\"workload\":");
-    push_str(&mut out, &run.workload);
+    push_str(&mut out, &run.workload)?;
     out.push('}');
     Ok(out)
 }
@@ -817,23 +884,7 @@ pub fn decode_run_json(json: &str) -> Result<BenchRun, BenchError> {
                 rounds: usize::try_from(f[9].unwrap_or(0)).unwrap_or(usize::MAX),
                 sample_count: usize::try_from(f[10].unwrap_or(0)).unwrap_or(usize::MAX),
             };
-            let ok = s.rounds >= 5
-                && s.sample_count > 0
-                && s.p50_min_ns <= s.p50_median_ns
-                && s.p50_median_ns <= s.p50_max_ns
-                && s.p99_min_ns <= s.p99_median_ns
-                && s.p99_median_ns <= s.p99_max_ns
-                && match (
-                    s.sample_count >= 10_000,
-                    s.p99_9_min_ns,
-                    s.p99_9_median_ns,
-                    s.p99_9_max_ns,
-                ) {
-                    (true, Some(lo), Some(md), Some(hi)) => lo <= md && md <= hi,
-                    (false, None, None, None) => true,
-                    _ => false,
-                };
-            if !ok {
+            if !valid_stats(&s) {
                 return Err(bad("stats"));
             }
             set(&mut stats, s)
@@ -1026,25 +1077,88 @@ fn dir_bytes(path: &Path) -> u64 {
         .fold(0u64, u64::saturating_add)
 }
 
-fn create_lane(path: PathBuf, lane_id: u32, reach_interval: Duration) -> Arc<Lane> {
-    let opts = LaneOptions {
+fn lane_opts(lane_id: u32, reach_interval: Duration) -> LaneOptions {
+    LaneOptions {
         db_id: [0x15; 16],
         lane_id,
         reach_interval,
         spare_bytes: 0,
         ..LaneOptions::default()
-    };
+    }
+}
+
+fn create_lane(path: PathBuf, lane_id: u32, reach_interval: Duration) -> Arc<Lane> {
+    let opts = lane_opts(lane_id, reach_interval);
     Lane::create(path, opts, Arc::new(OsDisk::new()), Arc::new(Simple)).expect("create lane")
+}
+
+fn par_lanes(base: &Path, interval: Duration, open: bool) -> Vec<Arc<Lane>> {
+    let groups: Vec<Vec<Arc<Lane>>> = thread::scope(|scope| {
+        let handles: Vec<_> = (0..8u32)
+            .map(|group| {
+                scope.spawn(move || {
+                    (0..8u32)
+                        .map(|offset| {
+                            let id = group * 8 + offset;
+                            let path = base.join(format!("l{id:02}"));
+                            if open {
+                                Lane::open(
+                                    path,
+                                    lane_opts(id, interval),
+                                    Arc::new(OsDisk::new()),
+                                    Arc::new(Simple),
+                                )
+                                .expect("open lane")
+                            } else {
+                                create_lane(path, id, interval)
+                            }
+                        })
+                        .collect()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("join lane worker"))
+            .collect()
+    });
+    groups.into_iter().flatten().collect()
+}
+
+fn close_lanes(mut lanes: Vec<Arc<Lane>>) {
+    let mut chunks = Vec::with_capacity(8);
+    while !lanes.is_empty() {
+        let at = lanes.len().saturating_sub(8);
+        chunks.push(lanes.split_off(at));
+    }
+    thread::scope(|scope| {
+        let handles: Vec<_> = chunks
+            .into_iter()
+            .map(|batch| {
+                scope.spawn(move || {
+                    for lane in batch {
+                        lane.close().expect("close open lane");
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().expect("join close worker");
+        }
+    });
 }
 
 fn measure_64_side(tag: &str, interval: Duration, dst: &mut Counters) {
     let dir = TempDir::new(tag);
     let lane = create_lane(dir.0.join("w64"), 0, interval);
+    let barrier = Arc::new(Barrier::new(64));
     let handles: Vec<_> = (0..64usize)
         .map(|tid| {
             let lane = Arc::clone(&lane);
+            let barrier = Arc::clone(&barrier);
             thread::spawn(move || {
                 let (key, payload) = (format!("t{tid:04}").into_bytes(), [0x3Cu8; 32]);
+                barrier.wait();
                 loop {
                     let (tx, w) = make_tx(lane.next(), &key, &payload);
                     match lane.write(&[tx], Save::Disk) {
@@ -1063,21 +1177,16 @@ fn measure_64_side(tag: &str, interval: Duration, dst: &mut Counters) {
         .map(|h| h.join().expect("join writer"))
         .fold(0u64, u64::saturating_add);
     lane.close().expect("close w64");
+    let lanes_dir = dir.0.join("lanes");
+    fs::create_dir_all(&lanes_dir).expect("create lanes dir");
+    close_lanes(par_lanes(&lanes_dir, interval, false));
     let t0 = Instant::now();
-    let lanes: Vec<_> = (0..64u32)
-        .map(|id| create_lane(dir.0.join(format!("l{id:02}")), id, interval))
-        .collect();
+    let reopened = par_lanes(&lanes_dir, interval, true);
     let open_ns = nanos(t0.elapsed());
-    for l in lanes {
-        l.close().expect("close open lane");
-    }
-    dst.bytes_written = Some(dst.bytes_written.unwrap_or(0).saturating_add(written));
-    dst.disk_bytes = Some(
-        dst.disk_bytes
-            .unwrap_or(0)
-            .saturating_add(dir_bytes(&dir.0)),
-    );
-    dst.open_ns = Some(dst.open_ns.unwrap_or(0).saturating_add(open_ns));
+    close_lanes(reopened);
+    dst.bytes_written = Some(written);
+    dst.disk_bytes = Some(dir_bytes(&lanes_dir));
+    dst.open_ns = Some(open_ns);
     dst.thread_count = Some(64);
 }
 
@@ -1097,7 +1206,7 @@ pub fn run_lane_reached_pair(cfg: PairConfig, machine: &str) -> Result<BenchPair
         "lane_reached_1s",
         machine,
         cfg,
-        "piece 1.3 Lane reached 3600s vs 1s",
+        "1w interleaved stats/throughput/bytes_read; 64w logical bytes_written; 64-lane Lane::open open_ns/disk_bytes/thread_count=64; reached 3600s vs 1s; cpu/rss unmeasured",
         &mut || side("base", bi),
         &mut || side("cand", ci),
     )?;
