@@ -8,11 +8,78 @@ use lotaki_store::key::{
     table_from_number, table_number, unique_key,
 };
 use lotaki_store::{Lsn, Table};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
 use std::fs;
 use std::path::Path;
+
+struct CountingAlloc;
+
+thread_local! {
+    static ALLOC_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static ALLOC_BYTES: Cell<usize> = const { Cell::new(0) };
+}
+
+fn record_alloc(size: usize) {
+    let _ = ALLOC_ACTIVE.try_with(|active| {
+        if active.get() {
+            let _ = ALLOC_BYTES.try_with(|bytes| {
+                bytes.set(bytes.get().saturating_add(size));
+            });
+        }
+    });
+}
+
+// SAFETY: Every allocation, deallocation, and reallocation delegates directly to `std::alloc::System`
+// with unchanged layout and pointer invariants; TLS counting only reads and updates thread-local cells.
+unsafe impl GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        record_alloc(layout.size());
+        // SAFETY: Forwarded unchanged from caller to `System::alloc`.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        record_alloc(layout.size());
+        // SAFETY: Forwarded unchanged from caller to `System::alloc_zeroed`.
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: Forwarded unchanged from caller to `System::dealloc`.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        record_alloc(new_size);
+        // SAFETY: Forwarded unchanged from caller to `System::realloc`.
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: CountingAlloc = CountingAlloc;
+
+struct ActiveGuard;
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        ALLOC_ACTIVE.with(|active| active.set(false));
+    }
+}
+
+fn measure_alloc<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    ALLOC_BYTES.with(|bytes| bytes.set(0));
+    ALLOC_ACTIVE.with(|active| active.set(true));
+    let guard = ActiveGuard;
+    let out = f();
+    drop(guard);
+    let used = ALLOC_BYTES.with(Cell::get);
+    (out, used)
+}
 
 const ALL_TABLES: [(Table, u8, &str); 11] = [
     (Table::Meta, 1, "meta"),
@@ -801,8 +868,14 @@ fn nfc_hangul_and_fast_paths() {
     for kept in [
         "\u{1100}\u{1160}",
         "\u{1100}\u{1176}",
+        "\u{10FF}\u{1161}",
+        "\u{1113}\u{1161}",
         "\u{AC00}\u{11A7}",
         "\u{AC00}\u{11C3}",
+        "\u{D7A4}\u{11A8}",
+        "\u{AC00}\u{1161}",
+        "\u{1100}\u{11A8}",
+        "\u{1161}\u{11A8}",
         "\u{AC01}\u{11A8}",
         "\u{1100}\u{0300}\u{1161}",
         "\u{AC00}\u{0300}\u{11A8}",
@@ -1118,6 +1191,43 @@ fn decimal_parse_valid_and_rejected_cases() {
             "overflow parse({text:?}, {scale})"
         );
     }
+    check_decimal_parse_review_edges();
+}
+
+fn check_decimal_parse_review_edges() {
+    for (text, scale) in [
+        ("\u{0661}", 0u8),
+        ("\u{2212}1", 0),
+        ("1\0", 0),
+        ("1_0", 0),
+        ("0.0", 0),
+        ("1.00", 1),
+        ("-00.5", 1),
+        ("01.5", 1),
+        ("-01.5", 1),
+        ("0.", 1),
+        (".0", 1),
+        (".", 1),
+        ("-.", 1),
+        ("--1", 0),
+        ("1.2.3", 2),
+    ] {
+        assert_eq!(
+            Decimal::parse(text, scale),
+            Err(KeyError::BadDecimalText),
+            "edge parse({text:?}, {scale})"
+        );
+    }
+    let neg_zero_38 = format!("-0.{}", "0".repeat(38));
+    let parsed_zero = Decimal::parse(&neg_zero_38, 38).expect("-0.0*38 valid");
+    assert_eq!(parsed_zero.unscaled(), 0);
+    assert_eq!(parsed_zero.scale(), 38);
+
+    let one_over_38 = format!("1.{}", "0".repeat(38));
+    assert_eq!(
+        Decimal::parse(&one_over_38, 38),
+        Err(KeyError::DecimalOverflow)
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1645,6 +1755,14 @@ fn unique_index_link_and_plugin_builders() {
     assert_eq!(unique_key(1, 1, &[0x00]), Err(KeyError::EmptyInUnique));
     assert_eq!(unique_key(1, 1, &[0xFF]), Err(KeyError::EmptyInUnique));
     assert_eq!(
+        unique_key(1, 1, &[0xFF, 0x01]),
+        Err(KeyError::EmptyInUnique)
+    );
+    assert_eq!(
+        unique_key(1, 2, &[0x01, 0x00]),
+        Ok(concat(&[&be_u64(1), &be_u32(2), &[0x01, 0x00]]))
+    );
+    assert_eq!(
         unique_key(1, 2, &[0x01]),
         Ok(concat(&[&be_u64(1), &be_u32(2), &[0x01]]))
     );
@@ -1680,6 +1798,10 @@ fn unique_index_link_and_plugin_builders() {
     assert_eq!(
         link_key(1, 1, &k1024, &k1024).expect("ok").len(),
         12 + 2_048
+    );
+    assert_eq!(
+        link_key(7, 9, &[0x01, 0x02], &[0x01, 0x03]),
+        Ok(concat(&[&be_u64(7), &be_u32(9), &[0x01, 0x02, 0x01, 0x03]]))
     );
 
     assert_eq!(
@@ -1750,6 +1872,7 @@ fn once_builder_boundaries() {
     );
     for bad_actor in [
         &[0x01][..],
+        &[0xFE],
         &[0x00, 0x01],
         &[0x02, 0x01],
         &[0xFD, 0x01],
@@ -1805,6 +1928,24 @@ fn past_and_past_order_builders_boundaries_and_precedence() {
             Err(KeyError::ReservedTenant)
         );
     }
+
+    // 7-byte [0xFF; 7] does not trigger ReservedTenant.
+    assert_eq!(
+        past_key(Table::Row, &[0xFF; 7], Lsn(5)),
+        Err(KeyError::BadTreeKey { table: Table::Row })
+    );
+    assert_eq!(
+        past_order_key(Lsn(3), Table::Row, &[0xFF; 7], Lsn(5)),
+        Err(KeyError::BadTreeKey { table: Table::Row })
+    );
+    assert_eq!(
+        past_key(Table::Row, &[0xFF; 7], Lsn(0)),
+        Err(KeyError::BadLsn)
+    );
+    assert_eq!(
+        past_order_key(Lsn(0), Table::Row, &[0xFF; 7], Lsn(5)),
+        Err(KeyError::BadLsn)
+    );
 
     // BadLsn checked before short inner length.
     assert_eq!(past_key(Table::Row, &[0; 8], Lsn(0)), Err(KeyError::BadLsn));
@@ -1929,7 +2070,11 @@ fn check_tree_key_global_meta_brought_once_and_at() {
         );
     }
 
-    // Meta suffixes 0..=5.
+    // Meta suffixes 0..=5 and length > 1.
+    assert_eq!(
+        check_tree_key(Table::Meta, &concat(&[&be_u64(1), &[1, 1]]), Lsn(10), false),
+        Err(KeyError::BadTreeKey { table: Table::Meta })
+    );
     for suffix in 0..=5u8 {
         let key = concat(&[&be_u64(1), &[suffix]]);
         let res = check_tree_key(Table::Meta, &key, Lsn(10), false);
@@ -2235,6 +2380,45 @@ fn check_tree_key_row_parts_entries_and_overlap() {
         check_tree_key(Table::Row, &overlap_key, Lsn(5), true),
         Ok(checked_key(Table::Row, Some(128), None))
     );
+    check_row_entry_overlaps();
+}
+
+fn check_row_entry_overlaps() {
+    let mut rk_1041 = vec![0x01; 1_025];
+    rk_1041[1_015] = 128; // rest[len - 22]
+    rk_1041[1_018] = 3; // rest[len - 19]
+    let k_1041 = concat(&[
+        &be_u64(1),
+        &be_u32(2),
+        &rk_1041,
+        &[0],
+        &be_u16(0),
+        &[1],
+        &[0; 8],
+    ]);
+    assert_eq!(k_1041.len(), 8 + 1_041);
+    assert_eq!(
+        check_tree_key(Table::Row, &k_1041, Lsn(5), true),
+        Ok(checked_key(Table::Row, Some(128), None))
+    );
+
+    let mut rk_27 = vec![0x01; 11];
+    rk_27[1] = 128; // rest[len - 22]
+    rk_27[4] = 3; // rest[len - 19]
+    let k_27 = concat(&[
+        &be_u64(1),
+        &be_u32(2),
+        &rk_27,
+        &[0],
+        &be_u16(0),
+        &[1],
+        &[0; 8],
+    ]);
+    assert_eq!(k_27.len(), 8 + 27);
+    assert_eq!(
+        check_tree_key(Table::Row, &k_27, Lsn(5), true),
+        Ok(checked_key(Table::Row, Some(128), None))
+    );
 }
 
 #[test]
@@ -2355,6 +2539,22 @@ fn check_range_bounds_all_tables_and_inner_fields() {
     assert_eq!(
         check_range_bounds(t, Table::Row, &own, &be_u64(t + 2)),
         Err(KeyError::BadRange { table: Table::Row })
+    );
+    assert_eq!(
+        check_range_bounds(t, Table::Row, &[0u8; 7], &after),
+        Err(KeyError::BadRange { table: Table::Row })
+    );
+    assert_eq!(
+        check_range_bounds(t, Table::Row, &own, &[0u8; 7]),
+        Err(KeyError::BadRange { table: Table::Row })
+    );
+    assert_eq!(
+        check_range_bounds(t, Table::Row, &own, &[0xFF; 8]),
+        Err(KeyError::BadRange { table: Table::Row })
+    );
+    assert_eq!(
+        check_range_bounds(0, Table::Row, &be_u64(0), &be_u64(1)),
+        Ok(())
     );
 
     // Allowed suffix lengths per table.
@@ -2979,4 +3179,92 @@ fn key_errors_match_display_debug_and_leak_no_secrets() {
         assert!(!disp.contains("ZZZ"), "leaked plugin bytes");
         assert!(!disp.contains("abab"), "leaked fingerprint");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Pre-validation zero-allocation regression test (M1)
+// ---------------------------------------------------------------------------
+
+fn check_no_alloc(
+    label: &'static str,
+    expected: KeyError,
+    failures: &mut Vec<String>,
+    f: impl FnOnce() -> Result<Vec<u8>, KeyError>,
+) {
+    let (res, bytes) = measure_alloc(f);
+    assert_eq!(res, Err(expected), "{label}");
+    if bytes != 0 {
+        failures.push(format!("{label}: allocated {bytes} bytes"));
+    }
+}
+
+#[test]
+fn rejected_tree_key_builders_do_not_allocate_before_validation() {
+    let huge = vec![0x01u8; 4_096];
+    let mut bad = Vec::new();
+    let rt = KeyError::ReservedTenant;
+    let tl = KeyError::TooLong;
+    let brp = KeyError::BadRowPart;
+
+    check_no_alloc("meta_key reserved", rt, &mut bad, || {
+        meta_key(u64::MAX, MetaKey::LastLsn)
+    });
+    check_no_alloc("row_part_key bad part", brp, &mut bad, || {
+        row_part_key(1, 1, &huge, 200)
+    });
+    check_no_alloc("row_part_key reserved", rt, &mut bad, || {
+        row_part_key(u64::MAX, 1, &huge, 0)
+    });
+    check_no_alloc("row_part_key too long", tl, &mut bad, || {
+        row_part_key(1, 1, &huge, 0)
+    });
+    check_no_alloc("row_entry_key bad part", brp, &mut bad, || {
+        row_entry_key(1, 1, &huge, 0, 0, RowEntry::DocEdit(1))
+    });
+    check_no_alloc("row_entry_key too long", tl, &mut bad, || {
+        row_entry_key(1, 1, &huge, 128, 0, RowEntry::DocEdit(1))
+    });
+    check_no_alloc("unique_key reserved", rt, &mut bad, || {
+        unique_key(u64::MAX, 1, &huge)
+    });
+    check_no_alloc("unique_key too long", tl, &mut bad, || {
+        unique_key(1, 1, &huge)
+    });
+    check_no_alloc(
+        "unique_key empty mark",
+        KeyError::EmptyInUnique,
+        &mut bad,
+        || unique_key(1, 1, &[0x00, 0x01]),
+    );
+    check_no_alloc("index_key reserved", rt, &mut bad, || {
+        index_key(u64::MAX, 1, &huge, &huge)
+    });
+    check_no_alloc("index_key too long", tl, &mut bad, || {
+        index_key(1, 1, &huge, &huge)
+    });
+    check_no_alloc("link_key reserved", rt, &mut bad, || {
+        link_key(u64::MAX, 1, &huge, &huge)
+    });
+    check_no_alloc("link_key too long", tl, &mut bad, || {
+        link_key(1, 1, &huge, &huge)
+    });
+    check_no_alloc("plugin_key reserved", rt, &mut bad, || {
+        plugin_key(u64::MAX, 1, &huge)
+    });
+    check_no_alloc("at_key reserved", rt, &mut bad, || at_key(u64::MAX, Lsn(1)));
+    check_no_alloc("brought_key reserved", rt, &mut bad, || {
+        brought_key(u64::MAX, Lsn(1))
+    });
+    check_no_alloc("once_key reserved", rt, &mut bad, || {
+        once_key(u64::MAX, write_key_target([0; 16], &huge))
+    });
+    check_no_alloc("once_key too long", tl, &mut bad, || {
+        once_key(1, write_key_target([0; 16], &huge))
+    });
+
+    assert!(
+        bad.is_empty(),
+        "builders allocated before validation:\n{}",
+        bad.join("\n")
+    );
 }
