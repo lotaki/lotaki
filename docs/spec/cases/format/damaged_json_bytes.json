@@ -1,0 +1,90 @@
+[
+{
+"bytes": "05010101",
+"why": "a decimal that would be a float"
+},
+{
+"bytes": "0500010a",
+"why": "a decimal that would be a float"
+},
+{
+"bytes": "0501020064",
+"why": "zeros at the end"
+},
+{
+"bytes": "047ff0000000000000",
+"why": "infinite"
+},
+{
+"bytes": "04fff0000000000000",
+"why": "infinite"
+},
+{
+"bytes": "047ff8000000000000",
+"why": "NaN"
+},
+{
+"bytes": "038000",
+"why": "not the shortest form"
+},
+{
+"bytes": "0380808080808080808002",
+"why": "more than 64 bits"
+},
+{
+"bytes": "0500030000ff",
+"why": "a byte too many"
+},
+{
+"bytes": "05271005180769e10de76676d1000000000000",
+"why": "more than 38 places"
+},
+{
+"bytes": "0502",
+"why": "cut off"
+},
+{
+"bytes": "043ff00000",
+"why": "cut off"
+},
+{
+"bytes": "0602ff",
+"why": "cut off"
+},
+{
+"bytes": "0601ff",
+"why": "not UTF-8"
+},
+{
+"bytes": "0603eda080",
+"why": "half a pair"
+},
+{
+"bytes": "070100ff",
+"why": "something after the end"
+},
+{
+"bytes": "070200",
+"why": "an item is missing"
+},
+{
+"bytes": "0802016200016100",
+"why": "names out of order"
+},
+{
+"bytes": "0802016100016100",
+"why": "a name twice"
+},
+{
+"bytes": "09",
+"why": "no such kind"
+},
+{
+"bytes": "",
+"why": "no bytes"
+},
+{
+"bytes": "07010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010701070107010700",
+"why": "too deep"
+}
+]

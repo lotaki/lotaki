@@ -110,6 +110,9 @@ Desktop.ini
 .claude/
 CLAUDE.local.md
 
-# Temporarily ignore root docs and design directories
-/docs/
+# Temporarily ignore root docs (keep spec test cases tracked for engine tests) and design directories
+/docs/*
+!/docs/spec/
+/docs/spec/*
+!/docs/spec/cases/
 /design/
