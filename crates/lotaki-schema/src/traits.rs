@@ -132,8 +132,7 @@ impl ColumnProtection {
     /// Returns `true` when the Rust field must be wrapped in `Guarded<...>`.
     #[must_use]
     pub const fn requires_guarded(&self) -> bool {
-        let _ = self;
-        false
+        self.personal || self.can_hide
     }
 }
 

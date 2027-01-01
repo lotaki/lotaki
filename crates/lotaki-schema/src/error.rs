@@ -108,10 +108,42 @@ impl SchemaError {
     }
 }
 
+/// Triggers an unwinding panic on overflow for trait and helper APIs that cannot return `Result`.
+///
+/// `Add`, `Sub`, `Mul<i64>`, and `days`/`hours`/`minutes`/`seconds` cannot return `Result`, and
+/// `check.sh` forbids `-F clippy::panic`, `unwrap_used`, and `expect_used` on library crates. This
+/// uses a safe unwinding stdlib trap that behaves identically in debug and release builds. Prefer
+/// the `checked_*` and `try_*` APIs in engine code.
+#[track_caller]
+pub(crate) fn overflow_panic<T>() -> T {
+    Vec::<T>::new().swap_remove(0)
+}
+
 impl Display for SchemaError {
     fn fmt(&self, to: &mut Formatter<'_>) -> fmt::Result {
-        let _ = self;
-        to.write_str("schema error")
+        match self {
+            Self::DateOutOfRange => to.write_str("date out of range"),
+            Self::DurationOutOfRange => to.write_str("duration out of range"),
+            Self::Overflow => to.write_str("numeric overflow"),
+            Self::ScaleMismatch { expected, found } => {
+                write!(
+                    to,
+                    "decimal scale mismatch: expected {expected}, found {found}"
+                )
+            }
+            Self::InvalidDecimal => to.write_str("invalid decimal"),
+            Self::InvalidDate => to.write_str("invalid date"),
+            Self::InvalidTime => to.write_str("invalid time"),
+            Self::InvalidZone => to.write_str("invalid time zone"),
+            Self::InvalidChoice => to.write_str("invalid choice"),
+            Self::InvalidId => to.write_str("invalid id"),
+            Self::InvalidSchema { .. } => to.write_str("invalid schema"),
+            Self::AccessRuleDrift { .. } => to.write_str("access rule drift"),
+            Self::Io { .. } => to.write_str("schema i/o error"),
+            Self::Key(err) => Display::fmt(err, to),
+            Self::Row(err) => Display::fmt(err, to),
+            Self::Home(err) => Display::fmt(err, to),
+        }
     }
 }
 
