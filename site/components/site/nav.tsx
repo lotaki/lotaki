@@ -18,21 +18,37 @@ export function Nav() {
   const path = usePathname();
   const menu = useRef<HTMLDetailsElement>(null);
   const platform = useRef<HTMLDetailsElement>(null);
+  const closeTimer = useRef<number | null>(null);
+  const hoverAt = useRef(0);
   const current = (href: string) => (href === path ? 'page' : undefined);
   const onPlatform = PLATFORM_PAGES.some(([href]) => href === path);
 
+  const clearClose = () => {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  };
+  const closePlatform = () => {
+    clearClose();
+    hoverAt.current = 0;
+    if (platform.current) platform.current.open = false;
+  };
+
   useEffect(() => {
     if (menu.current) menu.current.open = false;
-    if (platform.current) platform.current.open = false;
+    closePlatform();
   }, [path]);
   useEffect(() => {
     const outside = (e: MouseEvent) => {
       if (menu.current && !menu.current.contains(e.target as Node)) menu.current.open = false;
-      if (platform.current && !platform.current.contains(e.target as Node))
-        platform.current.open = false;
+      if (platform.current && !platform.current.contains(e.target as Node)) closePlatform();
     };
     document.addEventListener('click', outside);
-    return () => document.removeEventListener('click', outside);
+    return () => {
+      document.removeEventListener('click', outside);
+      clearClose();
+    };
   }, []);
 
   return (
@@ -47,17 +63,37 @@ export function Nav() {
         <details
           className="dd"
           ref={platform}
+          onPointerEnter={(e) => {
+            if (e.pointerType !== 'mouse') return;
+            clearClose();
+            if (platform.current && !platform.current.open) {
+              platform.current.open = true;
+              hoverAt.current = Date.now();
+            }
+          }}
+          onPointerLeave={(e) => {
+            if (e.pointerType !== 'mouse') return;
+            clearClose();
+            closeTimer.current = window.setTimeout(closePlatform, 140);
+          }}
           onKeyDown={(e) => {
             if (e.key !== 'Escape' || !platform.current?.open) return;
-            platform.current.open = false;
+            closePlatform();
             platform.current.querySelector('summary')?.focus();
           }}
           onBlur={(e) => {
-            if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget))
-              e.currentTarget.open = false;
+            if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) closePlatform();
           }}
         >
-          <summary aria-current={onPlatform ? 'true' : undefined}>
+          <summary
+            aria-current={onPlatform ? 'true' : undefined}
+            onClick={(e) => {
+              if (platform.current?.open && Date.now() - hoverAt.current < 400) {
+                e.preventDefault();
+                hoverAt.current = 0;
+              }
+            }}
+          >
             Platform
             <Icon name="chevron-right" />
           </summary>
@@ -69,7 +105,7 @@ export function Nav() {
                   href={href}
                   aria-current={current(href)}
                   style={{ '--c': color } as CSSProperties}
-                  onClick={() => (platform.current!.open = false)}
+                  onClick={closePlatform}
                 >
                   <span className="dd-hd">
                     <span className="dd-sq" aria-hidden="true" />
@@ -82,7 +118,7 @@ export function Nav() {
             </div>
             <div className="dd-ft">
               <span>Embedded or server · Apache 2.0</span>
-              <Link href="/docs/dx" onClick={() => (platform.current!.open = false)}>
+              <Link href="/docs/dx" onClick={closePlatform}>
                 Quickstart
                 <Icon name="chevron-right" />
               </Link>

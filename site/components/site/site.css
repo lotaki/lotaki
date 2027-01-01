@@ -293,6 +293,14 @@
     box-shadow: 0 22px 48px #000b;
     animation: in 0.16s var(--ease);
   }
+  .dd .dd-panel::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: -16px;
+    height: 16px;
+  }
   .dd-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));

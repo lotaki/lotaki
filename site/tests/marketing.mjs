@@ -151,6 +151,10 @@ check('pages.ts links Auth (/auth)', /'\/auth',\s*'Auth'/.test(pages));
 check('pages.ts links Permissions (/permissions)', /'\/permissions',\s*'Permissions'/.test(pages));
 check('pages.ts uses Pipelines (not Queries & Code)', /'\/queries',\s*'Pipelines'/.test(pages));
 check('nav has nested Platform dropdown', /className="dd"/.test(nav) && /Platform/.test(nav));
+check(
+  'nav expands Platform dropdown on pointer hover',
+  /onPointerEnter/.test(nav) && /onPointerLeave/.test(nav),
+);
 check('nav has Get started CTA', /Get started/.test(nav));
 check('footer links Roadmap', /Roadmap/.test(footer));
 

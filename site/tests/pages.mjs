@@ -161,6 +161,16 @@ test('moving between pages', async ({ open, ok }) => {
   await page.locator('.logo').first().click();
   await page.waitForURL(`${SITE}/`);
   ok('the logo goes home', (await text(page, 'h1')).startsWith('The database for AI'));
+
+  // hovering Platform opens the nested menu, moving into the panel keeps it open, leaving closes it
+  await page.locator('.bar .dd summary').hover();
+  ok('Platform opens on hover', await page.locator('.bar .dd[open]').isVisible());
+  await page.locator('.bar .dd .dd-panel').hover();
+  await settle(page, 220);
+  ok('Platform stays open over panel', await page.locator('.bar .dd[open]').isVisible());
+  await page.locator('.logo').first().hover();
+  await settle(page, 240);
+  ok('Platform closes on leave', (await page.locator('.bar .dd[open]').count()) === 0);
 });
 
 test('Back after a side item', async ({ open, ok }) => {
