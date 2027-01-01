@@ -70,7 +70,14 @@ for c in cs:
         f=c['facts']
         for h,x in zip(hs,combo): f=put(f,h,x)
         tests.append({'source':c['source'],'input':f}); own.append(c)
-p=subprocess.run([RUN_BIN],input='\n'.join(map(json.dumps,tests))+'\n',capture_output=True,text=True,env=offline_go_env()); res=[json.loads(l) for l in p.stdout.splitlines()]
+p=subprocess.run([RUN_BIN],input='\n'.join(map(json.dumps,tests))+'\n',capture_output=True,text=True,env=offline_go_env())
+if p.returncode:
+    print(p.stderr[:3000],file=sys.stderr)
+    raise SystemExit(1)
+res=[json.loads(l) for l in p.stdout.splitlines()]
+if len(res)!=len(own):
+    print(f'result count mismatch: expected {len(own)}, got {len(res)}',file=sys.stderr)
+    raise SystemExit(1)
 agree=contra=errs=0; seen={}
 for c,t,r in zip(own,tests,res):
     if 'error' in r: errs+=1; continue
@@ -80,6 +87,9 @@ for c,t,r in zip(own,tests,res):
         if a!=c['answer']: contra+=1; print('CONTRA',c['name'],t,r)
         else: agree+=1
 print('access cases',len(cs),'rules',len(rules),'go runs',len(tests),'agree',agree,'contra',contra,'errors',errs)
+if contra:
+    print(f'{contra} contradictions against Go',file=sys.stderr)
+    raise SystemExit(1)
 strict=[c['name'] for c in cs if c['answer']=='unknown' and len(seen.get(c['name'],()))==1 and list(holes(c['facts']))]
 print('unknown although every value gives one answer:',strict)
 # ---- expressions checked against columns

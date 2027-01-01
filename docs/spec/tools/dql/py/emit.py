@@ -51,7 +51,7 @@ for f,name,kind,text,why,e in N:
 for f,cs in nf.items(): dump(f,{'step':f,'schema':SCHEMA,'data':DATA,'links':LINKS},cs)
 # text
 T=[l for l in open(ROOT+'h/p8.txt').read().split('\n') if l.strip()]
-src=open('corpus.py').read(); T+=eval(re.search(r'T\+=(\[.*?\])\n    G=',src,re.S)[1])
+src=open(os.path.join(HERE,'corpus.py'),encoding='utf-8').read(); T+=eval(re.search(r'T\+=(\[.*?\])\n    G=',src,re.S)[1])
 seen=set(); T=[t for t in T if not (t in seen or seen.add(t))]
 tc=[]
 for t,g in zip(T,go(T)):
@@ -71,6 +71,8 @@ for i,d in enumerate(fd): rc.append({'name':f'{i+1}','document':d,'standard':wri
 for r in rc: assert parse(r['standard'])==r['document']
 dump('round_trip',{},rc)
 tot=sum(map(len,cnt.values())); print('files',len(cnt),'cases',tot,'bad',bad)
+if bad:
+    print(f'{bad} bad new cases',file=sys.stderr)
+    raise SystemExit(1)
 g=collections.Counter(c['go'] for f,cs in cnt.items() for c in cs); print(g)
 print({f:len(c) for f,c in cnt.items()})
-STEPS=subprocess.run([ROOT+'h/h','ops'],capture_output=True,text=True,env=offline_go_env()).stdout

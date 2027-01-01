@@ -21,7 +21,7 @@ def fuzz():
             elif k<.8: p[i]=random.choice(pool)
             else: j=random.randrange(len(p)); p[i],p[j]=p[j],p[i]
         todo.add((''.join(p),b))
-    ks=list(todo); out=subprocess.run(['./gram'],input='\n'.join(json.dumps({'Source':s,'File':b}) for s,b in ks),capture_output=True,text=True).stdout.splitlines()
+    ks=list(todo); out=subprocess.run(['./gram'],input='\n'.join(json.dumps({'Source':s,'File':b}) for s,b in ks),capture_output=True,text=True,env=offline_go_env()).stdout.splitlines()
     n=collections.Counter()
     for (s,b),l in zip(ks,out):
         d=json.loads(l)

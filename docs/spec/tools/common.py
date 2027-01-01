@@ -52,7 +52,10 @@ MACHINE_PATH_RE = re.compile(
     r"/(?:Users|home)/[^/\s\"'`]+/|/private/" + r"tmp(?:/|$)|/var/" + r"folders/[^/\s\"'`]+/|C:\\{1,2}Users\\{1,2}"
 )
 
-_SPEC_TABLE_ROW_RE = re.compile(r"^\| `([a-z_]+\.json)` \| ([0-9,]+) \|", re.MULTILINE)
+_SPEC_TABLE_ROW_RE = re.compile(
+    r"^\| `([a-z_]+\.json)` \| ([0-9,]+) \|(?: ([0-9,]+) \|(?: ([0-9,]+) \| ([0-9,]+) \|)?)?",
+    re.MULTILINE,
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -60,6 +63,7 @@ class ExportConfig:
     dtl_go_dir: str
     dql_go_dir: str
     out_dir: str
+    dtl_baseline_go_dir: str = ""
     preflight_only: bool = False
 
 
@@ -211,8 +215,8 @@ def check_dql_leftover_results(
     return failures
 
 
-def parse_spec_table(doc_path: str | os.PathLike[str]) -> dict[str, int]:
-    """Parse file-to-case-count rows from the '## The case files' section of a spec markdown file."""
+def parse_spec_table_details(doc_path: str | os.PathLike[str]) -> dict[str, dict[str, int]]:
+    """Parse file counts and optional differs/same/skip columns from '## The case files'."""
     text = pathlib.Path(doc_path).read_text(encoding="utf-8")
     marker = "## The case files"
     start = text.find(marker)
@@ -222,7 +226,22 @@ def parse_spec_table(doc_path: str | os.PathLike[str]) -> dict[str, int]:
     next_heading = section.find("\n## ")
     if next_heading >= 0:
         section = section[:next_heading]
-    return {name: int(count.replace(",", "")) for name, count in _SPEC_TABLE_ROW_RE.findall(section)}
+    rows: dict[str, dict[str, int]] = {}
+    for name, count, col3, col4, col5 in _SPEC_TABLE_ROW_RE.findall(section):
+        entry = {"cases": int(count.replace(",", ""))}
+        if col4 and col5:
+            entry["go_same"] = int(col3.replace(",", ""))
+            entry["go_differs"] = int(col4.replace(",", ""))
+            entry["go_skip"] = int(col5.replace(",", ""))
+        elif col3:
+            entry["differs"] = int(col3.replace(",", ""))
+        rows[name] = entry
+    return rows
+
+
+def parse_spec_table(doc_path: str | os.PathLike[str]) -> dict[str, int]:
+    """Parse file-to-case-count rows from the '## The case files' section of a spec markdown file."""
+    return {name: row["cases"] for name, row in parse_spec_table_details(doc_path).items()}
 
 
 def differs_entries_for_dtl(
@@ -378,10 +397,11 @@ def parse_export_config(
     argv: list[str] | None = None,
     env: dict[str, str] | None = None,
 ) -> ExportConfig:
-    """Parse export CLI flags with DTL_GO_DIR, DQL_GO_DIR, and CASE_OUT_DIR env defaults."""
+    """Parse export CLI flags with DTL_GO_DIR, DTL_BASELINE_GO_DIR, DQL_GO_DIR, and CASE_OUT_DIR env defaults."""
     environ = os.environ if env is None else env
     parser = argparse.ArgumentParser(description="Export DTL and DQL Go test cases offline.")
     parser.add_argument("--dtl-go-dir", default=environ.get("DTL_GO_DIR", ""))
+    parser.add_argument("--dtl-baseline-go-dir", default=environ.get("DTL_BASELINE_GO_DIR", ""))
     parser.add_argument("--dql-go-dir", default=environ.get("DQL_GO_DIR", ""))
     parser.add_argument("--out-dir", default=environ.get("CASE_OUT_DIR", str(DEFAULT_CASES_DIR)))
     parser.add_argument("--preflight-only", action="store_true")
@@ -390,5 +410,6 @@ def parse_export_config(
         dtl_go_dir=args.dtl_go_dir,
         dql_go_dir=args.dql_go_dir,
         out_dir=args.out_dir,
+        dtl_baseline_go_dir=args.dtl_baseline_go_dir,
         preflight_only=args.preflight_only,
     )

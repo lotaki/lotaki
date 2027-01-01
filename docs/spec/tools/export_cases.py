@@ -50,17 +50,16 @@ export_dtl_cases = _load_module("dtl_export", DTL_TOOLS_DIR / "export.py").expor
 export_dql_cases = _load_module("dql_export", DQL_PY_DIR / "export.py").export_dql_cases
 
 
-def build_harnesses(
+def build_dtl_binaries(
     dtl_go_dir: pathlib.Path,
-    dql_go_dir: pathlib.Path,
-    work_dir: pathlib.Path,
-) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
-    """Compile temporary offline Go harnesses for DTL and DQL inside work_dir."""
-    dtl_work = work_dir / "dtl"
-    (dtl_work / "caserun").mkdir(parents=True, exist_ok=True)
-    (dtl_work / "regdump").mkdir(parents=True, exist_ok=True)
-    shutil.copy2(DTL_TOOLS_DIR / "runner" / "caserun-main.go.txt", dtl_work / "caserun" / "main.go")
-    shutil.copy2(DTL_TOOLS_DIR / "runner" / "regdump-main.go.txt", dtl_work / "regdump" / "main.go")
+    dtl_work: pathlib.Path,
+    targets: tuple[str, ...] = ("caserun", "regdump"),
+) -> dict[str, pathlib.Path]:
+    """Compile requested temporary offline DTL harness binaries inside dtl_work."""
+    dtl_work.mkdir(parents=True, exist_ok=True)
+    for target in targets:
+        (dtl_work / target).mkdir(parents=True, exist_ok=True)
+        shutil.copy2(DTL_TOOLS_DIR / "runner" / f"{target}-main.go.txt", dtl_work / target / "main.go")
     write_temp_go_mod(
         dtl_work,
         "dtlharness",
@@ -69,12 +68,26 @@ def build_harnesses(
         {"github.com/xraph/dtl": dtl_go_dir},
         go_sum_text=read_dtl_go_sum(dtl_go_dir),
     )
-    caserun_bin = dtl_work / "caserun-bin"
-    regdump_bin = dtl_work / "regdump-bin"
-    for pkg, out_bin in (("./caserun", caserun_bin), ("./regdump", regdump_bin)):
+    built: dict[str, pathlib.Path] = {}
+    for target in targets:
+        pkg = f"./{target}"
+        out_bin = dtl_work / f"{target}-bin"
         res = run_offline(["go", "build", "-o", str(out_bin), pkg], cwd=dtl_work)
         if res.returncode != 0:
             raise RuntimeError(f"failed building {pkg}: {res.stderr.strip()}")
+        built[target] = out_bin
+    return built
+
+
+def build_harnesses(
+    dtl_go_dir: pathlib.Path,
+    dql_go_dir: pathlib.Path,
+    work_dir: pathlib.Path,
+) -> tuple[pathlib.Path, pathlib.Path, pathlib.Path]:
+    """Compile temporary offline Go harnesses for DTL and DQL inside work_dir."""
+    dtl_bins = build_dtl_binaries(dtl_go_dir, work_dir / "dtl", targets=("caserun", "regdump"))
+    caserun_bin = dtl_bins["caserun"]
+    regdump_bin = dtl_bins["regdump"]
 
     dql_work = work_dir / "dql"
     dql_work.mkdir(parents=True, exist_ok=True)
@@ -187,9 +200,22 @@ def main(argv: list[str] | None = None) -> int:
             print("preflight ok: DTL and DQL both refused all leftover-text probes")
             return 0
 
+        try:
+            dtl_baseline_go_dir = validate_go_dir(cfg.dtl_baseline_go_dir, "DTL_BASELINE_GO_DIR")
+            if dtl_baseline_go_dir == dtl_go_dir:
+                raise ValueError("DTL_BASELINE_GO_DIR must differ from DTL_GO_DIR so D1/G1/G2 differs tags are not dropped")
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+
         staged = work_dir / "staged"
         try:
-            export_dtl_cases(caserun_bin, regdump_bin, staged)
+            baseline_bin = build_dtl_binaries(
+                dtl_baseline_go_dir,
+                work_dir / "dtl_baseline",
+                targets=("caserun",),
+            )["caserun"]
+            export_dtl_cases(caserun_bin, regdump_bin, staged, baseline_bin=baseline_bin)
             export_dql_cases(h_bin, staged)
             manifest = build_manifest(staged, git_commit(dtl_go_dir), git_commit(dql_go_dir), go_version())
             write_canonical_json(staged / "go_tests.json", manifest)

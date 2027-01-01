@@ -15,7 +15,7 @@ def go(cases,exe):
     else: cmd=[os.path.join(HERE,exe)]
     inp='\n'.join(json.dumps({k:c[k] for k in GOKEYS if k in c}) for c in cases)+'\n'
     p=subprocess.run(cmd,input=inp,capture_output=True,text=True,env=offline_go_env())
-    if p.returncode: print(p.stderr[:3000]); raise SystemExit(1)
+    if p.returncode: print(p.stderr[:3000],file=sys.stderr); raise SystemExit(1)
     return [json.loads(l) for l in p.stdout.splitlines()]
 def F(x): return {'$float':str(x)}
 def D_(x): return {'$datetime':x}
@@ -251,5 +251,8 @@ for f,cs in files.items():
 for k in MARK:
     if k not in used: print('MARK NOT USED',k)
 print(len(bad),'bad'); [print(str(b)[:300]) for b in bad[:60]]
+if bad:
+    print(f'{len(bad)} bad cases',file=sys.stderr)
+    raise SystemExit(1)
 print(STATS); print(total,marked)
 json.dump(STATS,open(STATS_PATH,'w',encoding='utf-8'),sort_keys=True)

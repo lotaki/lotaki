@@ -314,6 +314,37 @@ class CommonTests(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(common.parse_spec_table(p), {"a.json": 1234, "b.json": 5})
+            self.assertEqual(common.parse_spec_table_details(p), {"a.json": {"cases": 1234}, "b.json": {"cases": 5}})
+
+            dtl_p = pathlib.Path(td) / "dtl_spec.md"
+            dtl_p.write_text(
+                "## The case files\n\n"
+                "| File | Cases | Of these, Rust differs | About |\n|---|---|---|---|\n"
+                "| `lexical.json` | 63 | 6 | Characters |\n"
+                "| `stdlib.json` | 1,234 | 21 | Standard |\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                common.parse_spec_table_details(dtl_p),
+                {
+                    "lexical.json": {"cases": 63, "differs": 6},
+                    "stdlib.json": {"cases": 1234, "differs": 21},
+                },
+            )
+
+            dql_p = pathlib.Path(td) / "dql_spec.md"
+            dql_p.write_text(
+                "## The case files\n\n"
+                "| File | Cases | Go the same | Go differs | Go skips |\n|---|---|---|---|---|\n"
+                "| `text.json` | 166 | 128 | 38 | 0 |\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                common.parse_spec_table_details(dql_p),
+                {
+                    "text.json": {"cases": 166, "go_same": 128, "go_differs": 38, "go_skip": 0},
+                },
+            )
 
             p2 = pathlib.Path(td) / "nos.md"
             p2.write_text("# Empty\n", encoding="utf-8")
@@ -331,23 +362,41 @@ class CommonTests(unittest.TestCase):
     def test_parse_export_config(self):
         import common
 
-        env = {"DTL_GO_DIR": "/a", "DQL_GO_DIR": "/b", "CASE_OUT_DIR": "/c"}
+        env = {
+            "DTL_GO_DIR": "/a",
+            "DTL_BASELINE_GO_DIR": "/a0",
+            "DQL_GO_DIR": "/b",
+            "CASE_OUT_DIR": "/c",
+        }
         cfg = common.parse_export_config([], env=env)
         self.assertEqual(cfg.dtl_go_dir, "/a")
+        self.assertEqual(cfg.dtl_baseline_go_dir, "/a0")
         self.assertEqual(cfg.dql_go_dir, "/b")
         self.assertEqual(cfg.out_dir, "/c")
         self.assertFalse(cfg.preflight_only)
 
         cfg2 = common.parse_export_config(
-            ["--dtl-go-dir", "/x", "--dql-go-dir", "/y", "--out-dir", "/z", "--preflight-only"],
+            [
+                "--dtl-go-dir",
+                "/x",
+                "--dtl-baseline-go-dir",
+                "/x0",
+                "--dql-go-dir",
+                "/y",
+                "--out-dir",
+                "/z",
+                "--preflight-only",
+            ],
             env={},
         )
         self.assertEqual(cfg2.dtl_go_dir, "/x")
+        self.assertEqual(cfg2.dtl_baseline_go_dir, "/x0")
         self.assertEqual(cfg2.dql_go_dir, "/y")
         self.assertEqual(cfg2.out_dir, "/z")
         self.assertTrue(cfg2.preflight_only)
 
         cfg3 = common.parse_export_config([], env={})
+        self.assertEqual(cfg3.dtl_baseline_go_dir, "")
         self.assertTrue(cfg3.out_dir.endswith(os.path.join("spec", "cases")))
 
     def test_write_temp_go_mod_and_uuid_sum(self):
@@ -648,6 +697,27 @@ class CheckCasesTests(unittest.TestCase):
             self.assertTrue(any("invalid JSON" in e for e in errors5))
 
 
+    def test_spec_table_breakdown_mismatches_reported(self):
+        import check_cases
+
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            dtl_spec, dql_spec = _make_minimal_fixture_tree(root, with_manifest=True, with_nondet=True)
+            dtl_spec.write_text(
+                dtl_spec.read_text(encoding="utf-8").replace("| `leftover.json` | 2 | 1 |", "| `leftover.json` | 2 | 0 |"),
+                encoding="utf-8",
+            )
+            dql_spec.write_text(
+                dql_spec.read_text(encoding="utf-8").replace("| `text.json` | 2 | 1 | 1 | 0 |", "| `text.json` | 2 | 2 | 0 | 0 |"),
+                encoding="utf-8",
+            )
+            errors = check_cases.validate_cases(root, dtl_spec, dql_spec)
+            joined = "\n".join(errors)
+            self.assertIn("dtl/leftover.json: spec table differs mismatch (got 1, spec 0)", joined)
+            self.assertIn("dql/text.json: spec table go_same mismatch (got 1, spec 2)", joined)
+            self.assertIn("dql/text.json: spec table go_differs mismatch (got 1, spec 0)", joined)
+
+
 class ExportAndSubExporterTests(unittest.TestCase):
     def test_preflight_blocks_writes_when_dtl_or_dql_accepts_leftover(self):
         import export_cases
@@ -752,7 +822,8 @@ class ExportAndSubExporterTests(unittest.TestCase):
             (dtl_dir / "go.mod").write_text("module github.com/xraph/dtl\ngo 1.26.0\n", encoding="utf-8")
             (dql_dir / "go.mod").write_text("module github.com/xraph/dql\ngo 1.26.0\n", encoding="utf-8")
 
-            def fake_dtl(caserun_bin, regdump_bin, dest_dir):
+            def fake_dtl(caserun_bin, regdump_bin, dest_dir, *, baseline_bin=None):
+                self.assertEqual(baseline_bin, root / "baseline")
                 (dest_dir / "dtl").mkdir(parents=True, exist_ok=True)
                 _write_json(dest_dir / "dtl" / "stdlib.json", {"format": 1, "cases": [{"name": "a", "source": "abs(-1)", "go": {"value": 1}}]})
 
@@ -760,8 +831,52 @@ class ExportAndSubExporterTests(unittest.TestCase):
                 (dest_dir / "dql").mkdir(parents=True, exist_ok=True)
                 _write_json(dest_dir / "dql" / "text.json", {"format": 1, "cases": [{"name": "q", "text": "source a", "document": {"mode": "pipe"}, "go": "same"}]})
 
+            dtl_base_dir = root / "dtl_baseline_go"
+            dtl_base_dir.mkdir()
+            (dtl_base_dir / "go.mod").write_text("module github.com/xraph/dtl\ngo 1.26.0\n", encoding="utf-8")
+
+            # Missing DTL_BASELINE_GO_DIR fails closed after preflight passes.
             with (
                 mock.patch("export_cases.build_harnesses", return_value=(root / "c", root / "r", root / "h")),
+                mock.patch("export_cases.run_dtl_preflight", return_value=[]),
+                mock.patch("export_cases.run_dql_preflight", return_value=[]),
+            ):
+                buf_base = io.StringIO()
+                with redirect_stderr(buf_base):
+                    rc = export_cases.main(
+                        ["--dtl-go-dir", str(dtl_dir), "--dql-go-dir", str(dql_dir), "--out-dir", str(out_dir)]
+                    )
+                self.assertEqual(rc, 1)
+                self.assertIn("DTL_BASELINE_GO_DIR", buf_base.getvalue())
+                self.assertFalse(out_dir.exists())
+
+            # Same directory for DTL_BASELINE_GO_DIR and DTL_GO_DIR fails closed.
+            with (
+                mock.patch("export_cases.build_harnesses", return_value=(root / "c", root / "r", root / "h")),
+                mock.patch("export_cases.run_dtl_preflight", return_value=[]),
+                mock.patch("export_cases.run_dql_preflight", return_value=[]),
+            ):
+                buf_same = io.StringIO()
+                with redirect_stderr(buf_same):
+                    rc = export_cases.main(
+                        [
+                            "--dtl-go-dir",
+                            str(dtl_dir),
+                            "--dtl-baseline-go-dir",
+                            str(dtl_dir),
+                            "--dql-go-dir",
+                            str(dql_dir),
+                            "--out-dir",
+                            str(out_dir),
+                        ]
+                    )
+                self.assertEqual(rc, 1)
+                self.assertIn("must differ", buf_same.getvalue())
+                self.assertFalse(out_dir.exists())
+
+            with (
+                mock.patch("export_cases.build_harnesses", return_value=(root / "c", root / "r", root / "h")),
+                mock.patch("export_cases.build_dtl_binaries", return_value={"caserun": root / "baseline"}),
                 mock.patch("export_cases.run_dtl_preflight", return_value=[]),
                 mock.patch("export_cases.run_dql_preflight", return_value=[]),
                 mock.patch("export_cases.export_dtl_cases", side_effect=fake_dtl),
@@ -771,7 +886,16 @@ class ExportAndSubExporterTests(unittest.TestCase):
                 mock.patch("export_cases.validate_cases", return_value=[]),
             ):
                 rc = export_cases.main(
-                    ["--dtl-go-dir", str(dtl_dir), "--dql-go-dir", str(dql_dir), "--out-dir", str(out_dir)]
+                    [
+                        "--dtl-go-dir",
+                        str(dtl_dir),
+                        "--dtl-baseline-go-dir",
+                        str(dtl_base_dir),
+                        "--dql-go-dir",
+                        str(dql_dir),
+                        "--out-dir",
+                        str(out_dir),
+                    ]
                 )
                 self.assertEqual(rc, 0)
                 manifest = json.loads((out_dir / "go_tests.json").read_text(encoding="utf-8"))
@@ -782,6 +906,7 @@ class ExportAndSubExporterTests(unittest.TestCase):
             out_dir_bad = root / "out_bad"
             with (
                 mock.patch("export_cases.build_harnesses", return_value=(root / "c", root / "r", root / "h")),
+                mock.patch("export_cases.build_dtl_binaries", return_value={"caserun": root / "baseline"}),
                 mock.patch("export_cases.run_dtl_preflight", return_value=[]),
                 mock.patch("export_cases.run_dql_preflight", return_value=[]),
                 mock.patch("export_cases.export_dtl_cases", side_effect=fake_dtl),
@@ -793,7 +918,16 @@ class ExportAndSubExporterTests(unittest.TestCase):
                 buf = io.StringIO()
                 with redirect_stderr(buf):
                     rc = export_cases.main(
-                        ["--dtl-go-dir", str(dtl_dir), "--dql-go-dir", str(dql_dir), "--out-dir", str(out_dir_bad)]
+                        [
+                            "--dtl-go-dir",
+                            str(dtl_dir),
+                            "--dtl-baseline-go-dir",
+                            str(dtl_base_dir),
+                            "--dql-go-dir",
+                            str(dql_dir),
+                            "--out-dir",
+                            str(out_dir_bad),
+                        ]
                     )
                 self.assertEqual(rc, 1)
                 self.assertIn("bad staged case", buf.getvalue())
@@ -801,6 +935,7 @@ class ExportAndSubExporterTests(unittest.TestCase):
 
             with (
                 mock.patch("export_cases.build_harnesses", return_value=(root / "c", root / "r", root / "h")),
+                mock.patch("export_cases.build_dtl_binaries", return_value={"caserun": root / "baseline"}),
                 mock.patch("export_cases.run_dtl_preflight", return_value=[]),
                 mock.patch("export_cases.run_dql_preflight", return_value=[]),
                 mock.patch("export_cases.export_dtl_cases", side_effect=RuntimeError("export boom")),
@@ -808,7 +943,16 @@ class ExportAndSubExporterTests(unittest.TestCase):
                 buf = io.StringIO()
                 with redirect_stderr(buf):
                     rc = export_cases.main(
-                        ["--dtl-go-dir", str(dtl_dir), "--dql-go-dir", str(dql_dir), "--out-dir", str(out_dir_bad)]
+                        [
+                            "--dtl-go-dir",
+                            str(dtl_dir),
+                            "--dtl-baseline-go-dir",
+                            str(dtl_base_dir),
+                            "--dql-go-dir",
+                            str(dql_dir),
+                            "--out-dir",
+                            str(out_dir_bad),
+                        ]
                     )
                 self.assertEqual(rc, 1)
                 self.assertIn("export boom", buf.getvalue())
@@ -901,19 +1045,47 @@ class ExportAndSubExporterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = pathlib.Path(td)
             ok_cp = subprocess.CompletedProcess(args=["py"], returncode=0, stdout="", stderr="")
-            with mock.patch.object(dtl_export, "run_offline", return_value=ok_cp) as m:
+            with self.assertRaisesRegex(ValueError, "baseline_bin"):
                 dtl_export.export_dtl_cases(root / "caserun", root / "regdump", root / "out")
+            with self.assertRaisesRegex(ValueError, "differ"):
+                dtl_export.export_dtl_cases(
+                    root / "caserun",
+                    root / "regdump",
+                    root / "out",
+                    baseline_bin=root / "caserun",
+                )
+            with mock.patch.object(dtl_export, "run_offline", return_value=ok_cp) as m:
+                dtl_export.export_dtl_cases(
+                    root / "caserun",
+                    root / "regdump",
+                    root / "out",
+                    baseline_bin=root / "baseline",
+                )
                 self.assertEqual(m.call_count, 3)
+                gen_env = m.call_args_list[1].kwargs["env"]
+                self.assertEqual(gen_env["DTL_RUN_BIN"], str(root / "baseline"))
+                self.assertEqual(gen_env["DTL_FIX_BIN"], str(root / "caserun"))
+                self.assertNotEqual(gen_env["DTL_RUN_BIN"], gen_env["DTL_FIX_BIN"])
 
             fail_cp = subprocess.CompletedProcess(args=["py"], returncode=1, stdout="", stderr="bad")
             with mock.patch.object(dtl_export, "run_offline", return_value=fail_cp):
                 with self.assertRaises(RuntimeError):
-                    dtl_export.export_dtl_cases(root / "caserun", root / "regdump", root / "out")
+                    dtl_export.export_dtl_cases(
+                        root / "caserun",
+                        root / "regdump",
+                        root / "out",
+                        baseline_bin=root / "baseline",
+                    )
 
             # regdump succeeds, gen.py fails
             with mock.patch.object(dtl_export, "run_offline", side_effect=[ok_cp, fail_cp]):
                 with self.assertRaisesRegex(RuntimeError, "dtl/gen.py failed"):
-                    dtl_export.export_dtl_cases(root / "caserun", root / "regdump", root / "out")
+                    dtl_export.export_dtl_cases(
+                        root / "caserun",
+                        root / "regdump",
+                        root / "out",
+                        baseline_bin=root / "baseline",
+                    )
 
             # DQL p8 extraction fallback when p8.txt does not exist
             ref_text = root / "text.json"
@@ -1005,6 +1177,244 @@ class ExportAndSubExporterTests(unittest.TestCase):
             self.assertTrue((dst / "dtl" / "a.json").exists())
             self.assertTrue((dst / "dql" / "b.json").exists())
             self.assertEqual((dst / "go_tests.json").read_text(encoding="utf-8"), "{}\n")
+
+    def test_dtl_gen2_fails_on_runner_error_mismatch_and_contradiction(self):
+        gen2_path = TOOLS_DIR / "dtl" / "gen2.py"
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            harness = root / "harness"
+            harness.mkdir()
+            (harness / "stats.json").write_text("{}\n", encoding="utf-8")
+            out_dir = root / "out"
+
+            def run_with_stub(script_body):
+                stub = root / "stub_run.py"
+                stub.write_text("#!/usr/bin/env python3\n" + script_body, encoding="utf-8")
+                stub.chmod(0o755)
+                env = dict(os.environ)
+                env.update(
+                    {
+                        "DTL_GO_HARNESS": str(harness),
+                        "DTL_RUN_BIN": str(stub),
+                        "DTL_STATS_PATH": str(harness / "stats.json"),
+                        "CASE_OUT_DIR": str(out_dir),
+                    }
+                )
+                return subprocess.run(
+                    [sys.executable, "-B", str(gen2_path)],
+                    capture_output=True,
+                    text=True,
+                    env=env,
+                    check=False,
+                )
+
+            r_fail = run_with_stub('import sys; sys.stderr.write("runner crash\\n"); sys.exit(2)\n')
+            self.assertNotEqual(r_fail.returncode, 0)
+            self.assertIn("runner crash", r_fail.stderr)
+            self.assertFalse((out_dir / "dtl" / "access_rules.json").exists())
+
+            r_short = run_with_stub('import sys; sys.stdin.read()\n')
+            self.assertNotEqual(r_short.returncode, 0)
+            self.assertIn("count mismatch", r_short.stderr)
+            self.assertFalse((out_dir / "dtl" / "access_rules.json").exists())
+
+            r_contra = run_with_stub(
+                'import sys\n'
+                'for _ in sys.stdin:\n'
+                '    print(\'{"value": true}\')\n'
+            )
+            self.assertNotEqual(r_contra.returncode, 0)
+            self.assertIn("contradiction", r_contra.stderr)
+            self.assertFalse((out_dir / "dtl" / "access_rules.json").exists())
+
+    def test_dql_corpus_go_fails_on_nonzero_and_count_mismatch(self):
+        dql_py = str(TOOLS_DIR / "dql" / "py")
+        if dql_py not in sys.path:
+            sys.path.insert(0, dql_py)
+        import corpus
+
+        fail_cp = subprocess.CompletedProcess(args=["h"], returncode=2, stdout="", stderr="h boom")
+        with mock.patch.object(corpus.subprocess, "run", return_value=fail_cp):
+            buf = io.StringIO()
+            with redirect_stderr(buf):
+                with self.assertRaises(SystemExit) as ctx:
+                    corpus.go(["source asset | limit 1"])
+            self.assertEqual(ctx.exception.code, 1)
+            self.assertIn("h boom", buf.getvalue())
+
+        short_cp = subprocess.CompletedProcess(args=["h"], returncode=0, stdout="", stderr="")
+        with mock.patch.object(corpus.subprocess, "run", return_value=short_cp):
+            buf = io.StringIO()
+            with redirect_stderr(buf):
+                with self.assertRaises(SystemExit) as ctx:
+                    corpus.go(["source asset | limit 1"])
+            self.assertEqual(ctx.exception.code, 1)
+            self.assertIn("count mismatch", buf.getvalue())
+
+    def test_dql_build_fails_on_bad_cases_without_writing_output(self):
+        build_path = TOOLS_DIR / "dql" / "py" / "build.py"
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            h_dir = root / "h"
+            h_dir.mkdir()
+            h_bin = h_dir / "h"
+            h_bin.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, sys\n"
+                "data = json.load(open(sys.argv[2], encoding='utf-8'))\n"
+                "out = [{'sql': {'err': 'boom'}, 'mem': {'err': 'boom'}} for _ in data]\n"
+                "open(sys.argv[3], 'w', encoding='utf-8').write(json.dumps(out))\n",
+                encoding="utf-8",
+            )
+            h_bin.chmod(0o755)
+            env = dict(os.environ)
+            env["DQL_GO_HARNESS"] = str(root)
+            res = subprocess.run(
+                [sys.executable, "-B", str(build_path)],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("problem", res.stderr)
+            self.assertFalse((root / "cases.out.json").exists())
+
+    def test_dql_emit_runs_from_other_cwd_skips_unused_ops_and_fails_on_bad(self):
+        emit_path = TOOLS_DIR / "dql" / "py" / "emit.py"
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            h_dir = root / "h"
+            h_dir.mkdir()
+            (root / "cases.out.json").write_text("[]\n", encoding="utf-8")
+            (h_dir / "p8.txt").write_text("source asset | limit 1\n", encoding="utf-8")
+            ops_log = root / "ops.called"
+            h_bin = h_dir / "h"
+            h_bin.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, pathlib, sys\n"
+                "if sys.argv[1] == 'ops':\n"
+                f"    pathlib.Path({str(ops_log)!r}).write_text('called', encoding='utf-8')\n"
+                "    sys.exit(9)\n"
+                "lines = [l for l in sys.stdin.read().splitlines() if l]\n"
+                "doc = {'mode': 'pipe', 'from': {'dataset': 'asset'}, 'pipe': [{'op': 'limit', 'n': 1}]}\n"
+                "for _ in lines:\n"
+                "    print(json.dumps({'doc': doc}))\n",
+                encoding="utf-8",
+            )
+            h_bin.chmod(0o755)
+            other_cwd = root / "elsewhere"
+            other_cwd.mkdir()
+            out_dir = root / "out"
+            env = dict(os.environ)
+            env.update(
+                {
+                    "DQL_GO_HARNESS": str(root),
+                    "CASE_OUT_DIR": str(out_dir),
+                    "PYTHONHASHSEED": "0",
+                }
+            )
+            res = subprocess.run(
+                [sys.executable, "-B", str(emit_path)],
+                cwd=str(other_cwd),
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr + res.stdout)
+            self.assertFalse(ops_log.exists())
+            self.assertTrue((out_dir / "dql" / "text.json").is_file())
+
+            wrapper = (
+                "import runpy, sys, types\n"
+                "dql_py, emit_path = sys.argv[1], sys.argv[2]\n"
+                "sys.argv = [emit_path]\n"
+                "sys.path.insert(0, dql_py)\n"
+                "mod = types.ModuleType('newcases')\n"
+                "mod.N = [('bad', 'mismatch', 'wrong', 'source a |', 'why', {'error': 'nope'})]\n"
+                "mod.SCHEMA = {}\n"
+                "mod.DATA = {}\n"
+                "mod.LINKS = {}\n"
+                "sys.modules['newcases'] = mod\n"
+                "runpy.run_path(emit_path, run_name='__main__')\n"
+            )
+            res_bad = subprocess.run(
+                [sys.executable, "-B", "-c", wrapper, str(TOOLS_DIR / "dql" / "py"), str(emit_path)],
+                cwd=str(other_cwd),
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertNotEqual(res_bad.returncode, 0)
+            self.assertIn("bad", res_bad.stderr)
+
+    def test_dtl_gen_fails_on_unclassified_bad_case(self):
+        gen_path = TOOLS_DIR / "dtl" / "gen.py"
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            harness = root / "harness"
+            harness.mkdir()
+            stub = root / "stub_run.py"
+            stub.write_text(
+                "#!/usr/bin/env python3\n"
+                "import sys\n"
+                "for _ in sys.stdin:\n"
+                "    print('{\"error\":{\"stage\":\"run\",\"kind\":\"UNCLASSIFIED\"}}')\n",
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+            out_dir = root / "out"
+            env = dict(os.environ)
+            env.update(
+                {
+                    "DTL_GO_HARNESS": str(harness),
+                    "DTL_RUN_BIN": str(stub),
+                    "DTL_FIX_BIN": str(stub),
+                    "DTL_REGISTRY_JSON": str(TOOLS_DIR / "dtl" / "registry.json"),
+                    "DTL_STATS_PATH": str(harness / "stats.json"),
+                    "CASE_OUT_DIR": str(out_dir),
+                    "PYTHONHASHSEED": "0",
+                }
+            )
+            res = subprocess.run(
+                [sys.executable, "-B", str(gen_path)],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("bad", res.stderr)
+            self.assertFalse((harness / "stats.json").exists())
+
+    def test_legacy_dtl_helpers_pass_offline_go_env(self):
+        import ast
+
+        for rel in ("build.py", "gramcheck.py", "gramfuzz.py"):
+            path = TOOLS_DIR / "dtl" / rel
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            calls = [
+                node
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "subprocess"
+                and node.func.attr == "run"
+            ]
+            self.assertTrue(calls, f"expected subprocess.run call in {rel}")
+            for call in calls:
+                env_kw = [kw for kw in call.keywords if kw.arg == "env"]
+                self.assertEqual(len(env_kw), 1, f"{rel} missing env=offline_go_env()")
+                val = env_kw[0].value
+                self.assertTrue(
+                    isinstance(val, ast.Call)
+                    and isinstance(val.func, ast.Name)
+                    and val.func.id == "offline_go_env",
+                    f"{rel} env keyword must call offline_go_env()",
+                )
 
     def test_fresh_import_inserts_tools_dir_into_sys_path(self):
         import importlib.util

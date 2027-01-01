@@ -18,7 +18,7 @@ from common import (  # noqa: E402
     differs_entries_for_dql,
     differs_entries_for_dtl,
     find_machine_paths,
-    parse_spec_table,
+    parse_spec_table_details,
     sha256_file,
     tag_nondeterministic,
 )
@@ -106,7 +106,7 @@ def _read_json_file(path: pathlib.Path, label: str, errors: list[str]) -> tuple[
 def _validate_subdir(
     root: pathlib.Path,
     subdir: str,
-    spec_table: dict[str, int],
+    spec_table: dict[str, dict[str, int]],
     errors: list[str],
     require_nondet: bool,
 ) -> dict[str, dict[str, object]]:
@@ -156,11 +156,24 @@ def _validate_subdir(
             for rule in rules:
                 _validate_dtl_rule(label, rule, seen_rules, errors)
 
-        total_count = len(cases) + (len(rules) if rules is not None else 0)
-        if path.name in spec_table and total_count != spec_table[path.name]:
-            errors.append(f"{label}: spec table count mismatch (got {total_count}, spec {spec_table[path.name]})")
-
         differs = differs_entries_for_dtl(cases, rules) if subdir == "dtl" else differs_entries_for_dql(cases)
+        total_count = len(cases) + (len(rules) if rules is not None else 0)
+        if path.name in spec_table:
+            spec_row = spec_table[path.name]
+            if total_count != spec_row["cases"]:
+                errors.append(f"{label}: spec table count mismatch (got {total_count}, spec {spec_row['cases']})")
+            if subdir == "dtl" and "differs" in spec_row and len(differs) != spec_row["differs"]:
+                errors.append(f"{label}: spec table differs mismatch (got {len(differs)}, spec {spec_row['differs']})")
+            if subdir == "dql" and "go_same" in spec_row:
+                go_counts = {
+                    "go_same": sum(1 for item in cases if isinstance(item, dict) and item.get("go") == "same"),
+                    "go_differs": sum(1 for item in cases if isinstance(item, dict) and item.get("go") == "differs"),
+                    "go_skip": sum(1 for item in cases if isinstance(item, dict) and item.get("go") == "skip"),
+                }
+                for key in ("go_same", "go_differs", "go_skip"):
+                    if go_counts[key] != spec_row[key]:
+                        errors.append(f"{label}: spec table {key} mismatch (got {go_counts[key]}, spec {spec_row[key]})")
+
         info: dict[str, object] = {
             "cases": len(cases),
             "differs": len(differs),
@@ -244,8 +257,8 @@ def validate_cases(
     root = pathlib.Path(cases_dir)
     errors: list[str] = []
     manifest_present = (root / "go_tests.json").is_file()
-    dtl_table = parse_spec_table(dtl_spec)
-    dql_table = parse_spec_table(dql_spec)
+    dtl_table = parse_spec_table_details(dtl_spec)
+    dql_table = parse_spec_table_details(dql_spec)
     observed: dict[str, dict[str, object]] = {}
     observed.update(_validate_subdir(root, "dtl", dtl_table, errors, require_nondet=manifest_present))
     observed.update(_validate_subdir(root, "dql", dql_table, errors, require_nondet=False))

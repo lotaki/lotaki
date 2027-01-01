@@ -1,4 +1,7 @@
 import re,json,subprocess,glob,sys,threading,collections,os
+_TOOLS_DIR=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _TOOLS_DIR not in sys.path: sys.path.insert(0,_TOOLS_DIR)
+from common import offline_go_env
 sys.setrecursionlimit(400000); threading.stack_size(512<<20)
 S=os.path.abspath(os.path.join(os.path.dirname(__file__),'..','..'))+'/'
 def load():
@@ -105,7 +108,7 @@ def main():
             seen.setdefault((c['source'],'call' in c),f.split('/')[-1]+': '+c['name'])
             for fn in (c.get('functions') or {}).values():
                 if isinstance(fn,str): seen.setdefault((fn,True),'function in '+c['name'])
-    ks=list(seen); out=subprocess.run(['./gram'],input='\n'.join(json.dumps({'Source':s,'File':b}) for s,b in ks),capture_output=True,text=True).stdout.splitlines()
+    ks=list(seen); out=subprocess.run(['./gram'],input='\n'.join(json.dumps({'Source':s,'File':b}) for s,b in ks),capture_output=True,text=True,env=offline_go_env()).stdout.splitlines()
     n=collections.Counter()
     for (s,b),l in zip(ks,out):
         d=json.loads(l)

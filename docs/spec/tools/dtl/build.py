@@ -1,7 +1,10 @@
-import json,re,collections
+import json,re,collections,os,sys
 from gen import base,al,T,OUT,HERE
 import subprocess
-subprocess.run(['python3',HERE+'/gen2.py'],check=True,stdout=subprocess.DEVNULL,cwd=HERE)
+_TOOLS_DIR=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _TOOLS_DIR not in sys.path: sys.path.insert(0,_TOOLS_DIR)
+from common import offline_go_env
+subprocess.run(['python3',HERE+'/gen2.py'],check=True,stdout=subprocess.DEVNULL,cwd=HERE,env=offline_go_env())
 C={}
 for f in ('stdlib','stdlib_arguments'):
     for x in json.load(open(f'{OUT}/{f}.json'))['cases']: C[(f,x['name'])]=x

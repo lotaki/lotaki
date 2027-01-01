@@ -18,8 +18,14 @@ def export_dtl_cases(
     caserun_bin: str | pathlib.Path,
     regdump_bin: str | pathlib.Path,
     out_dir: str | pathlib.Path,
+    *,
+    baseline_bin: str | pathlib.Path | None = None,
 ) -> None:
     """Run regdump, gen.py, and gen2.py offline into out_dir/dtl."""
+    if baseline_bin is None:
+        raise ValueError("baseline_bin is required so D1/G1/G2 differs tags are not dropped")
+    if pathlib.Path(baseline_bin).resolve() == pathlib.Path(caserun_bin).resolve():
+        raise ValueError("baseline_bin must differ from caserun_bin so D1/G1/G2 differs tags are not dropped")
     dest = pathlib.Path(out_dir)
     with tempfile.TemporaryDirectory(prefix="dtl-export-") as td:
         harness = pathlib.Path(td)
@@ -33,7 +39,7 @@ def export_dtl_cases(
 
         env = {
             "DTL_GO_HARNESS": str(harness),
-            "DTL_RUN_BIN": str(caserun_bin),
+            "DTL_RUN_BIN": str(baseline_bin),
             "DTL_FIX_BIN": str(caserun_bin),
             "DTL_REGISTRY_JSON": str(reg_path),
             "DTL_STATS_PATH": str(stats_path),

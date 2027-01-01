@@ -24,7 +24,7 @@ def same(a,b,ordered=True):
 inp=[{k:v for k,v in (('text',c['text'] or ''),('doc',c['doc']),('tables',tabs(c['doc'],c['text']))) if v is not None} for c in C]
 open(ROOT+'in.json','w').write(json.dumps(inp))
 p=subprocess.run([ROOT+'h/h','gen',ROOT+'in.json',ROOT+'out.json'],capture_output=True,text=True,env=offline_go_env()); 
-if p.returncode: print(p.stderr[:3000]); sys.exit(1)
+if p.returncode: print(p.stderr[:3000],file=sys.stderr); sys.exit(1)
 G=json.load(open(ROOT+'out.json')); bad=0; out=[]
 def say(c,*m):
     global bad; bad+=1; print(c['step'],'/',c['name'],':',*m)
@@ -87,4 +87,7 @@ for c,g in zip(C,G):
     if o['go']=='same' and 'error' in exp: o['go_says']=me.get('err') or sq.get('err')
     out.append(o); c['_o']=o
 print('problems',bad,'cases',len(out),'of',len(C))
+if bad:
+    print(f'{bad} problems',file=sys.stderr)
+    raise SystemExit(1)
 json.dump([[c['step'],c['_o']] for c in C if '_o' in c],open(ROOT+'cases.out.json','w'),ensure_ascii=False)

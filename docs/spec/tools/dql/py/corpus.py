@@ -7,8 +7,14 @@ from dqltext import *
 H=os.path.join(os.environ.get('DQL_GO_HARNESS',os.path.abspath(os.path.join(_PY_DIR,'..'))),'h')+'/'
 def go(texts):
     p=subprocess.run([H+'h','textjson'],input='\n'.join(texts),capture_output=True,text=True,env=offline_go_env())
-    if p.returncode: print(p.stderr[:2000])
-    return [json.loads(l) for l in p.stdout.splitlines()]
+    if p.returncode:
+        print(p.stderr[:2000],file=sys.stderr)
+        raise SystemExit(1)
+    res=[json.loads(l) for l in p.stdout.splitlines()]
+    if len(res)!=len(texts):
+        print(f'result count mismatch: expected {len(texts)}, got {len(res)}',file=sys.stderr)
+        raise SystemExit(1)
+    return res
 if __name__=='__main__':
     T=[l for l in open(H+'p8.txt').read().split('\n') if l.strip()]
     T+=["source a | SELECT x AS y, z","source a | SORT x DESC","source a | aggregate COUNT(*) AS c, Sum(x) as S","source a | GroupBy x | TOPPERGROUP 1 BY x ORDERBY y DESC","source a | NEST BY x INTO y INCLUDE z","source a | fillNulls method zero","source a | fillNulls x METHOD LASTVALUE","source a | dropNulls x ANY","source a | where a in ($x)","source a | where a in ('x')","source a | where a IS NOT NULL","source a | where a IN (1)","source a | dropNulls","source a | tap","source a | distinct BY x","source a | callFunction f PURE MODE perRow","source a | callFunction f mode PERROW","source a | unpivot x TO (a,b)","source a | sample ratio 1","source a | where x == \"\"","source a | where not == 1","source a | where not is null","source a | where not","source a | where x is null y","source a | pivot x, y","source a | pivot x, sum(y","source a | rename \"a b\" -> c","source a | select a as \"b c\"","source a | aggregate count(*) as \"n n\"","source a | sort \"a b\"","source a | where x == \"tail\\\"\"","source a | where x == \"a\\\\\""]
