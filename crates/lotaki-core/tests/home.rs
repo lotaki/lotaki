@@ -963,6 +963,17 @@ fn assert_bad_schema(s: &Schema, label: &str) {
     );
 }
 
+fn assert_bad_schema_contains(s: &Schema, needle: &str, label: &str) {
+    assert_bad_schema(s, label);
+    assert!(
+        matches!(
+            validate_schema(s),
+            Err(HomeError::InvalidSchema(ref msg)) if msg.contains(needle)
+        ),
+        "{label} should report {needle:?} in InvalidSchema"
+    );
+}
+
 fn opt_col_def(
     number: u16,
     name: &str,
@@ -2059,7 +2070,11 @@ fn schema_validation_rejects_index_errors() {
         unique: false,
         columns: vec![1],
     });
-    assert_bad(&s, "unsorted/dup index number in table");
+    assert_bad_schema_contains(
+        &s,
+        "strictly ascending",
+        "unsorted/dup index number in table",
+    );
 
     let mut s = minimal_schema(1);
     s.tables[0].indexes[0].name = String::new();
@@ -2208,7 +2223,11 @@ fn schema_validation_rejects_link_errors() {
         target_table: USER_TABLE_START,
         source_columns: vec![2],
     });
-    assert_bad(&s, "unsorted/dup link number in table");
+    assert_bad_schema_contains(
+        &s,
+        "strictly ascending",
+        "unsorted/dup link number in table",
+    );
 
     let mut s = two_table_with_link(good_link.clone(), false, true);
     s.tables[1].links.push(LinkDef {
@@ -2831,6 +2850,7 @@ fn home_tenant_put_get_list_update_and_uniqueness() {
     // Byte-exact NFC uniqueness: "acme" differs from "Acme".
     let t17 = sample_tenant(17, "acme");
     let _ = home.put_tenant(&t17, Expect::Absent).expect("insert 17");
+    assert_eq!(home.get_tenant(FIRST_DYNAMIC_TENANT + 1), Ok(t17.clone()));
 
     // Duplicate name across different IDs fails.
     let dup = sample_tenant(18, "Acme");
@@ -3655,6 +3675,15 @@ fn home_reads_and_meta_forward_store_and_key_errors() {
     assert_eq!(
         view_err_home.put_schema(&minimal_schema(1)),
         Err(store_err.clone())
+    );
+    assert_eq!(view_err_home.get_tenant(0), Err(HomeError::TenantNotFound));
+    assert_eq!(
+        view_err_home.get_tenant(FIRST_DYNAMIC_TENANT - 1),
+        Err(HomeError::TenantNotFound)
+    );
+    assert_eq!(
+        view_err_home.get_tenant(u64::MAX),
+        Err(HomeError::TenantNotFound)
     );
     assert_eq!(view_err_home.get_tenant(16), Err(store_err.clone()));
     assert_eq!(view_err_home.list_tenants(), Err(store_err.clone()));
