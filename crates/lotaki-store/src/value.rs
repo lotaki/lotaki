@@ -1,8 +1,9 @@
 //! Value head, checkpoint point, and `at` payload wire codecs.
 
+use crate::error::name as table_name;
 use crate::key::table_from_number;
 use crate::log::{decode_varint, encode_varint};
-use crate::{Kind, Lsn, StoreError, Table, xxh3};
+use crate::{Kind, Lsn, StoreError, xxh3};
 
 /// Version-0 tree number for the store's internal `at` table (`Table` maps via `key::table_number`).
 pub const AT_TREE_NO: u8 = 10;
@@ -14,20 +15,7 @@ fn tree_name(tree_no: u8) -> &'static str {
     if tree_no == AT_TREE_NO {
         return "at";
     }
-    match table_from_number(tree_no) {
-        Some(Table::Meta) => "meta",
-        Some(Table::Row) => "row",
-        Some(Table::Unique) => "unique",
-        Some(Table::Index) => "index",
-        Some(Table::Link) => "link",
-        Some(Table::Plugin) => "plugin",
-        Some(Table::Block) => "block",
-        Some(Table::Past) => "past",
-        Some(Table::PastOrder) => "past_order",
-        Some(Table::Brought) => "brought",
-        Some(Table::Once) => "once",
-        None => "unknown tree",
-    }
+    table_from_number(tree_no).map_or("unknown tree", table_name)
 }
 
 fn valid_tree(tree_no: u8) -> bool {

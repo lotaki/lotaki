@@ -136,7 +136,7 @@ impl Debug for StoreError {
 impl std::error::Error for StoreError {}
 
 /// The table's name in the format.
-fn name(table: Table) -> &'static str {
+pub(crate) fn name(table: Table) -> &'static str {
     match table {
         Table::Meta => "meta",
         Table::Row => "row",

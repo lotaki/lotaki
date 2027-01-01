@@ -28,14 +28,18 @@ fn ensure(ok: bool, table_name: &str, why: &str) -> Result<(), StoreError> {
     ok.then_some(()).ok_or_else(|| damaged(table_name, why))
 }
 
+fn ok_or_damaged<T, E>(res: Result<T, E>, table_name: &str, why: &str) -> Result<T, StoreError> {
+    res.map_err(|_| damaged(table_name, why))
+}
+
 fn require_file(path: &Path, table_name: &str) -> Result<u64, StoreError> {
-    let meta = fs::symlink_metadata(path).map_err(|_| damaged(table_name, "missing file"))?;
+    let meta = ok_or_damaged(fs::symlink_metadata(path), table_name, "missing file")?;
     ensure(meta.is_file(), table_name, "expected regular file")?;
     Ok(meta.len())
 }
 
 fn require_dir(path: &Path, table_name: &str) -> Result<(), StoreError> {
-    let meta = fs::symlink_metadata(path).map_err(|_| damaged(table_name, "missing folder"))?;
+    let meta = ok_or_damaged(fs::symlink_metadata(path), table_name, "missing folder")?;
     ensure(meta.is_dir(), table_name, "expected folder")
 }
 
@@ -128,11 +132,8 @@ fn parse_toc_header(hdr: &[u8; 18]) -> (u64, u64, u16) {
     )
 }
 
-fn parse_current(bytes: &[u8], table_name: &str) -> Result<(u64, u128), StoreError> {
-    let Some((&raw, &[])) = bytes.split_first_chunk::<25>() else {
-        return Err(damaged(table_name, "bad current size"));
-    };
-    let [
+fn parse_current(bytes: &[u8; 25], table_name: &str) -> Result<(u64, u128), StoreError> {
+    let &[
         v0,
         v1,
         v2,
@@ -158,7 +159,7 @@ fn parse_current(bytes: &[u8], table_name: &str) -> Result<(u64, u128), StoreErr
         h14,
         h15,
         tail,
-    ] = raw;
+    ] = bytes;
     ensure(tail == 0, table_name, "bad current tag")?;
     Ok((
         u64::from_le_bytes([v0, v1, v2, v3, v4, v5, v6, v7]),
@@ -184,23 +185,20 @@ fn parse_tables_section(bytes: &[u8], table_name: &str) -> Result<Vec<u64>, Stor
             };
             rest = after_count;
             let count = u32::from_le_bytes(count_bytes);
-            let need = u64::from(count).checked_mul(33);
             ensure(
-                need.is_some_and(|n| n <= rest.len() as u64),
+                u64::from(count).saturating_mul(33) <= rest.len() as u64,
                 table_name,
                 "table count too large",
             )?;
-            let cap =
-                usize::try_from(count).map_err(|_| damaged(table_name, "table count too large"))?;
+            let cap = usize::try_from(count).unwrap_or(usize::MAX);
+            let byte_len = cap.wrapping_mul(33);
+            let (chunk, tail) = rest.split_at_checked(byte_len).unwrap_or((&[], &[]));
             ids.reserve(cap);
-            for _ in 0..count {
-                let Some((&entry, after_entry)) = rest.split_first_chunk::<33>() else {
-                    return Err(damaged(table_name, "truncated table entry"));
-                };
-                rest = after_entry;
-                let [e0, e1, e2, e3, e4, e5, e6, e7, ..] = entry;
+            for entry in chunk.as_chunks::<33>().0 {
+                let &[e0, e1, e2, e3, e4, e5, e6, e7, ..] = entry;
                 ids.push(u64::from_le_bytes([e0, e1, e2, e3, e4, e5, e6, e7]));
             }
+            rest = tail;
         }
     }
     ensure(rest.is_empty(), table_name, "trailing tables bytes")?;
@@ -220,16 +218,18 @@ fn scan_dir(
     table_name: &str,
     mut classify: impl FnMut(&str, &fs::Metadata, PathBuf) -> Result<(), StoreError>,
 ) -> Result<(), StoreError> {
-    for entry in fs::read_dir(dir).map_err(|_| damaged(table_name, "unreadable folder"))? {
-        let entry = entry.map_err(|_| damaged(table_name, "unreadable entry"))?;
-        let name = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| damaged(table_name, "non-utf8 entry"))?;
+    let entries = ok_or_damaged(
+        fs::read_dir(dir).and_then(Iterator::collect::<std::io::Result<Vec<_>>>),
+        table_name,
+        "unreadable folder",
+    )?;
+    for entry in entries {
+        let raw_name = entry.file_name();
+        // Non-UTF-8 names map to "", which never matches any allowed entry or *.tmp and fails closed as Damaged.
+        let name = raw_name.to_str().unwrap_or("");
         let path = entry.path();
-        let meta =
-            fs::symlink_metadata(&path).map_err(|_| damaged(table_name, "unreadable stat"))?;
-        classify(&name, &meta, path)?;
+        let meta = ok_or_damaged(fs::symlink_metadata(&path), table_name, "unreadable stat")?;
+        classify(name, &meta, path)?;
     }
     Ok(())
 }
@@ -245,9 +245,13 @@ pub fn check_and_clean_tree_dir(
     let current_path = tree_dir.join("current");
     let cur_len = require_file(&current_path, table_name)?;
     ensure(cur_len == 25, table_name, "bad current size")?;
-    let cur_bytes =
-        fs::read(&current_path).map_err(|_| damaged(table_name, "unreadable current"))?;
-    let (version_id, expected_hash) = parse_current(&cur_bytes, table_name)?;
+    let mut cur_buf = [0u8; 25];
+    ok_or_damaged(
+        File::open(&current_path).and_then(|f| f.read_exact_at(&mut cur_buf, 0)),
+        table_name,
+        "unreadable current",
+    )?;
+    let (version_id, expected_hash) = parse_current(&cur_buf, table_name)?;
 
     let version_path = tree_dir.join(format!("v{version_id}"));
     let sections = check_sfa_file(&version_path, table_name, DEFAULT_MAX_TOC_BYTES)?;
@@ -255,22 +259,21 @@ pub fn check_and_clean_tree_dir(
     else {
         return Err(damaged(table_name, "missing tables section"));
     };
-    let version_bytes =
-        fs::read(&version_path).map_err(|_| damaged(table_name, "unreadable version"))?;
+    let ver_res = fs::read(&version_path);
     ensure(
-        xxh3::hash128(&version_bytes) == expected_hash,
+        ver_res
+            .as_ref()
+            .is_ok_and(|b| xxh3::hash128(b) == expected_hash),
         table_name,
         "version checksum mismatch",
     )?;
-    let t_start =
-        usize::try_from(tables_start).map_err(|_| damaged(table_name, "bad tables offset"))?;
+    let version_bytes = ver_res.unwrap_or_default();
+    let t_start = usize::try_from(tables_start).unwrap_or(usize::MAX);
     let t_end = tables_start
         .checked_add(tables_len)
         .and_then(|end| usize::try_from(end).ok())
-        .ok_or_else(|| damaged(table_name, "bad tables range"))?;
-    let tables_bytes = version_bytes
-        .get(t_start..t_end)
-        .ok_or_else(|| damaged(table_name, "tables out of bounds"))?;
+        .unwrap_or(0);
+    let tables_bytes = version_bytes.get(t_start..t_end).unwrap_or(&[]);
     let table_ids = parse_tables_section(tables_bytes, table_name)?;
 
     let tables_dir = tree_dir.join("tables");
@@ -321,15 +324,17 @@ pub fn check_and_clean_tree_dir(
 
     let removed_orphans = to_remove.len();
     for path in &to_remove {
-        fs::remove_file(path).map_err(|_| damaged(table_name, "cannot remove orphan"))?;
+        ok_or_damaged(fs::remove_file(path), table_name, "cannot remove orphan")?;
     }
-    if removed_orphans > 0 {
+    let synced = if removed_orphans > 0 {
         let disk = OsDisk::new();
-        disk.sync_dir(tree_dir)?;
-        disk.sync_dir(&tables_dir)?;
-    }
-
-    Ok(CheckedTableDir {
+        let first = disk.sync_dir(tree_dir);
+        let second = disk.sync_dir(&tables_dir);
+        first.and(second)
+    } else {
+        Ok(())
+    };
+    synced.map(|()| CheckedTableDir {
         version_id,
         table_ids,
         removed_orphans,
@@ -345,14 +350,20 @@ pub fn check_sfa_file(
 ) -> Result<Vec<(String, u64, u64)>, StoreError> {
     let file_len = require_file(path, table_name)?;
     ensure(file_len >= 38, table_name, "truncated sfa file")?;
-    let file = File::open(path).map_err(|_| damaged(table_name, "cannot open file"))?;
     let mut trailer = [0u8; 38];
-    file.read_exact_at(&mut trailer, file_len.wrapping_sub(38))
-        .map_err(|_| damaged(table_name, "cannot read trailer"))?;
+    let file = ok_or_damaged(
+        File::open(path).and_then(|f| {
+            f.read_exact_at(&mut trailer, file_len.wrapping_sub(38))
+                .map(|()| f)
+        }),
+        table_name,
+        "cannot read trailer",
+    )?;
     let (magic, expected_hash, toc_offset, toc_len) = parse_trailer(&trailer);
     ensure(magic == *b"SFA!\x01\x00", table_name, "bad sfa header")?;
+    let toc_size = usize::try_from(toc_len).unwrap_or(0);
     ensure(
-        toc_len >= 8 && toc_len <= max_toc_bytes,
+        (8..=max_toc_bytes).contains(&toc_len) && toc_size as u64 == toc_len,
         table_name,
         "bad toc size",
     )?;
@@ -364,46 +375,48 @@ pub fn check_sfa_file(
         table_name,
         "bad toc range",
     )?;
-    let toc_size = usize::try_from(toc_len).map_err(|_| damaged(table_name, "toc too large"))?;
     let mut toc = vec![0u8; toc_size];
-    file.read_exact_at(&mut toc, toc_offset)
-        .map_err(|_| damaged(table_name, "cannot read toc"))?;
+    let toc_ok = file.read_exact_at(&mut toc, toc_offset).is_ok();
     ensure(
-        xxh3::hash128(&toc) == expected_hash,
+        toc_ok && xxh3::hash128(&toc) == expected_hash,
         table_name,
         "bad toc checksum",
     )?;
 
-    let Some((&toc_magic, rest)) = toc.split_first_chunk::<4>() else {
-        return Err(damaged(table_name, "truncated toc"));
-    };
-    ensure(toc_magic == *b"TOC!", table_name, "bad toc magic")?;
-    let Some((&count_bytes, mut rest)) = rest.split_first_chunk::<4>() else {
-        return Err(damaged(table_name, "truncated toc"));
-    };
-    let count = u32::from_le_bytes(count_bytes);
-    let need = u64::from(count).checked_mul(18);
     ensure(
-        need.is_some_and(|n| n <= rest.len() as u64),
+        toc.get(..4) == Some(b"TOC!".as_slice()),
+        table_name,
+        "bad toc magic",
+    )?;
+    let count = u32::from_le_bytes(
+        toc.get(4..8)
+            .and_then(|s| s.try_into().ok())
+            .unwrap_or([0; 4]),
+    );
+    let mut rest = toc.get(8..).unwrap_or(&[]);
+    ensure(
+        u64::from(count).saturating_mul(18) <= rest.len() as u64,
         table_name,
         "toc entry count too large",
     )?;
-    let cap =
-        usize::try_from(count).map_err(|_| damaged(table_name, "toc entry count too large"))?;
+    let cap = usize::try_from(count).unwrap_or(usize::MAX);
     let mut entries = Vec::with_capacity(cap);
     let mut seen = BTreeSet::new();
-    for _ in 0..count {
+    while entries.len() < cap {
         let Some((&hdr, after_hdr)) = rest.split_first_chunk::<18>() else {
-            return Err(damaged(table_name, "truncated toc entry"));
+            break;
         };
         let (start, len, name_len) = parse_toc_header(&hdr);
         let Some((name_bytes, after_name)) = after_hdr.split_at_checked(usize::from(name_len))
         else {
             return Err(damaged(table_name, "truncated section name"));
         };
-        let name = std::str::from_utf8(name_bytes)
-            .map_err(|_| damaged(table_name, "invalid section name"))?
-            .to_owned();
+        let name = ok_or_damaged(
+            std::str::from_utf8(name_bytes),
+            table_name,
+            "invalid section name",
+        )?
+        .to_owned();
         ensure(
             start.checked_add(len).is_some_and(|end| end <= toc_offset),
             table_name,
@@ -417,6 +430,7 @@ pub fn check_sfa_file(
         entries.push((name, start, len));
         rest = after_name;
     }
+    ensure(entries.len() == cap, table_name, "truncated toc entry")?;
     ensure(rest.is_empty(), table_name, "trailing toc bytes")?;
     Ok(entries)
 }
