@@ -53,10 +53,16 @@ playwright/.cache/
 blob-report/
 
 # ==============================================================================
-# Python (design & helper scripts)
+# Python (design, spec models & helper scripts)
 # ==============================================================================
 __pycache__/
 *.py[cod]
+*$py.class
+*.egg-info/
+*.egg
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 .venv/
 venv/
 
@@ -110,9 +116,7 @@ Desktop.ini
 .claude/
 CLAUDE.local.md
 
-# Temporarily ignore root docs (keep spec test cases tracked for engine tests) and design directories
+# Temporarily ignore root docs (keep docs/spec tracked) and design directories
 /docs/*
 !/docs/spec/
-/docs/spec/*
-!/docs/spec/cases/
 /design/
