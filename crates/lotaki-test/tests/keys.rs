@@ -836,10 +836,15 @@ fn nfc_hangul_and_fast_paths() {
     );
     assert!(!is_nfc_17("\u{10FFFF}\u{0300}\u{0316}"));
     assert!(is_nfc_17("\u{10FFFF}\u{0316}\u{0300}"));
-    // Blocked mark after ccc 220 does not compose with starter 'a'.
-    assert_eq!(nfc_17("a\u{0300}\u{0316}"), "a\u{0316}\u{0300}");
-    assert!(is_nfc_17("a\u{0316}\u{0300}"));
+    // ccc 220 does not block ccc 230: reorders and composes 'a' + U+0300 into U+00E0.
+    assert_eq!(nfc_17("a\u{0300}\u{0316}"), "\u{00E0}\u{0316}");
+    assert_eq!(nfc_17("a\u{0316}\u{0300}"), "\u{00E0}\u{0316}");
     assert!(!is_nfc_17("a\u{0300}\u{0316}"));
+    assert!(!is_nfc_17("a\u{0316}\u{0300}"));
+    assert!(is_nfc_17("\u{00E0}\u{0316}"));
+    // Equal combining class 230 blocks composition with starter 'a'.
+    assert_eq!(nfc_17("a\u{030B}\u{0300}"), "a\u{030B}\u{0300}");
+    assert!(is_nfc_17("a\u{030B}\u{0300}"));
 }
 
 #[test]
@@ -2736,21 +2741,13 @@ fn random_multi_column_keys_preserve_order_and_prefix_freedom() {
 
 fn random_row_key_and_entry(
     rng: &mut Rng,
+    ty: KeyType,
+    dir: Direction,
     tenant: u64,
     table_id: u32,
     lsn_val: u64,
 ) -> (Vec<u8>, Vec<u8>, bool, Option<u8>) {
-    let ty = if rng.chance(50) {
-        KeyType::Text
-    } else {
-        KeyType::Int
-    };
     let v1 = random_value(rng, ty, false);
-    let dir = if rng.chance(30) {
-        Direction::Desc
-    } else {
-        Direction::Asc
-    };
     let rk = encode_row_key(&[col_rk(ty, v1.as_key_value(), dir, false)]).expect("random row key");
     let part = [0u8, 1, 127, 128, 129, 255][rng.range(6)];
     if part < 128 {
@@ -2769,12 +2766,17 @@ fn random_row_key_and_entry(
     }
 }
 
-fn random_tree_key_set(rng: &mut Rng) -> Vec<(Table, bool, Vec<u8>, CheckedKey)> {
+fn random_tree_key_set(
+    rng: &mut Rng,
+    ty: KeyType,
+    dir: Direction,
+) -> Vec<(Table, bool, Vec<u8>, CheckedKey)> {
     let tenant = 16 + u64::try_from(rng.range(3)).expect("u64");
     let table_id = 1 + u32::try_from(rng.range(3)).expect("u32");
     let lsn_val = [1u64, 256, 1 << 32, Lsn::LIMIT - 1][rng.range(4)];
     let lsn = Lsn(lsn_val);
-    let (rk, row_k, is_entry, row_part) = random_row_key_and_entry(rng, tenant, table_id, lsn_val);
+    let (rk, row_k, is_entry, row_part) =
+        random_row_key_and_entry(rng, ty, dir, tenant, table_id, lsn_val);
     let unique_k = unique_key(tenant, table_id, &rk).expect("unique");
     let index_k = index_key(tenant, table_id, &rk, &rk).expect("index");
     let link_k = link_key(tenant, table_id, &rk, &rk).expect("link");
@@ -2851,9 +2853,19 @@ fn random_tree_keys_prefix_free_and_checkable() {
     let mut rng = Rng(0xFEDC_BA98_7654_3210);
     let tx_lsn = Lsn(Lsn::LIMIT - 1);
     for pair_idx in 0..2_500usize {
-        // 2,500 * 8 trees = 20,000 random tree-key pairs.
-        let left = random_tree_key_set(&mut rng);
-        let right = random_tree_key_set(&mut rng);
+        // 2,500 * 8 trees = 20,000 random tree-key pairs sharing (ty, dir) schema per pair.
+        let ty = if rng.chance(50) {
+            KeyType::Text
+        } else {
+            KeyType::Int
+        };
+        let dir = if rng.chance(30) {
+            Direction::Desc
+        } else {
+            Direction::Asc
+        };
+        let left = random_tree_key_set(&mut rng, ty, dir);
+        let right = random_tree_key_set(&mut rng, ty, dir);
         for ((table, is_entry, a, want_a), (_, _, b, _)) in left.iter().zip(right.iter()) {
             assert_eq!(
                 check_tree_key(*table, a, tx_lsn, *is_entry),
