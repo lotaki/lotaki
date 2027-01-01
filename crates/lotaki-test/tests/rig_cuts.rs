@@ -5208,3 +5208,1118 @@ fn regression_f5_range_level_poison_tracking() {
     .expect("f5r2 shrink cut");
     assert_eq!(std::fs::read(cut4.join("sh")).unwrap().len(), 50);
 }
+
+// ---------------------------------------------------------------------------
+// 13. Non-equivalent mutant killers for rig/{cuts,record}.rs
+// ---------------------------------------------------------------------------
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "kills all non-equivalent surviving mutants in rig/cuts.rs"
+)]
+fn mutant_killers_cuts() {
+    let root = Path::new("lane");
+    let base = RecordingDisk::new(301);
+    base.create_dir_all(root).unwrap();
+    base.sync_dir(Path::new(".")).unwrap();
+    let bf = base
+        .open_file(&root.join("d"), OpenMode::CreateNew)
+        .unwrap();
+    bf.write_all_at(0, b"seed").unwrap();
+    bf.sync_data().unwrap();
+    base.sync_dir(root).unwrap();
+    let base_trace = base.trace();
+
+    let strict_cfg = PowerCutConfig {
+        seed: 1,
+        order: DiskOrder::StrictFlushedOnly,
+        tear: TearGranularity::WholeOp,
+        stride: 100,
+        random_subsets: 0,
+        second_cut: false,
+    };
+    let ok_open = |_: &Path, _: Arc<RecordingDisk>, e: &ExpectedState| OpenOutcome::Opened {
+        store: Arc::new(Memory::new()),
+        recovered_lsn: e.must_have_lsn,
+    };
+    let ok_fu = |_: &dyn Store, e: &ExpectedState| Ok(e.clone());
+
+    // 1. cuts.rs:169 (ScratchDir::drop removes temp cut dir).
+    let seen_cut_dirs: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let _ = run_power_cuts(
+        &base_trace,
+        root,
+        &expected_empty(),
+        strict_cfg,
+        &|dir, _, e| {
+            seen_cut_dirs.lock().unwrap().push(dir.to_path_buf());
+            OpenOutcome::Opened {
+                store: Arc::new(Memory::new()),
+                recovered_lsn: e.must_have_lsn,
+            }
+        },
+        &ok_fu,
+    )
+    .unwrap();
+    let first_dir = seen_cut_dirs.lock().unwrap()[0].clone();
+    assert!(
+        !first_dir.exists(),
+        "ScratchDir::drop must remove {first_dir:?}"
+    );
+
+    // 2. cuts.rs:214 (random_subsets == 30 is accepted).
+    let short_trace = RecordedTrace {
+        ops: vec![
+            DiskOp::CreateDirAll {
+                path: root.to_path_buf(),
+            },
+            DiskOp::SyncDir {
+                path: PathBuf::from("."),
+            },
+            DiskOp::SyncDir {
+                path: root.to_path_buf(),
+            },
+        ],
+        poison_events: vec![],
+    };
+    assert!(
+        run_power_cuts(
+            &short_trace,
+            root,
+            &expected_empty(),
+            PowerCutConfig {
+                stride: 1,
+                random_subsets: 30,
+                ..strict_cfg
+            },
+            &ok_open,
+            &ok_fu,
+        )
+        .is_ok()
+    );
+
+    // 4. cuts.rs:251 (stride=1 over 3-op trace tests all 3 cuts).
+    let r_stride = run_power_cuts(
+        &short_trace,
+        root,
+        &expected_empty(),
+        PowerCutConfig {
+            stride: 1,
+            ..strict_cfg
+        },
+        &ok_open,
+        &ok_fu,
+    )
+    .unwrap();
+    assert_eq!(r_stride.states_tested, 3);
+
+    // 3. cuts.rs:231, 233 (merge_report adds silent_losses and panics when dst >= 1 and src >= 1).
+    let sl_idx = AtomicU64::new(0);
+    let r_sl = run_power_cuts(
+        &base_trace,
+        root,
+        &expected_empty(),
+        PowerCutConfig {
+            second_cut: true,
+            ..strict_cfg
+        },
+        &|dir, d, _| {
+            let i = sl_idx.fetch_add(1, Ordering::Relaxed);
+            if i == 0 {
+                let _ = d.create_dir_all(&dir.join("r"));
+                return OpenOutcome::Opened {
+                    store: Arc::new(Memory::new()),
+                    recovered_lsn: Lsn(0),
+                };
+            }
+            OpenOutcome::SilentLoss("loss".to_owned())
+        },
+        &ok_fu,
+    )
+    .unwrap();
+    assert_eq!(r_sl.silent_losses, 2, "{r_sl:?}");
+
+    let p_idx = AtomicU64::new(0);
+    let r_p = run_power_cuts(
+        &base_trace,
+        root,
+        &expected_empty(),
+        PowerCutConfig {
+            second_cut: true,
+            ..strict_cfg
+        },
+        &|dir, d, _| {
+            let i = p_idx.fetch_add(1, Ordering::Relaxed);
+            if i == 0 {
+                let _ = d.create_dir_all(&dir.join("r"));
+                return OpenOutcome::Opened {
+                    store: Arc::new(Memory::new()),
+                    recovered_lsn: Lsn(0),
+                };
+            }
+            panic!("boom {i}");
+        },
+        &ok_fu,
+    )
+    .unwrap();
+    assert_eq!(r_p.panics, 2, "{r_p:?}");
+
+    // 5. cuts.rs:281, 285, 294 (OrderedWrites and DirEntriesImmediate candidate generation).
+    let mut two_wr_trace = base_trace.clone();
+    two_wr_trace.ops.push(DiskOp::WriteAllAt {
+        handle: 1,
+        inode: 1,
+        path: root.join("d"),
+        offset: 0,
+        bytes: vec![1u8; 4],
+    });
+    two_wr_trace.ops.push(DiskOp::WriteAllAt {
+        handle: 1,
+        inode: 1,
+        path: root.join("d"),
+        offset: 4,
+        bytes: vec![2u8; 4],
+    });
+    let r_ow0 = run_power_cuts(
+        &two_wr_trace,
+        root,
+        &expected_empty(),
+        PowerCutConfig {
+            order: DiskOrder::OrderedWrites,
+            stride: 100,
+            random_subsets: 0,
+            ..strict_cfg
+        },
+        &ok_open,
+        &ok_fu,
+    )
+    .unwrap();
+    assert_eq!(r_ow0.states_tested, 3, "{r_ow0:?}");
+
+    let r_ow8 = run_power_cuts(
+        &two_wr_trace,
+        root,
+        &expected_empty(),
+        PowerCutConfig {
+            order: DiskOrder::OrderedWrites,
+            stride: 100,
+            random_subsets: 8,
+            ..strict_cfg
+        },
+        &ok_open,
+        &ok_fu,
+    )
+    .unwrap();
+    assert_eq!(r_ow8.states_tested, 4, "{r_ow8:?}");
+
+    let mut three_wr_trace = two_wr_trace.clone();
+    three_wr_trace.ops.push(DiskOp::WriteAllAt {
+        handle: 1,
+        inode: 1,
+        path: root.join("d"),
+        offset: 8,
+        bytes: vec![3u8; 4],
+    });
+    let r_de8 = run_power_cuts(
+        &three_wr_trace,
+        root,
+        &expected_empty(),
+        PowerCutConfig {
+            order: DiskOrder::DirEntriesImmediate,
+            stride: 100,
+            random_subsets: 8,
+            ..strict_cfg
+        },
+        &ok_open,
+        &ok_fu,
+    )
+    .unwrap();
+    assert!(r_de8.states_tested >= 4, "{r_de8:?}");
+
+    // 6. cuts.rs:315, 317, 318 (Sector512: exact 512 B never tears; 2048 B tears to 512/1024/1536).
+    let d512 = RecordingDisk::new(302);
+    d512.create_dir_all(root).unwrap();
+    d512.sync_dir(Path::new(".")).unwrap();
+    let f512 = d512
+        .open_file(&root.join("w"), OpenMode::CreateNew)
+        .unwrap();
+    f512.sync_data().unwrap();
+    d512.sync_dir(root).unwrap();
+    f512.write_all_at(0, &vec![5u8; 512]).unwrap();
+    let r_512 = run_power_cuts(
+        &d512.trace(),
+        root,
+        &expected_empty(),
+        PowerCutConfig {
+            order: DiskOrder::OrderedWrites,
+            tear: TearGranularity::Sector512,
+            stride: 100,
+            random_subsets: 0,
+            ..strict_cfg
+        },
+        &ok_open,
+        &ok_fu,
+    )
+    .unwrap();
+    assert_eq!(r_512.states_tested, 3, "{r_512:?}");
+
+    let d2048 = RecordingDisk::new(303);
+    d2048.create_dir_all(root).unwrap();
+    d2048.sync_dir(Path::new(".")).unwrap();
+    let f2048 = d2048
+        .open_file(&root.join("w"), OpenMode::CreateNew)
+        .unwrap();
+    f2048.sync_data().unwrap();
+    d2048.sync_dir(root).unwrap();
+    f2048.write_all_at(0, &vec![6u8; 2048]).unwrap();
+    let seen_lens: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+    let _ = run_power_cuts(
+        &d2048.trace(),
+        root,
+        &expected_empty(),
+        PowerCutConfig {
+            order: DiskOrder::OrderedWrites,
+            tear: TearGranularity::Sector512,
+            stride: 100,
+            random_subsets: 4,
+            ..strict_cfg
+        },
+        &|dir, d, _| {
+            let f = d.open_file(&dir.join("w"), OpenMode::Read).unwrap();
+            seen_lens.lock().unwrap().push(f.file_len().unwrap());
+            OpenOutcome::Opened {
+                store: Arc::new(Memory::new()),
+                recovered_lsn: Lsn(0),
+            }
+        },
+        &ok_fu,
+    )
+    .unwrap();
+    let lens = seen_lens.lock().unwrap();
+    assert!(
+        lens.iter().any(|&l| l > 0 && l < 2048 && l % 512 == 0),
+        "expected torn length in {{512, 1024, 1536}}, got {lens:?}"
+    );
+
+    // 7. cuts.rs:471 (second_cut: false skips Cut 2a even when recovery_trace is non-empty).
+    let r_no_d2 = run_power_cuts(
+        &base_trace,
+        root,
+        &expected_empty(),
+        strict_cfg,
+        &|dir, d, _| {
+            let _ = d.create_dir_all(&dir.join("r"));
+            OpenOutcome::Opened {
+                store: Arc::new(Memory::new()),
+                recovered_lsn: Lsn(0),
+            }
+        },
+        &|_, _| Err(StoreError::Io("fu err".to_owned())),
+    )
+    .unwrap();
+    assert_eq!(r_no_d2.states_tested, 2, "{r_no_d2:?}");
+
+    // 8. cuts.rs:530 (Reopen #2 accepts recovered_lsn == max_seen_lsn > must_have_lsn).
+    let r2_calls = AtomicU64::new(0);
+    let r_r2_hi = run_power_cuts(
+        &base_trace,
+        root,
+        &expected_empty(),
+        strict_cfg,
+        &|_, _, _| {
+            let lsn = if r2_calls.fetch_add(1, Ordering::Relaxed) == 1 {
+                Lsn(2)
+            } else {
+                Lsn(0)
+            };
+            OpenOutcome::Opened {
+                store: Arc::new(Memory::new()),
+                recovered_lsn: lsn,
+            }
+        },
+        &|_, _| {
+            Ok(ExpectedState {
+                must_have_lsn: Lsn(1),
+                max_seen_lsn: Lsn(2),
+                rows_by_lsn: vec![(Lsn(1), vec![]), (Lsn(2), vec![])],
+            })
+        },
+    )
+    .unwrap();
+    assert_eq!(r_r2_hi.clean, 2, "{r_r2_hi:?}");
+    assert_eq!(r_r2_hi.silent_losses, 0, "{r_r2_hi:?}");
+
+    // 9. cuts.rs:804 (workload panic increments runs_tested to 1).
+    let r_wl = sweep_failed_flushes(
+        &[FaultKind::CreateDirAll],
+        KernelWriteModel::DropUnwritten,
+        strict_cfg,
+        &|_| ExpectedFaultBehavior::IoOrDamaged,
+        &|_| panic!("wl boom"),
+        &ok_open,
+        &ok_fu,
+    )
+    .unwrap();
+    assert_eq!(r_wl.runs_tested, 1, "{r_wl:?}");
+    assert_eq!(r_wl.panics, 1, "{r_wl:?}");
+
+    // 10. cuts.rs:893 (power_cut_states_tested accumulates).
+    let r_pc = sweep_failed_flushes(
+        &[FaultKind::SyncDir],
+        KernelWriteModel::DropUnwritten,
+        strict_cfg,
+        &|_| ExpectedFaultBehavior::IoOrDamaged,
+        &|d| {
+            let _ = d.create_dir_all(root);
+            let _ = d.sync_dir(Path::new("."));
+            let res = d.sync_dir(root);
+            WorkloadOutcome {
+                source_root: root.to_path_buf(),
+                store: None,
+                expected: expected_empty(),
+                call_result: res,
+            }
+        },
+        &ok_open,
+        &ok_fu,
+    )
+    .unwrap();
+    assert!(r_pc.power_cut_states_tested > 0, "{r_pc:?}");
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "kills all non-equivalent surviving mutants in rig/record.rs"
+)]
+fn mutant_killers_record() {
+    let root = Path::new("lane");
+    let tmp = TempDir::new("mut_rec");
+
+    // 11. record.rs:477 (poison_dirty with equal lengths must not freeze file length).
+    let d11 = RecordingDisk::new(401);
+    d11.create_dir_all(root).unwrap();
+    d11.sync_dir(Path::new(".")).unwrap();
+    let f11 = d11.open_file(&root.join("f"), OpenMode::CreateNew).unwrap();
+    f11.write_all_at(0, b"AAAA").unwrap();
+    f11.sync_data().unwrap();
+    d11.sync_dir(root).unwrap();
+    let fd11 = d11.with_fault(
+        FaultKind::SyncData,
+        0,
+        KernelWriteModel::KeepUnwrittenReadable,
+    );
+    let ff11 = fd11
+        .open_file(&root.join("f"), OpenMode::ReadWrite)
+        .unwrap();
+    ff11.write_all_at(1, b"B").unwrap();
+    assert!(ff11.sync_data().is_err());
+    ff11.write_all_at(4, b"CC").unwrap();
+    ff11.sync_data().unwrap();
+    let out11 = tmp.path().join("m11");
+    fd11.materialize_to(&out11, MaterializeState::SyncedOnly)
+        .unwrap();
+    assert_eq!(std::fs::read(out11.join("lane/f")).unwrap(), b"AAAACC");
+
+    // 12. record.rs:849 (validate_empty_or_missing_dir rejects ENOTDIR, not only NotFound).
+    let reg = tmp.path().join("reg");
+    std::fs::write(&reg, b"x").unwrap();
+    assert!(matches!(
+        d11.materialize_to(&reg.join("child"), MaterializeState::SyncedOnly),
+        Err(RigError::Io(_))
+    ));
+
+    // 13a. record.rs:1005 (adjacent non-overlapping range [10, 20) does not keep write [0, 10)).
+    let adj_trace = RecordedTrace {
+        ops: vec![
+            DiskOp::CreateDirAll {
+                path: root.to_path_buf(),
+            },
+            DiskOp::OpenFile {
+                path: root.join("a"),
+                mode: OpenMode::CreateNew,
+                handle: 1,
+                inode: 1,
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("a"),
+                offset: 0,
+                bytes: vec![0u8; 20],
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("a"),
+            },
+            DiskOp::SyncDir {
+                path: PathBuf::from("."),
+            },
+            DiskOp::SyncDir {
+                path: root.to_path_buf(),
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("a"),
+                offset: 0,
+                bytes: vec![1u8; 10],
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("a"),
+            },
+        ],
+        poison_events: vec![(
+            7,
+            PoisonMark::FileRange {
+                inode: 1,
+                from_offset: 10,
+                len: 10,
+                poisons_len: false,
+            },
+        )],
+    };
+    assert!(matches!(
+        RecordingDisk::materialize_cut(
+            &adj_trace,
+            root,
+            &CutSpec {
+                cut_index: 7,
+                order: DiskOrder::OrderedWrites,
+                tear: TearGranularity::WholeOp,
+                surviving_unflushed: vec![6],
+                tear_len: None,
+                seed: 1,
+            },
+            &tmp.path().join("m13a"),
+        ),
+        Err(RigError::InvalidConfig(_))
+    ));
+
+    // 13b. record.rs:1014 (disjoint poisoned ranges [0, 10) and [20, 30) must not merge).
+    let disj_trace = RecordedTrace {
+        ops: vec![
+            DiskOp::CreateDirAll {
+                path: root.to_path_buf(),
+            },
+            DiskOp::OpenFile {
+                path: root.join("d"),
+                mode: OpenMode::CreateNew,
+                handle: 1,
+                inode: 1,
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("d"),
+                offset: 0,
+                bytes: vec![0u8; 40],
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("d"),
+            },
+            DiskOp::SyncDir {
+                path: PathBuf::from("."),
+            },
+            DiskOp::SyncDir {
+                path: root.to_path_buf(),
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("d"),
+                offset: 0,
+                bytes: vec![1u8; 40],
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("d"),
+                offset: 10,
+                bytes: vec![9u8; 10],
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("d"),
+            },
+        ],
+        poison_events: vec![
+            (
+                7,
+                PoisonMark::FileRange {
+                    inode: 1,
+                    from_offset: 0,
+                    len: 10,
+                    poisons_len: false,
+                },
+            ),
+            (
+                7,
+                PoisonMark::FileRange {
+                    inode: 1,
+                    from_offset: 20,
+                    len: 10,
+                    poisons_len: false,
+                },
+            ),
+        ],
+    };
+    let out13b = tmp.path().join("m13b");
+    let _ = RecordingDisk::materialize_cut(
+        &disj_trace,
+        root,
+        &CutSpec {
+            cut_index: 8,
+            order: DiskOrder::OrderedWrites,
+            tear: TearGranularity::WholeOp,
+            surviving_unflushed: vec![6],
+            tear_len: None,
+            seed: 1,
+        },
+        &out13b,
+    )
+    .expect("disjoint cut");
+    let b13 = std::fs::read(out13b.join("d")).unwrap();
+    assert_eq!(b13[5], 1);
+    assert_eq!(b13[15], 9);
+    assert_eq!(b13[25], 1);
+
+    // 14. record.rs:1072 (equal at_op_count values are accepted as sorted).
+    let same_at = RecordedTrace {
+        ops: vec![DiskOp::CreateDirAll {
+            path: root.to_path_buf(),
+        }],
+        poison_events: vec![
+            (
+                1,
+                PoisonMark::DirDirty {
+                    path: root.to_path_buf(),
+                },
+            ),
+            (
+                1,
+                PoisonMark::DirDirty {
+                    path: root.to_path_buf(),
+                },
+            ),
+        ],
+    };
+    assert!(
+        RecordingDisk::materialize_cut(
+            &same_at,
+            root,
+            &CutSpec {
+                cut_index: 0,
+                order: DiskOrder::StrictFlushedOnly,
+                tear: TearGranularity::WholeOp,
+                surviving_unflushed: vec![],
+                tear_len: None,
+                seed: 1,
+            },
+            &tmp.path().join("m14"),
+        )
+        .is_ok()
+    );
+
+    // 15. record.rs:1352 (CreateTruncate touches_len: prev_len > 0).
+    let trunc_trace = |init: Vec<u8>| RecordedTrace {
+        ops: vec![
+            DiskOp::CreateDirAll {
+                path: root.to_path_buf(),
+            },
+            DiskOp::OpenFile {
+                path: root.join("t"),
+                mode: OpenMode::CreateNew,
+                handle: 1,
+                inode: 1,
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("t"),
+                offset: 0,
+                bytes: init,
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("t"),
+            },
+            DiskOp::SyncDir {
+                path: PathBuf::from("."),
+            },
+            DiskOp::SyncDir {
+                path: root.to_path_buf(),
+            },
+            DiskOp::OpenFile {
+                path: root.join("t"),
+                mode: OpenMode::CreateTruncate,
+                handle: 2,
+                inode: 1,
+            },
+            DiskOp::SyncData {
+                handle: 2,
+                inode: 1,
+                path: root.join("t"),
+            },
+        ],
+        poison_events: vec![(
+            7,
+            PoisonMark::FileRange {
+                inode: 1,
+                from_offset: 0,
+                len: 0,
+                poisons_len: true,
+            },
+        )],
+    };
+    assert!(
+        RecordingDisk::materialize_cut(
+            &trunc_trace(b"ABCD".to_vec()),
+            root,
+            &CutSpec {
+                cut_index: 7,
+                order: DiskOrder::OrderedWrites,
+                tear: TearGranularity::WholeOp,
+                surviving_unflushed: vec![6],
+                tear_len: None,
+                seed: 1,
+            },
+            &tmp.path().join("m15a"),
+        )
+        .is_ok()
+    );
+    assert!(matches!(
+        RecordingDisk::materialize_cut(
+            &trunc_trace(Vec::new()),
+            root,
+            &CutSpec {
+                cut_index: 7,
+                order: DiskOrder::OrderedWrites,
+                tear: TearGranularity::WholeOp,
+                surviving_unflushed: vec![6],
+                tear_len: None,
+                seed: 1,
+            },
+            &tmp.path().join("m15b"),
+        ),
+        Err(RigError::InvalidConfig(_))
+    ));
+
+    // 16. record.rs:1409 (WriteAllAt inside existing len has touches_len=false).
+    let inside_wr = RecordedTrace {
+        ops: vec![
+            DiskOp::CreateDirAll {
+                path: root.to_path_buf(),
+            },
+            DiskOp::OpenFile {
+                path: root.join("w"),
+                mode: OpenMode::CreateNew,
+                handle: 1,
+                inode: 1,
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("w"),
+                offset: 0,
+                bytes: b"AAAA".to_vec(),
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("w"),
+            },
+            DiskOp::SyncDir {
+                path: PathBuf::from("."),
+            },
+            DiskOp::SyncDir {
+                path: root.to_path_buf(),
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("w"),
+                offset: 0,
+                bytes: b"BBBB".to_vec(),
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("w"),
+            },
+        ],
+        poison_events: vec![(
+            7,
+            PoisonMark::FileRange {
+                inode: 1,
+                from_offset: 0,
+                len: 0,
+                poisons_len: true,
+            },
+        )],
+    };
+    assert!(matches!(
+        RecordingDisk::materialize_cut(
+            &inside_wr,
+            root,
+            &CutSpec {
+                cut_index: 7,
+                order: DiskOrder::OrderedWrites,
+                tear: TearGranularity::WholeOp,
+                surviving_unflushed: vec![6],
+                tear_len: None,
+                seed: 1,
+            },
+            &tmp.path().join("m16"),
+        ),
+        Err(RigError::InvalidConfig(_))
+    ));
+
+    // 17. record.rs:1431 (SetLen extending vs no-op same length).
+    let setlen_trace = |new_len: u64, plen: u64| RecordedTrace {
+        ops: vec![
+            DiskOp::CreateDirAll {
+                path: root.to_path_buf(),
+            },
+            DiskOp::OpenFile {
+                path: root.join("s"),
+                mode: OpenMode::CreateNew,
+                handle: 1,
+                inode: 1,
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("s"),
+                offset: 0,
+                bytes: vec![1u8; 10],
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("s"),
+            },
+            DiskOp::SyncDir {
+                path: PathBuf::from("."),
+            },
+            DiskOp::SyncDir {
+                path: root.to_path_buf(),
+            },
+            DiskOp::SetLen {
+                handle: 1,
+                inode: 1,
+                path: root.join("s"),
+                len: new_len,
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("s"),
+            },
+        ],
+        poison_events: vec![(
+            7,
+            PoisonMark::FileRange {
+                inode: 1,
+                from_offset: 10,
+                len: plen,
+                poisons_len: false,
+            },
+        )],
+    };
+    assert!(
+        RecordingDisk::materialize_cut(
+            &setlen_trace(20, 10),
+            root,
+            &CutSpec {
+                cut_index: 7,
+                order: DiskOrder::OrderedWrites,
+                tear: TearGranularity::WholeOp,
+                surviving_unflushed: vec![6],
+                tear_len: None,
+                seed: 1,
+            },
+            &tmp.path().join("m17a"),
+        )
+        .is_ok()
+    );
+    assert!(matches!(
+        RecordingDisk::materialize_cut(
+            &setlen_trace(10, 0),
+            root,
+            &CutSpec {
+                cut_index: 7,
+                order: DiskOrder::OrderedWrites,
+                tear: TearGranularity::WholeOp,
+                surviving_unflushed: vec![6],
+                tear_len: None,
+                seed: 1,
+            },
+            &tmp.path().join("m17b"),
+        ),
+        Err(RigError::InvalidConfig(_))
+    ));
+
+    // 18. record.rs:1533 (poison at cut_index + 1 is validated and applied).
+    let post_poison = RecordedTrace {
+        ops: vec![
+            DiskOp::CreateDirAll {
+                path: root.to_path_buf(),
+            },
+            DiskOp::OpenFile {
+                path: root.join("p"),
+                mode: OpenMode::CreateNew,
+                handle: 1,
+                inode: 1,
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("p"),
+                offset: 0,
+                bytes: b"X".to_vec(),
+            },
+        ],
+        poison_events: vec![(3, PoisonMark::FileDirty { inode: 999 })],
+    };
+    assert!(matches!(
+        RecordingDisk::materialize_cut(
+            &post_poison,
+            root,
+            &CutSpec {
+                cut_index: 2,
+                order: DiskOrder::StrictFlushedOnly,
+                tear: TearGranularity::WholeOp,
+                surviving_unflushed: vec![],
+                tear_len: None,
+                seed: 1,
+            },
+            &tmp.path().join("m18"),
+        ),
+        Err(RigError::InvalidConfig(_))
+    ));
+
+    // 19. record.rs:1604, 1605, 1624 (reject sync, flushed, and dir-entry ops in surviving_unflushed).
+    let reject_trace = RecordedTrace {
+        ops: vec![
+            DiskOp::CreateDirAll {
+                path: root.to_path_buf(),
+            },
+            DiskOp::OpenFile {
+                path: root.join("r"),
+                mode: OpenMode::CreateNew,
+                handle: 1,
+                inode: 1,
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("r"),
+                offset: 0,
+                bytes: b"ok".to_vec(),
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("r"),
+            },
+        ],
+        poison_events: vec![],
+    };
+    for order in [DiskOrder::OrderedWrites, DiskOrder::DirEntriesImmediate] {
+        for bad_idx in [0usize, 2, 3] {
+            assert!(matches!(
+                RecordingDisk::materialize_cut(
+                    &reject_trace,
+                    root,
+                    &CutSpec {
+                        cut_index: 3,
+                        order,
+                        tear: TearGranularity::WholeOp,
+                        surviving_unflushed: vec![bad_idx],
+                        tear_len: None,
+                        seed: 1,
+                    },
+                    &tmp.path().join(format!("m19_{order:?}_{bad_idx}")),
+                ),
+                Err(RigError::InvalidConfig(_))
+            ));
+        }
+    }
+
+    // 20. record.rs:1893, 1894 (Phase 2 Write with non-zero offset and partial poisoned ranges).
+    let off_trace = RecordedTrace {
+        ops: vec![
+            DiskOp::CreateDirAll {
+                path: root.to_path_buf(),
+            },
+            DiskOp::OpenFile {
+                path: root.join("o"),
+                mode: OpenMode::CreateNew,
+                handle: 1,
+                inode: 1,
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("o"),
+                offset: 0,
+                bytes: vec![0u8; 200],
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("o"),
+            },
+            DiskOp::SyncDir {
+                path: PathBuf::from("."),
+            },
+            DiskOp::SyncDir {
+                path: root.to_path_buf(),
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("o"),
+                offset: 100,
+                bytes: vec![1u8; 100],
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("o"),
+                offset: 140,
+                bytes: vec![3u8; 60],
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("o"),
+            },
+        ],
+        poison_events: vec![(
+            7,
+            PoisonMark::FileRange {
+                inode: 1,
+                from_offset: 120,
+                len: 20,
+                poisons_len: false,
+            },
+        )],
+    };
+    let out20 = tmp.path().join("m20");
+    let _ = RecordingDisk::materialize_cut(
+        &off_trace,
+        root,
+        &CutSpec {
+            cut_index: 8,
+            order: DiskOrder::OrderedWrites,
+            tear: TearGranularity::WholeOp,
+            surviving_unflushed: vec![6],
+            tear_len: None,
+            seed: 1,
+        },
+        &out20,
+    )
+    .expect("offset cut");
+    let b20 = std::fs::read(out20.join("o")).unwrap();
+    assert_eq!(b20[125], 1);
+    assert_eq!(b20[150], 3);
+
+    // 21. record.rs:2068, 2069 (fault WriteAllAt ending at synced_len and exact range len).
+    let d21 = RecordingDisk::new(402);
+    d21.create_dir_all(root).unwrap();
+    d21.sync_dir(Path::new(".")).unwrap();
+    let f21 = d21.open_file(&root.join("p"), OpenMode::CreateNew).unwrap();
+    f21.write_all_at(0, &vec![0u8; 1024]).unwrap();
+    f21.sync_data().unwrap();
+    d21.sync_dir(root).unwrap();
+    let fd21a = d21.with_fault(
+        FaultKind::WriteAllAt,
+        0,
+        KernelWriteModel::KeepUnwrittenReadable,
+    );
+    let ff21a = fd21a
+        .open_file(&root.join("p"), OpenMode::ReadWrite)
+        .unwrap();
+    assert!(ff21a.write_all_at(512, &vec![2u8; 512]).is_err());
+    assert!(fd21a.trace().poison_events.iter().any(|(_, m)| matches!(
+        m,
+        PoisonMark::FileRange {
+            from_offset: 512,
+            len: 512,
+            poisons_len: false,
+            ..
+        }
+    )));
+
+    let fd21b = d21.with_fault(
+        FaultKind::WriteAllAt,
+        0,
+        KernelWriteModel::KeepUnwrittenReadable,
+    );
+    let ff21b = fd21b
+        .open_file(&root.join("p"), OpenMode::ReadWrite)
+        .unwrap();
+    assert!(ff21b.write_all_at(100, &[9u8; 10]).is_err());
+    ff21b.write_all_at(200, b"X").unwrap();
+    ff21b.sync_data().unwrap();
+    let out21 = tmp.path().join("m21");
+    fd21b
+        .materialize_to(&out21, MaterializeState::SyncedOnly)
+        .unwrap();
+    assert_eq!(std::fs::read(out21.join("lane/p")).unwrap()[200], b'X');
+
+    // 22. record.rs:2179, 2248, 2293, 2317 (DropUnwritten vs KeepUnwrittenReadable revert_dir_of).
+    let d22 = RecordingDisk::new(403);
+    d22.create_dir_all(&root.join("sub")).unwrap();
+    d22.sync_dir(Path::new(".")).unwrap();
+    d22.sync_dir(root).unwrap();
+    let ex = d22
+        .open_file(&root.join("existing"), OpenMode::CreateNew)
+        .unwrap();
+    drop(ex);
+    d22.sync_dir(root).unwrap();
+    let dirty = d22
+        .open_file(&root.join("dirty"), OpenMode::CreateNew)
+        .unwrap();
+    drop(dirty);
+
+    for kind in [
+        FaultKind::OpenFile,
+        FaultKind::CreateDirAll,
+        FaultKind::RemoveFile,
+        FaultKind::RemoveDirAll,
+    ] {
+        for model in [
+            KernelWriteModel::KeepUnwrittenReadable,
+            KernelWriteModel::DropUnwritten,
+        ] {
+            let fd = d22.with_fault(kind, 0, model);
+            let res = match kind {
+                FaultKind::OpenFile => fd
+                    .open_file(&root.join("new_f"), OpenMode::CreateNew)
+                    .map(|_| ()),
+                FaultKind::CreateDirAll => fd.create_dir_all(&root.join("new_d")),
+                FaultKind::RemoveFile => fd.remove_file(&root.join("existing")),
+                FaultKind::RemoveDirAll => fd.remove_dir_all(&root.join("sub")),
+                _ => unreachable!(),
+            };
+            assert!(res.is_err(), "{kind:?}/{model:?}");
+            let want = model == KernelWriteModel::KeepUnwrittenReadable;
+            assert_eq!(
+                fd.exists(&root.join("dirty")),
+                Ok(want),
+                "{kind:?}/{model:?}"
+            );
+        }
+    }
+}
