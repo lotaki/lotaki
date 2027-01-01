@@ -1,0 +1,2737 @@
+{
+  "dql_go_commit": "5173e4218de18a83366aa34bd3999b2fef3f5206",
+  "dtl_go_commit": "5173e4218de18a83366aa34bd3999b2fef3f5206",
+  "files": {
+    "dql/aggregate.json": {
+      "cases": 16,
+      "differs": 6,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "a sum of an expression"
+        },
+        {
+          "go": "differs",
+          "name": "its own keys"
+        },
+        {
+          "go": "differs",
+          "name": "its own keys win"
+        },
+        {
+          "go": "differs",
+          "name": "no rows gives one row"
+        },
+        {
+          "go": "differs",
+          "name": "nothing but empties"
+        },
+        {
+          "go": "differs",
+          "name": "sumif without a condition"
+        }
+      ],
+      "sha256": "405411823a488f886e5b712bee6d115a5edeb0066fd7a3c3ae337c893cf0761c"
+    },
+    "dql/algo.json": {
+      "cases": 4,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "c126af6b9c391f1704ece3f22ab3991c8d04970f8f40ace187b90b7a457dfeac"
+    },
+    "dql/asof.json": {
+      "cases": 15,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "eb1bc2d02f47aadc27706c820d0e5684f3e70585e0b961b4d97aa5b3f461bdf1"
+    },
+    "dql/asof_join.json": {
+      "cases": 14,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "13622c5a56b5f34180865ec0a47aaff4d951416088c8e563b1a802a6624f19d8"
+    },
+    "dql/assert.json": {
+      "cases": 7,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "321821d891d149122e485c98192d0c200de59460d2e578b3679934b604baab8b"
+    },
+    "dql/branch.json": {
+      "cases": 5,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "f0895d6e75e17b7a3cce66af72ebd9712a12b14a0cbe6d4185aeedfda0e5bc75"
+    },
+    "dql/call_app.json": {
+      "cases": 7,
+      "differs": 1,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "leftover text"
+        }
+      ],
+      "sha256": "c9ec83ecd4491b50d73a1cce257c28fd7a37f0a117247f8ba0082aaa2c18f986"
+    },
+    "dql/call_function.json": {
+      "cases": 7,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "494b3373c5a512efb9779df77967e1eeb9884b05bdeee3f3ff5b9b60160cbfc9"
+    },
+    "dql/cast.json": {
+      "cases": 11,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "ee46e29f1b17b1043c82b78c5c7ad3f53016a82399cfb6125566285309c06233"
+    },
+    "dql/classic.json": {
+      "cases": 12,
+      "differs": 5,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "a plain filter on a computed column"
+        },
+        {
+          "go": "differs",
+          "name": "a sum over nothing"
+        },
+        {
+          "go": "differs",
+          "name": "groups without totals"
+        },
+        {
+          "go": "differs",
+          "name": "inner join"
+        },
+        {
+          "go": "differs",
+          "name": "null in a condition"
+        }
+      ],
+      "sha256": "5905d3fb67f073529fa7b5abcf42a3c5cbc3b8dcd86cd3e8707d57646becf8e3"
+    },
+    "dql/compute.json": {
+      "cases": 11,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "f26fd19117f63f08a5fe99a79d8bcec0050594fed59e7be05e0fef19e0036557"
+    },
+    "dql/cross_join.json": {
+      "cases": 5,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "28a80120c99aab12b25da71434b8d4bf517741fcb23c4affe9565c3198b905ba"
+    },
+    "dql/dedupe.json": {
+      "cases": 7,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "4049b3ec5025fe550eccf3b5ee5eaf5efcb97b1e15b9113c0e7e86a564961356"
+    },
+    "dql/delete.json": {
+      "cases": 42,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "300f9ce6ea58d8a1b204b2bcd6cfe30701524ffedd727068e2c95904d5e720d6"
+    },
+    "dql/distinct.json": {
+      "cases": 6,
+      "differs": 1,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "by nothing"
+        }
+      ],
+      "sha256": "f05f4bb426c81bb62e3fb3dbc4d6cfc1365467145a6c48187ef04add788fc948"
+    },
+    "dql/drop.json": {
+      "cases": 5,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "d9cd0974274dedbe692fb71b1da4f57ad92b3e45f557d59def32e0fae254c25a"
+    },
+    "dql/drop_nulls.json": {
+      "cases": 7,
+      "differs": 1,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "unknown column"
+        }
+      ],
+      "sha256": "bb33306ba098a03eb52e01eac347c9d99d7c401a4f49736ccd854ecb72ec44ae"
+    },
+    "dql/errors.json": {
+      "cases": 15,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "7e76e9bc25b5211397d82bce53a83ead8a88ad0bdeb1264f1f382de9def5368e"
+    },
+    "dql/except.json": {
+      "cases": 6,
+      "differs": 1,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "an empty branch means all rows"
+        }
+      ],
+      "sha256": "958a3a398d66e9adb7adaacbde53f8011c6a2d5e0059daa8f7969590756482e2"
+    },
+    "dql/fill_nulls.json": {
+      "cases": 11,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "d1ba881c3a85fe669845940c2e75d7f901454cf26c9422e177d038e9a621d6d4"
+    },
+    "dql/flatten.json": {
+      "cases": 7,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "a4f7e1482f483ea34f49e654be13dabe319d6b52a62d46fb928cc38ca6abe741"
+    },
+    "dql/gapfill.json": {
+      "cases": 12,
+      "differs": 3,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "two rows in one bucket are both kept"
+        },
+        {
+          "go": "differs",
+          "name": "unknown method"
+        },
+        {
+          "go": "differs",
+          "name": "zero leaves texts empty"
+        }
+      ],
+      "sha256": "13d3b462def404a2ba50f70b3f8a0549a87fae106e353ce5444d930f2f8ff13e"
+    },
+    "dql/group_by.json": {
+      "cases": 8,
+      "differs": 1,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "leftover text"
+        }
+      ],
+      "sha256": "630d9a3de16e6988cc4b16ec626dabc85ce10024a34c2ad3d9a1313a8858839e"
+    },
+    "dql/hidden.json": {
+      "cases": 21,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "492ff09666fdd4920b72aa649e3f0739155d820754e6c937a8906201aa6fafb6"
+    },
+    "dql/histogram.json": {
+      "cases": 8,
+      "differs": 1,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "below the start is not counted"
+        }
+      ],
+      "sha256": "b5d16f5f0c8b0da3de60f0aa3fb1a2a92956fb4144f258abc68ffb7a50866ada"
+    },
+    "dql/insert.json": {
+      "cases": 11,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "d7e9e0a033d25384f2ac6301e76aed79e5244ca11eeb486682d1fd966590294f"
+    },
+    "dql/intersect.json": {
+      "cases": 5,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "08274d6a949ff07c7db06da6cd9102fd251bec6651004885fd4aa524f4fd0a9e"
+    },
+    "dql/join.json": {
+      "cases": 6,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "3da2f40e8c7d0302cb73d7519f484975af753a42c9b7e80ef19d5252be1e81d3"
+    },
+    "dql/limit.json": {
+      "cases": 9,
+      "differs": 4,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "before a count"
+        },
+        {
+          "go": "differs",
+          "name": "half a row"
+        },
+        {
+          "go": "differs",
+          "name": "none"
+        },
+        {
+          "go": "differs",
+          "name": "the smaller of two"
+        }
+      ],
+      "sha256": "2bcc0dccb5897456b112e5a6ee93f1e4394fae85e91360639ed36cb30ccca33f"
+    },
+    "dql/lookup.json": {
+      "cases": 10,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "feeceba6f8346676274721c875aa9bf5d447a7f7e6961c418252d07d453066e3"
+    },
+    "dql/match.json": {
+      "cases": 11,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "8102a58a1b3f25866fc40b1aca02e28e1c33fc9c6415c79b6776e97484a3403f"
+    },
+    "dql/merge.json": {
+      "cases": 5,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "9a0de9b7c1107bf59d2e56c90fa3e18b654a25a5c23b800ab0bcd38ae6c90b5f"
+    },
+    "dql/near.json": {
+      "cases": 7,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "737375492e662d5e27a5b4c822f1e1fff7a3d9bea24f05c432086d54ea36a43f"
+    },
+    "dql/nest.json": {
+      "cases": 5,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "18c290a6d95054e7767c83f9ddc1ac96aa2ba1f489446a1002cb82b1bb5cdd86"
+    },
+    "dql/order.json": {
+      "cases": 15,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "a427f84030ebed3678e64a93d37502e47ec378e0998284933f53e9163b18d892"
+    },
+    "dql/parameters.json": {
+      "cases": 11,
+      "differs": 1,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "missing"
+        }
+      ],
+      "sha256": "67b743581ef82a11020136f6cd8e926cbba6dcf11cd786361d90ff0d073ff4bb"
+    },
+    "dql/pipeline.json": {
+      "cases": 13,
+      "differs": 1,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "only a source"
+        }
+      ],
+      "sha256": "92482e74c3b821580800189032eb3b92434b7f64f9c10e0b71cd83eb23a38d25"
+    },
+    "dql/pivot.json": {
+      "cases": 9,
+      "differs": 2,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "count"
+        },
+        {
+          "go": "differs",
+          "name": "the mean of an empty value is empty"
+        }
+      ],
+      "sha256": "c922af39ec9e37583921b86d69836b17d13391c054203aae130342540f9a6f58"
+    },
+    "dql/rename.json": {
+      "cases": 7,
+      "differs": 1,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "two swap"
+        }
+      ],
+      "sha256": "eb860e0f2130d6ef4f8d71e0345c24441f262c4bb394f79310e8c5423f2a77da"
+    },
+    "dql/round_trip.json": {
+      "cases": 243,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "28edd7e71d2c8e25f76ae458be0efd550edb86758cfd7954cf90445fe763b228"
+    },
+    "dql/sample.json": {
+      "cases": 9,
+      "differs": 1,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "less than none"
+        }
+      ],
+      "sha256": "a4ed0b335c308a541d6a1a78538084d8e6b353c2d9da8ea375cf2876afa2e4cf"
+    },
+    "dql/saved.json": {
+      "cases": 6,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "6fd79f85ed0d218a92390bc5b1dce73e8292882d8b0669f51304dab53ecccb62"
+    },
+    "dql/select.json": {
+      "cases": 11,
+      "differs": 4,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "a filter after it sees the new names"
+        },
+        {
+          "go": "differs",
+          "name": "a total after it sees the new names"
+        },
+        {
+          "go": "differs",
+          "name": "an expression"
+        },
+        {
+          "go": "differs",
+          "name": "everything"
+        }
+      ],
+      "sha256": "2c5cc562f9fa0dea3d7a0220e898df5e6e4d1964eb6eb2fc0c96e8f40539f9a2"
+    },
+    "dql/sheet.json": {
+      "cases": 14,
+      "differs": 3,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "totals are over the rows it gets"
+        },
+        {
+          "go": "differs",
+          "name": "totals are over the values it gets"
+        },
+        {
+          "go": "differs",
+          "name": "totals over nothing but empties"
+        }
+      ],
+      "sha256": "b03546e411ff82a3a43e31224640712c0e2474b5caef6d54411817e8fb03a9b7"
+    },
+    "dql/skip.json": {
+      "cases": 8,
+      "differs": 2,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "before a count"
+        },
+        {
+          "go": "differs",
+          "name": "twice adds up"
+        }
+      ],
+      "sha256": "043479cd2739a918961a6cedbb366ee2396e76387df12c045b058534c79d2d5b"
+    },
+    "dql/sort.json": {
+      "cases": 11,
+      "differs": 3,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "by an expression"
+        },
+        {
+          "go": "differs",
+          "name": "twice keeps the first order for ties"
+        },
+        {
+          "go": "differs",
+          "name": "up, empties last"
+        }
+      ],
+      "sha256": "ae4941d1666c667d3f8cd3094de80fc1d8600853113599032e1fecbe04c8a521"
+    },
+    "dql/tap.json": {
+      "cases": 4,
+      "differs": 1,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "two words"
+        }
+      ],
+      "sha256": "aff2ce36375c1fde1468834ab17f0861ac839e707115dce84a81620319c7ae52"
+    },
+    "dql/text.json": {
+      "cases": 166,
+      "differs": 32,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "source a b c | limit 1"
+        },
+        {
+          "go": "differs",
+          "name": "source a | aggregate `x`(a) as c"
+        },
+        {
+          "go": "differs",
+          "name": "source a | aggregate count(*) as c extra"
+        },
+        {
+          "go": "differs",
+          "name": "source a | aggregate foo(a) as c"
+        },
+        {
+          "go": "differs",
+          "name": "source a | aggregate sum(a) as c, "
+        },
+        {
+          "go": "differs",
+          "name": "source a | callApp \"a\".b {\"q\":1} zzz"
+        },
+        {
+          "go": "differs",
+          "name": "source a | callApp a.b as z"
+        },
+        {
+          "go": "differs",
+          "name": "source a | callApp a.b {\"q\":1} zzz"
+        },
+        {
+          "go": "differs",
+          "name": "source a | callFunction f mode PERROW"
+        },
+        {
+          "go": "differs",
+          "name": "source a | distinct by"
+        },
+        {
+          "go": "differs",
+          "name": "source a | drop a b"
+        },
+        {
+          "go": "differs",
+          "name": "source a | fillNulls method zero"
+        },
+        {
+          "go": "differs",
+          "name": "source a | fillNulls x METHOD LASTVALUE"
+        },
+        {
+          "go": "differs",
+          "name": "source a | flatten a as b c"
+        },
+        {
+          "go": "differs",
+          "name": "source a | flatten a b"
+        },
+        {
+          "go": "differs",
+          "name": "source a | groupBy a b, c"
+        },
+        {
+          "go": "differs",
+          "name": "source a | limit 1 -- c"
+        },
+        {
+          "go": "differs",
+          "name": "source a | limit 1.5"
+        },
+        {
+          "go": "differs",
+          "name": "source a | nest by a into b include c, d zz"
+        },
+        {
+          "go": "differs",
+          "name": "source a | pivot a, sum(b) for c d"
+        },
+        {
+          "go": "differs",
+          "name": "source a | rename a -> b -> c"
+        },
+        {
+          "go": "differs",
+          "name": "source a | select a,,b"
+        },
+        {
+          "go": "differs",
+          "name": "source a | tap hello world"
+        },
+        {
+          "go": "differs",
+          "name": "source a | where a ! b"
+        },
+        {
+          "go": "differs",
+          "name": "source a | where a == 'x'"
+        },
+        {
+          "go": "differs",
+          "name": "source a | where a between 1"
+        },
+        {
+          "go": "differs",
+          "name": "source a | where a in ($x)"
+        },
+        {
+          "go": "differs",
+          "name": "source a | where a in ('x')"
+        },
+        {
+          "go": "differs",
+          "name": "source a | where a in 1"
+        },
+        {
+          "go": "differs",
+          "name": "source a | where a is empty"
+        },
+        {
+          "go": "differs",
+          "name": "source a | where a is not_null"
+        },
+        {
+          "go": "differs",
+          "name": "source a | where x == \"tail\\\"\""
+        }
+      ],
+      "sha256": "c4b0e5ac3f194043613e4050e7c2b8ca98356827b177fd9d45c516bf2a5cd341"
+    },
+    "dql/time_bucket.json": {
+      "cases": 16,
+      "differs": 4,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "a date without a time"
+        },
+        {
+          "go": "differs",
+          "name": "an empty time gives an empty bucket"
+        },
+        {
+          "go": "differs",
+          "name": "days in a zone"
+        },
+        {
+          "go": "differs",
+          "name": "parts of a second"
+        }
+      ],
+      "sha256": "ebef654b605ced268fbde8a4d1b75ee82e04a46c6459fcf38e81572038648c14"
+    },
+    "dql/top_per_group.json": {
+      "cases": 6,
+      "differs": 1,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "empties last"
+        }
+      ],
+      "sha256": "a2f53b6c5d150cfdcf2c137159c43baf20600779290b0444ae6842bd151bf00d"
+    },
+    "dql/transform.json": {
+      "cases": 6,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "8ef0dd3cfd3a136b09c4e520efbe3891ef594632e93133946f7ea5bc4f3d17fc"
+    },
+    "dql/unnest_object.json": {
+      "cases": 6,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "76f165dc71a0c39034df801934bd904a5cb3c99a4f63c4c82d8e892c6d8ff953"
+    },
+    "dql/unpivot.json": {
+      "cases": 5,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "f2cadaf66b0c85abc9fb2a72d7f66b6e3de3ea057ee33971f808e93c4d966985"
+    },
+    "dql/update.json": {
+      "cases": 23,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "b2e00ac42f001efd38ceebdb87e566e760a189c44a3ded84e413eb0b6b2493f8"
+    },
+    "dql/upsert.json": {
+      "cases": 12,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "89bf8b70ef0feb81ef072997873740be3166fac3444f1a8e0a12bea6aae785de"
+    },
+    "dql/walk.json": {
+      "cases": 21,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "c12d3dec98d74a6e4afbb85fb2b47d9858e2fb1db7951f4353978256ceaca8a3"
+    },
+    "dql/warnings.json": {
+      "cases": 8,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "f15d61fcb4b220e57201199bc40a1b9c726f9a9ce47be7ccf6ea4af3b81bd70f"
+    },
+    "dql/where.json": {
+      "cases": 54,
+      "differs": 19,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "a number column against a text"
+        },
+        {
+          "go": "differs",
+          "name": "an empty condition"
+        },
+        {
+          "go": "differs",
+          "name": "between with one value"
+        },
+        {
+          "go": "differs",
+          "name": "contains minds upper and lower case"
+        },
+        {
+          "go": "differs",
+          "name": "greater than null never matches"
+        },
+        {
+          "go": "differs",
+          "name": "in without a list"
+        },
+        {
+          "go": "differs",
+          "name": "not between leaves empties out"
+        },
+        {
+          "go": "differs",
+          "name": "not equal to null never matches"
+        },
+        {
+          "go": "differs",
+          "name": "not in with a null matches no row"
+        },
+        {
+          "go": "differs",
+          "name": "not of equal leaves empties out"
+        },
+        {
+          "go": "differs",
+          "name": "not of greater leaves empties out"
+        },
+        {
+          "go": "differs",
+          "name": "not_in nothing matches every row"
+        },
+        {
+          "go": "differs",
+          "name": "not_in with a null matches no row"
+        },
+        {
+          "go": "differs",
+          "name": "one equals sign"
+        },
+        {
+          "go": "differs",
+          "name": "starts_with minds upper and lower case"
+        },
+        {
+          "go": "differs",
+          "name": "two forms in one clause"
+        },
+        {
+          "go": "differs",
+          "name": "unknown and true is unknown"
+        },
+        {
+          "go": "differs",
+          "name": "unknown operator"
+        },
+        {
+          "go": "differs",
+          "name": "unknown operator in a document"
+        }
+      ],
+      "sha256": "3a88db34864c63b45fb48dabbae847ad345ae705bf6ac4d8fd72ca28e6d7d1f8"
+    },
+    "dql/window.json": {
+      "cases": 14,
+      "differs": 2,
+      "differs_cases": [
+        {
+          "go": "differs",
+          "name": "an offset below one"
+        },
+        {
+          "go": "differs",
+          "name": "rank, empties last"
+        }
+      ],
+      "sha256": "f3c6a637876ed59510ab96caa0f4c9066a7f84f38ba7351e43470ac72c9a72b1"
+    },
+    "dql/with.json": {
+      "cases": 9,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "48a7c2c7f4886fbd218127f2ef3a0e7837d11ec65954622e2402fe54e36202a6"
+    },
+    "dtl/access_rules.json": {
+      "cases": 187,
+      "differs": 236,
+      "differs_cases": [
+        {
+          "differs": "lotaki",
+          "name": "! no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "! unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "! yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 != 1"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 != 2"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 != unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 < 1"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 < 2"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 < unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 <= 1"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 <= 2"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 <= unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 == 1"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 == 2"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 == unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 > 1"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 > 2"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 > unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 >= 1"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 >= 2"
+        },
+        {
+          "differs": "lotaki",
+          "name": "1 >= unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no require no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no require none"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no require unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no require yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no require yes, no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no require yes, unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no require yes, yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no, unknown require no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no, unknown require none"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no, unknown require unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no, unknown require yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no, unknown require yes, no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no, unknown require yes, unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no, unknown require yes, yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no, yes require no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no, yes require none"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no, yes require unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no, yes require yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no, yes require yes, no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no, yes require yes, unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow no, yes require yes, yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow none require no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow none require none"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow none require unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow none require yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow none require yes, no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow none require yes, unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow none require yes, yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow unknown require no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow unknown require none"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow unknown require unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow unknown require yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow unknown require yes, no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow unknown require yes, unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow unknown require yes, yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow unknown, yes require no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow unknown, yes require none"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow unknown, yes require unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow unknown, yes require yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow unknown, yes require yes, no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow unknown, yes require yes, unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow unknown, yes require yes, yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow yes require no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow yes require none"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow yes require unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow yes require yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow yes require yes, no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow yes require yes, unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "allow yes require yes, yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "coalesce function"
+        },
+        {
+          "differs": "lotaki",
+          "name": "empty != 1"
+        },
+        {
+          "differs": "lotaki",
+          "name": "empty != empty"
+        },
+        {
+          "differs": "lotaki",
+          "name": "empty < 1 is an error, so unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "empty <= 1 is an error, so unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "empty == 1"
+        },
+        {
+          "differs": "lotaki",
+          "name": "empty == empty"
+        },
+        {
+          "differs": "lotaki",
+          "name": "empty > 1 is an error, so unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "empty >= 1 is an error, so unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "empty ?? no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "empty ?? unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "empty ?? yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "empty site on both sides"
+        },
+        {
+          "differs": "lotaki",
+          "name": "error"
+        },
+        {
+          "differs": "lotaki",
+          "name": "error ?? yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "error and no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "error and yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "error or no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "error or yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "every with a no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "every without a no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "field that is known beside one that is not"
+        },
+        {
+          "differs": "lotaki",
+          "name": "field that is not known"
+        },
+        {
+          "differs": "lotaki",
+          "name": "filter with an unknown test"
+        },
+        {
+          "differs": "lotaki",
+          "name": "function of unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if no then no else no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if no then no else unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if no then no else yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if no then unknown else no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if no then unknown else unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if no then unknown else yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if no then yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if no then yes else no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if no then yes else unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if no then yes else yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if unknown then no else no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if unknown then no else unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if unknown then no else yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if unknown then unknown else no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if unknown then unknown else unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if unknown then unknown else yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if unknown then yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if unknown then yes else no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if unknown then yes else unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if unknown then yes else yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if yes then no else no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if yes then no else unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if yes then no else yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if yes then unknown else no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if yes then unknown else unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if yes then unknown else yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if yes then yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if yes then yes else no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if yes then yes else unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "if yes then yes else yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "in [match, match]"
+        },
+        {
+          "differs": "lotaki",
+          "name": "in [match, other]"
+        },
+        {
+          "differs": "lotaki",
+          "name": "in [match, unknown]"
+        },
+        {
+          "differs": "lotaki",
+          "name": "in [other, match]"
+        },
+        {
+          "differs": "lotaki",
+          "name": "in [other, other]"
+        },
+        {
+          "differs": "lotaki",
+          "name": "in [other, unknown]"
+        },
+        {
+          "differs": "lotaki",
+          "name": "in [unknown, match]"
+        },
+        {
+          "differs": "lotaki",
+          "name": "in [unknown, other]"
+        },
+        {
+          "differs": "lotaki",
+          "name": "in [unknown, unknown]"
+        },
+        {
+          "differs": "lotaki",
+          "name": "in empty list"
+        },
+        {
+          "differs": "lotaki",
+          "name": "in empty value"
+        },
+        {
+          "differs": "lotaki",
+          "name": "in unknown list"
+        },
+        {
+          "differs": "lotaki",
+          "name": "is_blank of unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "is_null of empty"
+        },
+        {
+          "differs": "lotaki",
+          "name": "is_null of unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "key in object"
+        },
+        {
+          "differs": "lotaki",
+          "name": "let carries an unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "level default does not hide a missing fact"
+        },
+        {
+          "differs": "lotaki",
+          "name": "level default for an empty column"
+        },
+        {
+          "differs": "lotaki",
+          "name": "limit not reached"
+        },
+        {
+          "differs": "lotaki",
+          "name": "limit stops the whole rule"
+        },
+        {
+          "differs": "lotaki",
+          "name": "list holding an unknown, its length"
+        },
+        {
+          "differs": "lotaki",
+          "name": "list holding an unknown, known entry"
+        },
+        {
+          "differs": "lotaki",
+          "name": "match hit before an unknown pattern"
+        },
+        {
+          "differs": "lotaki",
+          "name": "match on an unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "match on an unknown, first arm _"
+        },
+        {
+          "differs": "lotaki",
+          "name": "match picks an unknown result"
+        },
+        {
+          "differs": "lotaki",
+          "name": "match reaches an unknown pattern"
+        },
+        {
+          "differs": "lotaki",
+          "name": "match skips an unknown result"
+        },
+        {
+          "differs": "lotaki",
+          "name": "no ?? no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "no ?? unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "no ?? yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "no and no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "no and unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "no and yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "no or no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "no or unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "no or yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "not (in unknown list)"
+        },
+        {
+          "differs": "lotaki",
+          "name": "not (no and no)"
+        },
+        {
+          "differs": "lotaki",
+          "name": "not (no and unknown)"
+        },
+        {
+          "differs": "lotaki",
+          "name": "not (no and yes)"
+        },
+        {
+          "differs": "lotaki",
+          "name": "not (unknown and no)"
+        },
+        {
+          "differs": "lotaki",
+          "name": "not (unknown and unknown)"
+        },
+        {
+          "differs": "lotaki",
+          "name": "not (unknown and yes)"
+        },
+        {
+          "differs": "lotaki",
+          "name": "not (yes and no)"
+        },
+        {
+          "differs": "lotaki",
+          "name": "not (yes and unknown)"
+        },
+        {
+          "differs": "lotaki",
+          "name": "not (yes and yes)"
+        },
+        {
+          "differs": "lotaki",
+          "name": "not blocked, fact missing"
+        },
+        {
+          "differs": "lotaki",
+          "name": "not error"
+        },
+        {
+          "differs": "lotaki",
+          "name": "not no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "not unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "not yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "object holding an unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "optional field that is not known"
+        },
+        {
+          "differs": "lotaki",
+          "name": "raise"
+        },
+        {
+          "differs": "lotaki",
+          "name": "site differs from empty"
+        },
+        {
+          "differs": "lotaki",
+          "name": "some all no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "some of unknown list"
+        },
+        {
+          "differs": "lotaki",
+          "name": "some with a yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "some without a yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "sum with unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "text with unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "the same unknown != itself"
+        },
+        {
+          "differs": "lotaki",
+          "name": "the same unknown < itself"
+        },
+        {
+          "differs": "lotaki",
+          "name": "the same unknown <= itself"
+        },
+        {
+          "differs": "lotaki",
+          "name": "the same unknown == itself"
+        },
+        {
+          "differs": "lotaki",
+          "name": "the same unknown > itself"
+        },
+        {
+          "differs": "lotaki",
+          "name": "the same unknown >= itself"
+        },
+        {
+          "differs": "lotaki",
+          "name": "try around an or"
+        },
+        {
+          "differs": "lotaki",
+          "name": "try catches an error"
+        },
+        {
+          "differs": "lotaki",
+          "name": "try does not catch an unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "try without catch does not turn it into empty"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown != 1"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown != empty"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown != unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown < 1"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown < unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown <= 1"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown <= unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown == 1"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown == empty"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown == unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown > 1"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown > unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown >= 1"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown >= unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown ?? no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown ?? unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown ?? yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown and no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown and unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown and yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown in [match]"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown in [other]"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown in [unknown]"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown in empty list"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown or no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown or unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown or yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unused unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "yes ?? no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "yes ?? unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "yes ?? yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "yes and no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "yes and unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "yes and yes"
+        },
+        {
+          "differs": "lotaki",
+          "name": "yes or error"
+        },
+        {
+          "differs": "lotaki",
+          "name": "yes or no"
+        },
+        {
+          "differs": "lotaki",
+          "name": "yes or unknown"
+        },
+        {
+          "differs": "lotaki",
+          "name": "yes or yes"
+        }
+      ],
+      "rules": 49,
+      "sha256": "4a40dc95cd8a6c074031508afc84e5945fbd9427732294c0fca0910d65c38712"
+    },
+    "dtl/functions.json": {
+      "cases": 155,
+      "differs": 4,
+      "differs_cases": [
+        {
+          "differs": "D1",
+          "name": "check_then_return_one_line"
+        },
+        {
+          "differs": "D1",
+          "name": "form 19"
+        },
+        {
+          "differs": "P8",
+          "name": "lambda_missing_arg_outer_name"
+        },
+        {
+          "differs": "D1",
+          "name": "two_statements_one_line"
+        }
+      ],
+      "sha256": "e740d7a04e12f0803b302ad547ab63435214b5f412073af50dedb394463070dc"
+    },
+    "dtl/grammar.json": {
+      "cases": 307,
+      "differs": 13,
+      "differs_cases": [
+        {
+          "differs": "D1",
+          "name": "assign"
+        },
+        {
+          "differs": "D1",
+          "name": "call_on_value"
+        },
+        {
+          "differs": "D1",
+          "name": "chain_eq"
+        },
+        {
+          "differs": "D1",
+          "name": "chain_in"
+        },
+        {
+          "differs": "D1",
+          "name": "chain_lt"
+        },
+        {
+          "differs": "D1",
+          "name": "double_dot"
+        },
+        {
+          "differs": "D1",
+          "name": "extra_close"
+        },
+        {
+          "differs": "D1",
+          "name": "form 151: try 1/0 / catch 2"
+        },
+        {
+          "differs": "D1",
+          "name": "form 37: o.b (1)"
+        },
+        {
+          "differs": "D1",
+          "name": "form 56: xs | len ?? 3"
+        },
+        {
+          "differs": "D1",
+          "name": "newline_before_op"
+        },
+        {
+          "differs": "D1",
+          "name": "pipe_into_bare_lambda"
+        },
+        {
+          "differs": "D1",
+          "name": "ternary"
+        }
+      ],
+      "sha256": "98c746a0b6f912a61b6054305a255d5435b787ddbe2d4d1b769322259ec23b18"
+    },
+    "dtl/index_and_field.json": {
+      "cases": 120,
+      "differs": 8,
+      "differs_cases": [
+        {
+          "differs": "P2",
+          "name": "list[bool]"
+        },
+        {
+          "differs": "P2",
+          "name": "list[datetime]"
+        },
+        {
+          "differs": "P2",
+          "name": "list[float fraction]"
+        },
+        {
+          "differs": "P2",
+          "name": "list[list]"
+        },
+        {
+          "differs": "P2",
+          "name": "list[null]"
+        },
+        {
+          "differs": "P2",
+          "name": "list[object]"
+        },
+        {
+          "differs": "D2",
+          "name": "list[text digit]"
+        },
+        {
+          "differs": "D2",
+          "name": "list[text]"
+        }
+      ],
+      "sha256": "ad09bf3b2f1a97eb566f8b4e20737f406a39654345be964a5ddd6baf7d685aaa"
+    },
+    "dtl/leftover.json": {
+      "cases": 44,
+      "differs": 36,
+      "differs_cases": [
+        {
+          "differs": "D1",
+          "name": "AND"
+        },
+        {
+          "differs": "D1",
+          "name": "AND in a block"
+        },
+        {
+          "differs": "D1",
+          "name": "AND in text part"
+        },
+        {
+          "differs": "D1",
+          "name": "And"
+        },
+        {
+          "differs": "D1",
+          "name": "IN"
+        },
+        {
+          "differs": "D1",
+          "name": "NOT"
+        },
+        {
+          "differs": "D1",
+          "name": "NOT IN"
+        },
+        {
+          "differs": "D1",
+          "name": "OR"
+        },
+        {
+          "differs": "D1",
+          "name": "OR with a list index"
+        },
+        {
+          "differs": "D1",
+          "name": "OR with a text"
+        },
+        {
+          "differs": "D1",
+          "name": "after a block comment"
+        },
+        {
+          "differs": "D1",
+          "name": "and on a new line"
+        },
+        {
+          "differs": "D1",
+          "name": "arrow"
+        },
+        {
+          "differs": "D1",
+          "name": "assign"
+        },
+        {
+          "differs": "D1",
+          "name": "between"
+        },
+        {
+          "differs": "D1",
+          "name": "call on index"
+        },
+        {
+          "differs": "D1",
+          "name": "chain"
+        },
+        {
+          "differs": "D1",
+          "name": "chain eq"
+        },
+        {
+          "differs": "D1",
+          "name": "comma"
+        },
+        {
+          "differs": "D1",
+          "name": "double equals word"
+        },
+        {
+          "differs": "D1",
+          "name": "else alone"
+        },
+        {
+          "differs": "D1",
+          "name": "exclamation in"
+        },
+        {
+          "differs": "D1",
+          "name": "extra bracket"
+        },
+        {
+          "differs": "D1",
+          "name": "extra paren"
+        },
+        {
+          "differs": "D1",
+          "name": "is null"
+        },
+        {
+          "differs": "D1",
+          "name": "like"
+        },
+        {
+          "differs": "D1",
+          "name": "not in"
+        },
+        {
+          "differs": "D1",
+          "name": "pipe then compare"
+        },
+        {
+          "differs": "D1",
+          "name": "pipe then plus"
+        },
+        {
+          "differs": "D1",
+          "name": "plus on a new line"
+        },
+        {
+          "differs": "D1",
+          "name": "question mark"
+        },
+        {
+          "differs": "D1",
+          "name": "statement then statement"
+        },
+        {
+          "differs": "D1",
+          "name": "two ANDs"
+        },
+        {
+          "differs": "D1",
+          "name": "two numbers"
+        },
+        {
+          "differs": "D1",
+          "name": "two values"
+        },
+        {
+          "differs": "D1",
+          "name": "unless"
+        }
+      ],
+      "sha256": "357d18c0b180b632208a16d26786b1c6b8706ea5e914f0765eb8b31eaee426c9"
+    },
+    "dtl/lexical.json": {
+      "cases": 63,
+      "differs": 6,
+      "differs_cases": [
+        {
+          "differs": "G2",
+          "name": "cr_ends_comment"
+        },
+        {
+          "differs": "D1",
+          "name": "hex"
+        },
+        {
+          "differs": "G1",
+          "name": "interp_adjacent"
+        },
+        {
+          "differs": "G1",
+          "name": "interp_adjacent_three"
+        },
+        {
+          "differs": "D1",
+          "name": "range_token"
+        },
+        {
+          "differs": "D1",
+          "name": "underscore_in_number"
+        }
+      ],
+      "sha256": "7aa18bde5203c5d80045c3cb07001c737dc16311b790f76393c6117aa0e766f8"
+    },
+    "dtl/limits.json": {
+      "cases": 28,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "1239da95b89e29feee56892f52d907532ad59a888ba9ac313182cee37e85f8a5"
+    },
+    "dtl/match.json": {
+      "cases": 199,
+      "differs": 22,
+      "differs_cases": [
+        {
+          "differs": "P1",
+          "name": "big int =="
+        },
+        {
+          "differs": "P3",
+          "name": "bool when != 5"
+        },
+        {
+          "differs": "P3",
+          "name": "bool when != null"
+        },
+        {
+          "differs": "P3",
+          "name": "bool when == true"
+        },
+        {
+          "differs": "P3",
+          "name": "bool when name"
+        },
+        {
+          "differs": "P3",
+          "name": "datetime when != 5"
+        },
+        {
+          "differs": "P3",
+          "name": "datetime when != null"
+        },
+        {
+          "differs": "P3",
+          "name": "float when != null"
+        },
+        {
+          "differs": "P3",
+          "name": "int when != null"
+        },
+        {
+          "differs": "P3",
+          "name": "list when != 5"
+        },
+        {
+          "differs": "P3",
+          "name": "list when != null"
+        },
+        {
+          "differs": "P3",
+          "name": "list when list"
+        },
+        {
+          "differs": "P3",
+          "name": "list when name"
+        },
+        {
+          "differs": "P3",
+          "name": "null when != 5"
+        },
+        {
+          "differs": "P3",
+          "name": "null when == null"
+        },
+        {
+          "differs": "P3",
+          "name": "null when name"
+        },
+        {
+          "differs": "P3",
+          "name": "object when != 5"
+        },
+        {
+          "differs": "P3",
+          "name": "object when != null"
+        },
+        {
+          "differs": "P3",
+          "name": "object when name"
+        },
+        {
+          "differs": "P3",
+          "name": "object when object"
+        },
+        {
+          "differs": "P3",
+          "name": "text when != 5"
+        },
+        {
+          "differs": "P3",
+          "name": "text when != null"
+        }
+      ],
+      "sha256": "2fb0e7ef6fe25241859646730dd6849a927ce72957b68e49e251b6b2d070bcd8"
+    },
+    "dtl/numbers.json": {
+      "cases": 54,
+      "differs": 11,
+      "differs_cases": [
+        {
+          "differs": "P1",
+          "name": "big_ge"
+        },
+        {
+          "differs": "P1",
+          "name": "big_gt"
+        },
+        {
+          "differs": "P1",
+          "name": "big_gt_float"
+        },
+        {
+          "differs": "P1",
+          "name": "big_le"
+        },
+        {
+          "differs": "P1",
+          "name": "big_lt"
+        },
+        {
+          "differs": "P1",
+          "name": "big_sort"
+        },
+        {
+          "differs": "D3",
+          "name": "overflow_add"
+        },
+        {
+          "differs": "D3",
+          "name": "overflow_div"
+        },
+        {
+          "differs": "D3",
+          "name": "overflow_mul"
+        },
+        {
+          "differs": "D3",
+          "name": "overflow_neg"
+        },
+        {
+          "differs": "D3",
+          "name": "overflow_sub"
+        }
+      ],
+      "sha256": "39ceff061ba75f59c7d81073bc371a7b2f50069be8119289a1f881c14ef5ed2e"
+    },
+    "dtl/operators.json": {
+      "cases": 1387,
+      "differs": 19,
+      "differs_cases": [
+        {
+          "differs": "P4",
+          "name": "bool ++ function"
+        },
+        {
+          "differs": "P4",
+          "name": "datetime ++ function"
+        },
+        {
+          "differs": "P4",
+          "name": "float ++ function"
+        },
+        {
+          "differs": "P4",
+          "name": "function + text"
+        },
+        {
+          "differs": "P4",
+          "name": "function ++ bool"
+        },
+        {
+          "differs": "P4",
+          "name": "function ++ datetime"
+        },
+        {
+          "differs": "P4",
+          "name": "function ++ float"
+        },
+        {
+          "differs": "P4",
+          "name": "function ++ function"
+        },
+        {
+          "differs": "P4",
+          "name": "function ++ int"
+        },
+        {
+          "differs": "P4",
+          "name": "function ++ list"
+        },
+        {
+          "differs": "P4",
+          "name": "function ++ null"
+        },
+        {
+          "differs": "P4",
+          "name": "function ++ object"
+        },
+        {
+          "differs": "P4",
+          "name": "function ++ text"
+        },
+        {
+          "differs": "P4",
+          "name": "int ++ function"
+        },
+        {
+          "differs": "P4",
+          "name": "list ++ function"
+        },
+        {
+          "differs": "P4",
+          "name": "null ++ function"
+        },
+        {
+          "differs": "P4",
+          "name": "object ++ function"
+        },
+        {
+          "differs": "P4",
+          "name": "text + function"
+        },
+        {
+          "differs": "P4",
+          "name": "text ++ function"
+        }
+      ],
+      "sha256": "d71b4ff462e01b381a8db54637ed45fde37fb486ef6239aebb8023ac1a3ef8cc"
+    },
+    "dtl/operators_written.json": {
+      "cases": 343,
+      "differs": 0,
+      "differs_cases": [],
+      "sha256": "055bd1a51a75bf427a24b9608d63b74aa2235aeb0f4a81d98d08ba3d3a751d76"
+    },
+    "dtl/schema.json": {
+      "cases": 59,
+      "differs": 59,
+      "differs_cases": [
+        {
+          "differs": "lotaki",
+          "name": "and with a text"
+        },
+        {
+          "differs": "lotaki",
+          "name": "average over no rows"
+        },
+        {
+          "differs": "lotaki",
+          "name": "clock in a bound"
+        },
+        {
+          "differs": "lotaki",
+          "name": "clock in a check"
+        },
+        {
+          "differs": "lotaki",
+          "name": "clock in a filter"
+        },
+        {
+          "differs": "lotaki",
+          "name": "clock in a stored column"
+        },
+        {
+          "differs": "lotaki",
+          "name": "clock in an access rule"
+        },
+        {
+          "differs": "lotaki",
+          "name": "clock in an index"
+        },
+        {
+          "differs": "lotaki",
+          "name": "condition that can be empty"
+        },
+        {
+          "differs": "lotaki",
+          "name": "condition that is a text"
+        },
+        {
+          "differs": "lotaki",
+          "name": "condition with a default"
+        },
+        {
+          "differs": "lotaki",
+          "name": "datetime minus datetime"
+        },
+        {
+          "differs": "lotaki",
+          "name": "decimal equals a float literal"
+        },
+        {
+          "differs": "lotaki",
+          "name": "decimal with a float"
+        },
+        {
+          "differs": "lotaki",
+          "name": "decimal with a whole number"
+        },
+        {
+          "differs": "lotaki",
+          "name": "dividing decimals"
+        },
+        {
+          "differs": "lotaki",
+          "name": "dividing whole numbers"
+        },
+        {
+          "differs": "lotaki",
+          "name": "equality with a column that can be empty"
+        },
+        {
+          "differs": "lotaki",
+          "name": "field that does not exist"
+        },
+        {
+          "differs": "lotaki",
+          "name": "in on a list"
+        },
+        {
+          "differs": "lotaki",
+          "name": "in on a list that can be empty"
+        },
+        {
+          "differs": "lotaki",
+          "name": "in on a text"
+        },
+        {
+          "differs": "lotaki",
+          "name": "in with another type"
+        },
+        {
+          "differs": "lotaki",
+          "name": "int equals float"
+        },
+        {
+          "differs": "lotaki",
+          "name": "is it empty"
+        },
+        {
+          "differs": "lotaki",
+          "name": "json is checked while running"
+        },
+        {
+          "differs": "lotaki",
+          "name": "leftover text"
+        },
+        {
+          "differs": "lotaki",
+          "name": "list plus list"
+        },
+        {
+          "differs": "lotaki",
+          "name": "match without _ on bool"
+        },
+        {
+          "differs": "lotaki",
+          "name": "not in"
+        },
+        {
+          "differs": "lotaki",
+          "name": "not of a number"
+        },
+        {
+          "differs": "lotaki",
+          "name": "number against text"
+        },
+        {
+          "differs": "lotaki",
+          "name": "ordering a column that can be empty"
+        },
+        {
+          "differs": "lotaki",
+          "name": "ordering with a default"
+        },
+        {
+          "differs": "lotaki",
+          "name": "outside service in a background job"
+        },
+        {
+          "differs": "lotaki",
+          "name": "outside service in a filter"
+        },
+        {
+          "differs": "lotaki",
+          "name": "query by its long name in a check"
+        },
+        {
+          "differs": "lotaki",
+          "name": "query in a check"
+        },
+        {
+          "differs": "lotaki",
+          "name": "query in a filter"
+        },
+        {
+          "differs": "lotaki",
+          "name": "query in a saved function"
+        },
+        {
+          "differs": "lotaki",
+          "name": "query in a stored column"
+        },
+        {
+          "differs": "lotaki",
+          "name": "query in an access rule"
+        },
+        {
+          "differs": "lotaki",
+          "name": "query in an index"
+        },
+        {
+          "differs": "lotaki",
+          "name": "query through a helper function in a check"
+        },
+        {
+          "differs": "lotaki",
+          "name": "random in a check"
+        },
+        {
+          "differs": "lotaki",
+          "name": "random in an index"
+        },
+        {
+          "differs": "lotaki",
+          "name": "stable in an index"
+        },
+        {
+          "differs": "lotaki",
+          "name": "sum of decimals"
+        },
+        {
+          "differs": "lotaki",
+          "name": "sum over no rows"
+        },
+        {
+          "differs": "lotaki",
+          "name": "sum with a column that can be empty"
+        },
+        {
+          "differs": "lotaki",
+          "name": "sum with a default"
+        },
+        {
+          "differs": "lotaki",
+          "name": "text ++ number"
+        },
+        {
+          "differs": "lotaki",
+          "name": "text equals number"
+        },
+        {
+          "differs": "lotaki",
+          "name": "text equals text"
+        },
+        {
+          "differs": "lotaki",
+          "name": "text index on a list"
+        },
+        {
+          "differs": "lotaki",
+          "name": "text plus number"
+        },
+        {
+          "differs": "lotaki",
+          "name": "unknown column"
+        },
+        {
+          "differs": "lotaki",
+          "name": "uuid in a stored column"
+        },
+        {
+          "differs": "lotaki",
+          "name": "zone data in an index"
+        }
+      ],
+      "sha256": "851f3cd7acd78b90d8ddb4f084f36dd004806bb89c27bf5dba67e600d73a5886"
+    },
+    "dtl/stdlib.json": {
+      "cases": 732,
+      "differs": 21,
+      "differs_cases": [
+        {
+          "differs": "P6",
+          "name": "as_int more 15"
+        },
+        {
+          "differs": "P6",
+          "name": "as_int more 17"
+        },
+        {
+          "differs": "D8",
+          "name": "correlation more 78"
+        },
+        {
+          "differs": "D8",
+          "name": "covariance more 378"
+        },
+        {
+          "differs": "P6",
+          "name": "date far away"
+        },
+        {
+          "differs": "P6",
+          "name": "date past 9999"
+        },
+        {
+          "differs": "P5",
+          "name": "encoding::base64_decode more 116"
+        },
+        {
+          "differs": "P5",
+          "name": "encoding::hex_decode more 118"
+        },
+        {
+          "differs": "D8",
+          "name": "ewma more 383"
+        },
+        {
+          "differs": "P6",
+          "name": "int text too big"
+        },
+        {
+          "differs": "P7",
+          "name": "len more 319"
+        },
+        {
+          "differs": "D8",
+          "name": "linreg more 381"
+        },
+        {
+          "differs": "D8",
+          "name": "median more 270"
+        },
+        {
+          "differs": "D8",
+          "name": "moving_avg more 277"
+        },
+        {
+          "differs": "D8",
+          "name": "outlier_bounds more 283"
+        },
+        {
+          "differs": "D8",
+          "name": "percentile more 304"
+        },
+        {
+          "differs": "P9",
+          "name": "replace over the text limit"
+        },
+        {
+          "differs": "D8",
+          "name": "stdev more 374"
+        },
+        {
+          "differs": "P6",
+          "name": "unix far away"
+        },
+        {
+          "differs": "D8",
+          "name": "variance more 376"
+        },
+        {
+          "differs": "D8",
+          "name": "z_score more 379"
+        }
+      ],
+      "sha256": "8192b5c1db4b5236b04336912ac288299052b5662d6a2221ffad9264da64c4eb"
+    },
+    "dtl/stdlib_arguments.json": {
+      "cases": 2945,
+      "differs": 21,
+      "differs_cases": [
+        {
+          "differs": "D8",
+          "name": "avg argument 1 empty list"
+        },
+        {
+          "differs": "D8",
+          "name": "avg_by argument 1 empty list"
+        },
+        {
+          "differs": "D8",
+          "name": "correlation argument 1 empty list"
+        },
+        {
+          "differs": "D8",
+          "name": "correlation argument 2 empty list"
+        },
+        {
+          "differs": "D8",
+          "name": "covariance argument 1 empty list"
+        },
+        {
+          "differs": "D8",
+          "name": "covariance argument 2 empty list"
+        },
+        {
+          "differs": "D8",
+          "name": "cv argument 1 empty list"
+        },
+        {
+          "differs": "P5",
+          "name": "encoding::base64_decode argument 1 bool"
+        },
+        {
+          "differs": "P5",
+          "name": "encoding::base64url_decode argument 1 bool"
+        },
+        {
+          "differs": "P5",
+          "name": "encoding::base64url_decode argument 1 text"
+        },
+        {
+          "differs": "D8",
+          "name": "ewma argument 1 empty list"
+        },
+        {
+          "differs": "D8",
+          "name": "linreg argument 1 empty list"
+        },
+        {
+          "differs": "D8",
+          "name": "linreg argument 2 empty list"
+        },
+        {
+          "differs": "D8",
+          "name": "median argument 1 empty list"
+        },
+        {
+          "differs": "D8",
+          "name": "moving_avg argument 1 empty list"
+        },
+        {
+          "differs": "D8",
+          "name": "outlier_bounds argument 1 empty list"
+        },
+        {
+          "differs": "D8",
+          "name": "percentile argument 1 empty list"
+        },
+        {
+          "differs": "D8",
+          "name": "quantile argument 1 empty list"
+        },
+        {
+          "differs": "D8",
+          "name": "stdev argument 1 empty list"
+        },
+        {
+          "differs": "D8",
+          "name": "variance argument 1 empty list"
+        },
+        {
+          "differs": "D8",
+          "name": "z_score argument 2 empty list"
+        }
+      ],
+      "sha256": "e65c5fbc3276406a814cff090a203c9a2ed0b605601d78d828dbad0a5c8839fe"
+    },
+    "dtl/values.json": {
+      "cases": 71,
+      "differs": 1,
+      "differs_cases": [
+        {
+          "differs": "P4",
+          "name": "as text function"
+        }
+      ],
+      "sha256": "0b66d01ed4b44cf9315381b8521d5e3b5ba496eaaf2ecd043f43b7d614503444"
+    }
+  },
+  "go_version": "go version go1.27.4 darwin/arm64",
+  "schema_version": 1,
+  "totals": {
+    "all_cases": 7788,
+    "all_files": 75,
+    "dql_cases": 1045,
+    "dql_files": 60,
+    "dtl_cases": 6743,
+    "dtl_files": 15
+  }
+}

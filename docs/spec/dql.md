@@ -1936,12 +1936,12 @@ The programs that made them are in `tools/dql/`. This page was put together from
 | `round_trip.json` | 243 | 0 | 0 | 243 |
 | `sample.json` | 9 | 8 | 1 | 0 |
 | `saved.json` | 6 | 0 | 0 | 6 |
-| `select.json` | 11 | 6 | 5 | 0 |
+| `select.json` | 11 | 7 | 4 | 0 |
 | `sheet.json` | 14 | 11 | 3 | 0 |
 | `skip.json` | 8 | 6 | 2 | 0 |
-| `sort.json` | 11 | 6 | 4 | 1 |
+| `sort.json` | 11 | 7 | 3 | 1 |
 | `tap.json` | 4 | 3 | 1 | 0 |
-| `text.json` | 166 | 128 | 38 | 0 |
+| `text.json` | 166 | 134 | 32 | 0 |
 | `time_bucket.json` | 16 | 12 | 4 | 0 |
 | `top_per_group.json` | 6 | 5 | 1 | 0 |
 | `transform.json` | 6 | 6 | 0 | 0 |
@@ -1954,7 +1954,7 @@ The programs that made them are in `tools/dql/`. This page was put together from
 | `where.json` | 54 | 35 | 19 | 0 |
 | `window.json` | 14 | 12 | 2 | 0 |
 | `with.json` | 9 | 0 | 0 | 9 |
-| **All** | **1045** | **462** | **109** | **474** |
+| **All** | **1045** | **470** | **101** | **474** |
 
 A file has `"format": 1`, the `step`, its `tables` and its `cases`. A table has `columns` with `name` and `type`, and `rows` as lists in that order. A case has:
 

@@ -7,8 +7,8 @@ import (
 	"bufio"
 	"strings"
 
-	"github.com/xraph/dql/dsl"
-	"github.com/xraph/dql/pipe"
+	"github.com/xraph/langs/go/dql/dsl"
+	"github.com/xraph/langs/go/dql/pipe"
 )
 
 func toQ(line string) (*dsl.QueryDSL, error) {

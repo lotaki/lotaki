@@ -1,5 +1,5 @@
 package main
-import ("fmt";"strings";"github.com/xraph/dql/pipe")
+import ("fmt";"strings";"github.com/xraph/langs/go/dql/pipe")
 func limits(){
  mk:=func(n int) *Env { rows:=[]map[string]any{}; for i:=0;i<n;i++{rows=append(rows,map[string]any{"v":float64(i)})}
   t:=map[string]Table{"b":{Columns:[]Col{{"v","int"}},Rows:nil}}; e,_:=newEnv(t); tx,_:=e.db.DB.Begin(); for i:=0;i<n;i++{tx.Exec("INSERT INTO ds_b VALUES (?1)",i)}; tx.Commit(); return e}

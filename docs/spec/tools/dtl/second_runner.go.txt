@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"; "encoding/json"; "fmt"; "math"; "os"; "reflect"; "strconv"; "strings"; "time"
-	"github.com/xraph/dtl/registry"
-	_ "github.com/xraph/dtl/stdlib"
+	"github.com/xraph/langs/go/dtl/registry"
+	_ "github.com/xraph/langs/go/dtl/stdlib"
 )
 type C struct { Name, Source, Call string; Input map[string]any; Functions, Datasets, Globals, Free, Output any; Timeout_ms, Max_depth any; Go map[string]any; Close any }
 var skip bool

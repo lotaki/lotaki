@@ -408,17 +408,28 @@ class CommonTests(unittest.TestCase):
                 d,
                 "harness",
                 "1.26.0",
-                ["github.com/xraph/dtl v0.0.0"],
-                {"github.com/xraph/dtl": "/x/dtl"},
+                ["github.com/xraph/langs/go/dtl v0.0.0"],
+                {"github.com/xraph/langs/go/dtl": "/x/dtl"},
                 go_sum_text="github.com/google/uuid v1.6.0 h1:abc\n",
             )
             text = mod_path.read_text(encoding="utf-8")
             self.assertIn("module harness", text)
-            self.assertIn("replace github.com/xraph/dtl => /x/dtl", text)
+            self.assertIn("replace github.com/xraph/langs/go/dtl => /x/dtl", text)
             self.assertEqual((d / "go.sum").read_text(encoding="utf-8"), "github.com/google/uuid v1.6.0 h1:abc\n")
 
             dtl_dir = d / "dtl_src"
             dtl_dir.mkdir()
+            (dtl_dir / "go.mod").write_text("module github.com/xraph/langs/go/dtl\n", encoding="utf-8")
+            self.assertEqual(common.read_go_module_path(dtl_dir), "github.com/xraph/langs/go/dtl")
+            legacy_dir = d / "dtl_legacy"
+            legacy_dir.mkdir()
+            (legacy_dir / "go.mod").write_text('module "github.com/xraph/dtl"\n', encoding="utf-8")
+            self.assertEqual(common.read_go_module_path(legacy_dir), "github.com/xraph/dtl")
+            bad_mod_dir = d / "bad_mod"
+            bad_mod_dir.mkdir()
+            (bad_mod_dir / "go.mod").write_text("go 1.26.0\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                common.read_go_module_path(bad_mod_dir)
             fallback_sum = d / "fallback.sum"
             fallback_sum.write_text(
                 "github.com/other v1.0.0 h1:x\ngithub.com/google/uuid v1.6.0 h1:u\n",
@@ -428,9 +439,9 @@ class CommonTests(unittest.TestCase):
             (dtl_dir / "go.sum").write_text("own-sum\n", encoding="utf-8")
             self.assertEqual(common.read_dtl_go_sum(dtl_dir, fallback_sum), "own-sum\n")
 
-            mod_no_sum = common.write_temp_go_mod(d / "nosum", "m", "1.26.0", [], {"github.com/xraph/dtl": "/path with spaces/dtl"})
+            mod_no_sum = common.write_temp_go_mod(d / "nosum", "m", "1.26.0", [], {"github.com/xraph/langs/go/dtl": "/path with spaces/dtl"})
             self.assertFalse((mod_no_sum.parent / "go.sum").exists())
-            self.assertIn('replace github.com/xraph/dtl => "/path with spaces/dtl"', mod_no_sum.read_text(encoding="utf-8"))
+            self.assertIn('replace github.com/xraph/langs/go/dtl => "/path with spaces/dtl"', mod_no_sum.read_text(encoding="utf-8"))
 
 
 class CheckCasesTests(unittest.TestCase):
@@ -729,8 +740,8 @@ class ExportAndSubExporterTests(unittest.TestCase):
             out_dir = root / "out"
             dtl_dir.mkdir()
             dql_dir.mkdir()
-            (dtl_dir / "go.mod").write_text("module github.com/xraph/dtl\ngo 1.26.0\n", encoding="utf-8")
-            (dql_dir / "go.mod").write_text("module github.com/xraph/dql\ngo 1.26.0\n", encoding="utf-8")
+            (dtl_dir / "go.mod").write_text("module github.com/xraph/langs/go/dtl\ngo 1.26.0\n", encoding="utf-8")
+            (dql_dir / "go.mod").write_text("module github.com/xraph/langs/go/dql\ngo 1.26.0\n", encoding="utf-8")
 
             with (
                 mock.patch("export_cases.build_harnesses", return_value=(root / "caserun", root / "regdump", root / "h")),
@@ -757,8 +768,8 @@ class ExportAndSubExporterTests(unittest.TestCase):
             out_dir = root / "out"
             dtl_dir.mkdir()
             dql_dir.mkdir()
-            (dtl_dir / "go.mod").write_text("module github.com/xraph/dtl\ngo 1.26.0\n", encoding="utf-8")
-            (dql_dir / "go.mod").write_text("module github.com/xraph/dql\ngo 1.26.0\n", encoding="utf-8")
+            (dtl_dir / "go.mod").write_text("module github.com/xraph/langs/go/dtl\ngo 1.26.0\n", encoding="utf-8")
+            (dql_dir / "go.mod").write_text("module github.com/xraph/langs/go/dql\ngo 1.26.0\n", encoding="utf-8")
 
             with (
                 mock.patch("export_cases.build_harnesses", return_value=(root / "caserun", root / "regdump", root / "h")),
@@ -800,8 +811,8 @@ class ExportAndSubExporterTests(unittest.TestCase):
             dql_dir = root / "dql_go"
             dtl_dir.mkdir()
             dql_dir.mkdir()
-            (dtl_dir / "go.mod").write_text("module github.com/xraph/dtl\ngo 1.26.0\n", encoding="utf-8")
-            (dql_dir / "go.mod").write_text("module github.com/xraph/dql\ngo 1.26.0\n", encoding="utf-8")
+            (dtl_dir / "go.mod").write_text("module github.com/xraph/langs/go/dtl\ngo 1.26.0\n", encoding="utf-8")
+            (dql_dir / "go.mod").write_text("module github.com/xraph/langs/go/dql\ngo 1.26.0\n", encoding="utf-8")
             with mock.patch("export_cases.build_harnesses", side_effect=RuntimeError("build failed")):
                 buf = io.StringIO()
                 with redirect_stderr(buf):
@@ -819,8 +830,8 @@ class ExportAndSubExporterTests(unittest.TestCase):
             out_dir = root / "out"
             dtl_dir.mkdir()
             dql_dir.mkdir()
-            (dtl_dir / "go.mod").write_text("module github.com/xraph/dtl\ngo 1.26.0\n", encoding="utf-8")
-            (dql_dir / "go.mod").write_text("module github.com/xraph/dql\ngo 1.26.0\n", encoding="utf-8")
+            (dtl_dir / "go.mod").write_text("module github.com/xraph/langs/go/dtl\ngo 1.26.0\n", encoding="utf-8")
+            (dql_dir / "go.mod").write_text("module github.com/xraph/langs/go/dql\ngo 1.26.0\n", encoding="utf-8")
 
             def fake_dtl(caserun_bin, regdump_bin, dest_dir, *, baseline_bin=None):
                 self.assertEqual(baseline_bin, root / "baseline")
@@ -969,8 +980,8 @@ class ExportAndSubExporterTests(unittest.TestCase):
             dtl_dir.mkdir()
             dql_dir.mkdir()
             work_dir.mkdir()
-            (dtl_dir / "go.mod").write_text("module github.com/xraph/dtl\ngo 1.26.0\n", encoding="utf-8")
-            (dql_dir / "go.mod").write_text("module github.com/xraph/dql\ngo 1.26.0\n", encoding="utf-8")
+            (dtl_dir / "go.mod").write_text("module github.com/xraph/langs/go/dtl\ngo 1.26.0\n", encoding="utf-8")
+            (dql_dir / "go.mod").write_text("module github.com/xraph/langs/go/dql\ngo 1.26.0\n", encoding="utf-8")
 
             ok_cp = subprocess.CompletedProcess(args=["go"], returncode=0, stdout="", stderr="")
             with mock.patch("export_cases.run_offline", return_value=ok_cp) as m:
@@ -979,6 +990,29 @@ class ExportAndSubExporterTests(unittest.TestCase):
                 self.assertTrue(str(regdump).endswith("regdump-bin"))
                 self.assertTrue(str(h_bin).endswith("h"))
                 self.assertEqual(m.call_count, 3)
+                self.assertIn(
+                    '"github.com/xraph/langs/go/dtl/executor"',
+                    (work_dir / "dtl" / "caserun" / "main.go").read_text(encoding="utf-8"),
+                )
+                self.assertIn(
+                    "replace github.com/xraph/langs/go/dtl =>",
+                    (work_dir / "dtl" / "go.mod").read_text(encoding="utf-8"),
+                )
+
+            legacy_dtl_dir = root / "dtl_legacy"
+            legacy_dtl_dir.mkdir()
+            (legacy_dtl_dir / "go.mod").write_text("module github.com/xraph/dtl\ngo 1.26.0\n", encoding="utf-8")
+            legacy_work = root / "work_legacy"
+            with mock.patch("export_cases.run_offline", return_value=ok_cp):
+                export_cases.build_dtl_binaries(legacy_dtl_dir, legacy_work, targets=("caserun",))
+                self.assertIn(
+                    '"github.com/xraph/dtl/executor"',
+                    (legacy_work / "caserun" / "main.go").read_text(encoding="utf-8"),
+                )
+                self.assertIn(
+                    "replace github.com/xraph/dtl =>",
+                    (legacy_work / "go.mod").read_text(encoding="utf-8"),
+                )
 
             fail_cp = subprocess.CompletedProcess(args=["go"], returncode=1, stdout="", stderr="compile err")
             with mock.patch("export_cases.run_offline", return_value=fail_cp):

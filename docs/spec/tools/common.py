@@ -377,6 +377,18 @@ def write_temp_go_mod(
     return mod_path
 
 
+def read_go_module_path(go_dir: str | os.PathLike[str]) -> str:
+    """Return the module path declared in go_dir/go.mod."""
+    mod_path = pathlib.Path(go_dir) / "go.mod"
+    for line in mod_path.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("module "):
+            parts = stripped.split()
+            if len(parts) >= 2:
+                return parts[1].strip('"')
+    raise ValueError(f"missing module directive in {mod_path}")
+
+
 def read_dtl_go_sum(
     dtl_go_dir: str | os.PathLike[str],
     fallback_sum_path: str | os.PathLike[str] = DEFAULT_DQL_SUM,

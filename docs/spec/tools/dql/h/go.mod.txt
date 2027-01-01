@@ -3,8 +3,8 @@ module h
 go 1.26.0
 
 require (
-	github.com/xraph/dql v0.0.0
-	github.com/xraph/dtl v0.0.0
+	github.com/xraph/langs/go/dql v0.0.0
+	github.com/xraph/langs/go/dtl v0.0.0
 	modernc.org/sqlite v1.64.0
 )
 
@@ -20,6 +20,6 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 )
 
-replace github.com/xraph/dql => ../dql
+replace github.com/xraph/langs/go/dql => ../dql
 
-replace github.com/xraph/dtl => ../dtl
+replace github.com/xraph/langs/go/dtl => ../dtl

@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"sort"
 
-	"github.com/xraph/dtl/stdlib"
+	"github.com/xraph/langs/go/dtl/stdlib"
 )
 
 func main() {

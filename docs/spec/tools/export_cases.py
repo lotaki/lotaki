@@ -31,11 +31,14 @@ from common import (  # noqa: E402
     load_dtl_leftover_cases,
     parse_export_config,
     read_dtl_go_sum,
+    read_go_module_path,
     run_offline,
     validate_go_dir,
     write_canonical_json,
     write_temp_go_mod,
 )
+
+DTL_MODULE_PATH = "github.com/xraph/langs/go/dtl"
 
 
 def _load_module(name: str, path: pathlib.Path):
@@ -56,16 +59,19 @@ def build_dtl_binaries(
     targets: tuple[str, ...] = ("caserun", "regdump"),
 ) -> dict[str, pathlib.Path]:
     """Compile requested temporary offline DTL harness binaries inside dtl_work."""
+    dtl_module = read_go_module_path(dtl_go_dir)
     dtl_work.mkdir(parents=True, exist_ok=True)
     for target in targets:
         (dtl_work / target).mkdir(parents=True, exist_ok=True)
-        shutil.copy2(DTL_TOOLS_DIR / "runner" / f"{target}-main.go.txt", dtl_work / target / "main.go")
+        src = (DTL_TOOLS_DIR / "runner" / f"{target}-main.go.txt").read_text(encoding="utf-8")
+        src = src.replace(f'"{DTL_MODULE_PATH}/', f'"{dtl_module}/')
+        (dtl_work / target / "main.go").write_text(src, encoding="utf-8", newline="\n")
     write_temp_go_mod(
         dtl_work,
         "dtlharness",
         "1.26.0",
-        ["github.com/xraph/dtl v0.0.0", "github.com/google/uuid v1.6.0 // indirect"],
-        {"github.com/xraph/dtl": dtl_go_dir},
+        [f"{dtl_module} v0.0.0", "github.com/google/uuid v1.6.0 // indirect"],
+        {dtl_module: dtl_go_dir},
         go_sum_text=read_dtl_go_sum(dtl_go_dir),
     )
     built: dict[str, pathlib.Path] = {}

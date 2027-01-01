@@ -10,13 +10,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/xraph/dql/dsl"
-	"github.com/xraph/dql/exec"
-	"github.com/xraph/dql/expand"
-	"github.com/xraph/dql/parser"
-	"github.com/xraph/dql/scope"
-	"github.com/xraph/dql/sheet"
-	dreg "github.com/xraph/dtl/registry"
+	"github.com/xraph/langs/go/dql/dsl"
+	"github.com/xraph/langs/go/dql/exec"
+	"github.com/xraph/langs/go/dql/expand"
+	"github.com/xraph/langs/go/dql/parser"
+	"github.com/xraph/langs/go/dql/scope"
+	"github.com/xraph/langs/go/dql/sheet"
+	dreg "github.com/xraph/langs/go/dtl/registry"
 	_ "modernc.org/sqlite"
 )
 

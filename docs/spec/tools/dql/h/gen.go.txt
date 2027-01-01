@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"os"
 
-	"github.com/xraph/dql/dsl"
-	"github.com/xraph/dql/pipe"
+	"github.com/xraph/langs/go/dql/dsl"
+	"github.com/xraph/langs/go/dql/pipe"
 )
 
 type spec struct {

@@ -1,5 +1,5 @@
 package main
-import ("bufio";"fmt";"os";"encoding/json";"github.com/xraph/dql/pipe")
+import ("bufio";"fmt";"os";"encoding/json";"github.com/xraph/langs/go/dql/pipe")
 func texts(){ s:=bufio.NewScanner(os.Stdin); for s.Scan(){ q,err:=pipe.ParseText(s.Text()); if err!=nil{fmt.Println(s.Text(),"\n    ERR",err);continue}
  var a []string; for _,p:=range q.Pipe{a=append(a,string(p.Config))}; b,_:=json.Marshal(q.From); fmt.Println(s.Text(),"\n    ",string(b),a)}}
 
