@@ -3,11 +3,13 @@
 use crate::{Disk, OsDisk, StoreError, xxh3};
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 /// Default maximum `TOC!` size accepted by `check_sfa_file` (16 MiB).
 pub const DEFAULT_MAX_TOC_BYTES: u64 = 16 * 1024 * 1024;
+
+const MAX_VERSION_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Result of verifying and cleaning one `lsm-tree` folder under `tables/<name>/`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,10 +34,25 @@ fn ok_or_damaged<T, E>(res: Result<T, E>, table_name: &str, why: &str) -> Result
     res.map_err(|_| damaged(table_name, why))
 }
 
-fn require_file(path: &Path, table_name: &str) -> Result<u64, StoreError> {
-    let meta = ok_or_damaged(fs::symlink_metadata(path), table_name, "missing file")?;
-    ensure(meta.is_file(), table_name, "expected regular file")?;
-    Ok(meta.len())
+fn open_verified_file(path: &Path, table_name: &str) -> Result<(File, u64), StoreError> {
+    let lmeta = ok_or_damaged(fs::symlink_metadata(path), table_name, "missing file")?;
+    let verified = if lmeta.is_file() {
+        File::open(path)
+            .and_then(|f| f.metadata().map(|m| (f, m)))
+            .ok()
+            .filter(|(_, m)| {
+                m.is_file()
+                    && m.dev() == lmeta.dev()
+                    && m.ino() == lmeta.ino()
+                    && m.len() == lmeta.len()
+            })
+    } else {
+        None
+    };
+    let Some((file, fmeta)) = verified else {
+        return Err(damaged(table_name, "cannot open regular file"));
+    };
+    Ok((file, fmeta.len()))
 }
 
 fn require_dir(path: &Path, table_name: &str) -> Result<(), StoreError> {
@@ -173,6 +190,7 @@ fn parse_tables_section(bytes: &[u8], table_name: &str) -> Result<Vec<u64>, Stor
     let Some((&levels, mut rest)) = bytes.split_first() else {
         return Err(damaged(table_name, "truncated tables section"));
     };
+    ensure(levels > 0, table_name, "zero levels")?;
     let mut ids = Vec::new();
     for _ in 0..levels {
         let Some((&runs, after_runs)) = rest.split_first() else {
@@ -185,6 +203,7 @@ fn parse_tables_section(bytes: &[u8], table_name: &str) -> Result<Vec<u64>, Stor
             };
             rest = after_count;
             let count = u32::from_le_bytes(count_bytes);
+            ensure(count > 0, table_name, "empty run")?;
             ensure(
                 u64::from(count).saturating_mul(33) <= rest.len() as u64,
                 table_name,
@@ -195,7 +214,8 @@ fn parse_tables_section(bytes: &[u8], table_name: &str) -> Result<Vec<u64>, Stor
             let (chunk, tail) = rest.split_at_checked(byte_len).unwrap_or((&[], &[]));
             ids.reserve(cap);
             for entry in chunk.as_chunks::<33>().0 {
-                let &[e0, e1, e2, e3, e4, e5, e6, e7, ..] = entry;
+                let &[e0, e1, e2, e3, e4, e5, e6, e7, ctype, ..] = entry;
+                ensure(ctype == 0, table_name, "bad table checksum type")?;
                 ids.push(u64::from_le_bytes([e0, e1, e2, e3, e4, e5, e6, e7]));
             }
             rest = tail;
@@ -210,7 +230,11 @@ fn is_temp_file(name: &str) -> bool {
         clippy::case_sensitive_file_extension_comparisons,
         reason = "temp files use exact lowercase .tmp suffix"
     )]
-    name.ends_with(".tmp")
+    let has_tmp_suffix = name.len() > 4 && name.ends_with(".tmp");
+    has_tmp_suffix
+        || name
+            .strip_prefix(".tmp")
+            .is_some_and(|r| r.len() == 6 && r.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 fn scan_dir(
@@ -241,33 +265,35 @@ pub fn check_and_clean_tree_dir(
     tree_dir: &Path,
     table_name: &str,
 ) -> Result<CheckedTableDir, StoreError> {
+    let tree_dir = tree_dir.components().as_path();
     require_dir(tree_dir, table_name)?;
     let current_path = tree_dir.join("current");
-    let cur_len = require_file(&current_path, table_name)?;
-    ensure(cur_len == 25, table_name, "bad current size")?;
+    let (cur_file, cur_len) = open_verified_file(&current_path, table_name)?;
     let mut cur_buf = [0u8; 25];
-    ok_or_damaged(
-        File::open(&current_path).and_then(|f| f.read_exact_at(&mut cur_buf, 0)),
-        table_name,
-        "unreadable current",
-    )?;
+    let cur_ok = cur_len == 25 && cur_file.read_exact_at(&mut cur_buf, 0).is_ok();
+    ensure(cur_ok, table_name, "bad or unreadable current")?;
     let (version_id, expected_hash) = parse_current(&cur_buf, table_name)?;
 
     let version_path = tree_dir.join(format!("v{version_id}"));
-    let sections = check_sfa_file(&version_path, table_name, DEFAULT_MAX_TOC_BYTES)?;
+    let (ver_file, ver_len) = open_verified_file(&version_path, table_name)?;
+    let sections = check_sfa_opened(&ver_file, ver_len, table_name, DEFAULT_MAX_TOC_BYTES)?;
     let Some(&(_, tables_start, tables_len)) = sections.iter().find(|(n, _, _)| n == "tables")
     else {
         return Err(damaged(table_name, "missing tables section"));
     };
-    let ver_res = fs::read(&version_path);
     ensure(
-        ver_res
-            .as_ref()
-            .is_ok_and(|b| xxh3::hash128(b) == expected_hash),
+        ver_len <= MAX_VERSION_FILE_BYTES,
+        table_name,
+        "version file too large",
+    )?;
+    let ver_size = usize::try_from(ver_len).unwrap_or(0);
+    let mut version_bytes = vec![0u8; ver_size];
+    let ver_ok = ver_file.read_exact_at(&mut version_bytes, 0).is_ok();
+    ensure(
+        ver_ok && ver_size as u64 == ver_len && xxh3::hash128(&version_bytes) == expected_hash,
         table_name,
         "version checksum mismatch",
     )?;
-    let version_bytes = ver_res.unwrap_or_default();
     let t_start = usize::try_from(tables_start).unwrap_or(usize::MAX);
     let t_end = tables_start
         .checked_add(tables_len)
@@ -348,17 +374,22 @@ pub fn check_sfa_file(
     table_name: &str,
     max_toc_bytes: u64,
 ) -> Result<Vec<(String, u64, u64)>, StoreError> {
-    let file_len = require_file(path, table_name)?;
-    ensure(file_len >= 38, table_name, "truncated sfa file")?;
+    let (file, file_len) = open_verified_file(path, table_name)?;
+    check_sfa_opened(&file, file_len, table_name, max_toc_bytes)
+}
+
+fn check_sfa_opened(
+    file: &File,
+    file_len: u64,
+    table_name: &str,
+    max_toc_bytes: u64,
+) -> Result<Vec<(String, u64, u64)>, StoreError> {
     let mut trailer = [0u8; 38];
-    let file = ok_or_damaged(
-        File::open(path).and_then(|f| {
-            f.read_exact_at(&mut trailer, file_len.wrapping_sub(38))
-                .map(|()| f)
-        }),
-        table_name,
-        "cannot read trailer",
-    )?;
+    let trailer_ok = file_len >= 38
+        && file
+            .read_exact_at(&mut trailer, file_len.wrapping_sub(38))
+            .is_ok();
+    ensure(trailer_ok, table_name, "truncated or unreadable sfa file")?;
     let (magic, expected_hash, toc_offset, toc_len) = parse_trailer(&trailer);
     ensure(magic == *b"SFA!\x01\x00", table_name, "bad sfa header")?;
     let toc_size = usize::try_from(toc_len).unwrap_or(0);
