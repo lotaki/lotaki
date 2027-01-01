@@ -836,7 +836,7 @@ fn root_id_for(norm: &Path) -> u64 {
     }
 }
 
-fn rig_io<E: fmt::Display>(err: E) -> RigError {
+pub(crate) fn rig_io<E: fmt::Display>(err: E) -> RigError {
     RigError::Io(err.to_string())
 }
 

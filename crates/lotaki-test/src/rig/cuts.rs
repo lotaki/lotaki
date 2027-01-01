@@ -141,10 +141,10 @@ pub struct FailedFlushReport {
     pub first_failure: Option<String>,
 }
 
-struct ScratchDir(PathBuf);
+pub(crate) struct ScratchDir(PathBuf);
 
 impl ScratchDir {
-    fn new(label: &str) -> Self {
+    pub(crate) fn new(label: &str) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -159,7 +159,7 @@ impl ScratchDir {
         Self(path)
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -170,7 +170,7 @@ impl Drop for ScratchDir {
     }
 }
 
-fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+pub(crate) fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(s) = payload.downcast_ref::<&str>() {
         (*s).to_owned()
     } else if let Some(s) = payload.downcast_ref::<String>() {
@@ -180,7 +180,7 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 
-fn validate_expected(expected: &ExpectedState) -> Result<(), RigError> {
+pub(crate) fn validate_expected(expected: &ExpectedState) -> Result<(), RigError> {
     if expected.must_have_lsn > expected.max_seen_lsn {
         return Err(RigError::InvalidConfig(format!(
             "must_have_lsn {:?} exceeds max_seen_lsn {:?}",
@@ -219,7 +219,7 @@ fn validate_cut_cfg(cfg: PowerCutConfig) -> Result<(), RigError> {
     Ok(())
 }
 
-fn record_first(slot: &mut Option<String>, msg: String) {
+pub(crate) fn record_first(slot: &mut Option<String>, msg: String) {
     if slot.is_none() {
         *slot = Some(msg);
     }
