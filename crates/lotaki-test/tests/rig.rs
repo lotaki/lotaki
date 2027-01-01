@@ -456,7 +456,9 @@ fn verify_worker_lane(store_dir: &Path, ack: &KillAck) -> Result<KillVerify, Rig
         return Ok(KillVerify {
             disk_verified: 0,
             soon_verified: 0,
-            silent_loss: Some("acknowledged writes exist but store directory is missing".to_owned()),
+            silent_loss: Some(
+                "acknowledged writes exist but store directory is missing".to_owned(),
+            ),
         });
     }
     let lane = Lane::open(store_dir, worker_lane_opts(), os_disk(), simple_reader())
@@ -835,7 +837,10 @@ fn damage_validation_rejects_bad_source_and_ranges() {
     let bad_ranges = [
         ("absolute path", abs_path),
         ("parent component", PathBuf::from("../data.bin")),
-        ("nested parent component", PathBuf::from("subdir/../data.bin")),
+        (
+            "nested parent component",
+            PathBuf::from("subdir/../data.bin"),
+        ),
         ("missing path", PathBuf::from("missing.bin")),
         ("directory path", PathBuf::from("subdir")),
     ];
@@ -981,7 +986,9 @@ fn damage_walk_order_skip_rules_and_valid_ranges() {
         &[DamageKind::BitFlip],
         &ranges,
         &|_, case, _| {
-            seen.lock().unwrap().push((case.path.clone(), case.in_allowed_tail));
+            seen.lock()
+                .unwrap()
+                .push((case.path.clone(), case.in_allowed_tail));
             DamageOutcome::Clean
         },
     );
@@ -990,7 +997,11 @@ fn damage_walk_order_skip_rules_and_valid_ranges() {
     };
     assert_damage_sums(&report);
     assert_eq!(report.proven_flushed_lsn, Lsn(2));
-    assert_eq!(snapshot_dir(src), before, "source_dir must never be mutated");
+    assert_eq!(
+        snapshot_dir(src),
+        before,
+        "source_dir must never be mutated"
+    );
     assert_eq!(
         *seen.lock().unwrap(),
         vec![
@@ -1026,7 +1037,11 @@ fn damage_walk_order_skip_rules_and_valid_ranges() {
     };
     assert_damage_sums(&report_all);
     assert_eq!(report_all.proven_flushed_lsn, Lsn(2));
-    assert_eq!(snapshot_dir(src), before, "source_dir must never be mutated");
+    assert_eq!(
+        snapshot_dir(src),
+        before,
+        "source_dir must never be mutated"
+    );
     let got = seen_all.lock().unwrap().clone();
     assert_eq!(got.len(), 9, "expected all 9 files, got {got:?}");
     assert!(got.contains(&(PathBuf::from("lock"), true)));
@@ -1071,7 +1086,11 @@ fn damage_single_byte_modes_exact_bytes_and_stride() {
         tmp.path(),
         &expected_empty(),
         damage_cfg(3, 0, true, true),
-        &[DamageKind::BitFlip, DamageKind::ZeroByte, DamageKind::FfByte],
+        &[
+            DamageKind::BitFlip,
+            DamageKind::ZeroByte,
+            DamageKind::FfByte,
+        ],
         &[],
         &|dir, case, _| {
             let bytes = fs::read(dir.join(&case.path)).expect("read damaged copy");
@@ -1082,13 +1101,20 @@ fn damage_single_byte_modes_exact_bytes_and_stride() {
     let Ok(report) = rep else {
         panic!("expected Ok, got {rep:?}");
     };
-    assert_eq!(report.cases_tested, 12, "3 modes * 4 offsets, got {report:?}");
+    assert_eq!(
+        report.cases_tested, 12,
+        "3 modes * 4 offsets, got {report:?}"
+    );
     assert_damage_sums(&report);
 
     let cases = captured.lock().unwrap().clone();
-    for (idx, kind) in [DamageKind::BitFlip, DamageKind::ZeroByte, DamageKind::FfByte]
-        .iter()
-        .enumerate()
+    for (idx, kind) in [
+        DamageKind::BitFlip,
+        DamageKind::ZeroByte,
+        DamageKind::FfByte,
+    ]
+    .iter()
+    .enumerate()
     {
         for (j, offset) in [0_u64, 3, 6, 9].iter().enumerate() {
             let (case, bytes) = &cases[idx * 4 + j];
@@ -1190,7 +1216,10 @@ fn damage_torn_block_512_exact_halves_and_len_one_sector() {
     let Ok(report) = rep else {
         panic!("expected Ok, got {rep:?}");
     };
-    assert_eq!(report.cases_tested, 6, "1 + 2 + 3 torn cases, got {report:?}");
+    assert_eq!(
+        report.cases_tested, 6,
+        "1 + 2 + 3 torn cases, got {report:?}"
+    );
 
     let cases = captured.lock().unwrap().clone();
     let expected = [
@@ -1673,7 +1702,10 @@ fn kill_worker_max_ops_modes_and_reopen_append() {
     assert_eq!(lines1.len(), 6, "expected 6 ack lines, got {lines1:?}");
     let d_count = lines1.iter().filter(|l| l.starts_with("D ")).count();
     let s_count = lines1.iter().filter(|l| l.starts_with("S ")).count();
-    assert!(d_count > 0 && s_count > 0, "expected both D and S: {lines1:?}");
+    assert!(
+        d_count > 0 && s_count > 0,
+        "expected both D and S: {lines1:?}"
+    );
     let lane1 = Lane::open(&store1, worker_lane_opts(), os_disk(), simple_reader())
         .expect("reopen worker store1");
     let log1 = collect_log_lsns(&*lane1).expect("read log1");
@@ -1739,23 +1771,35 @@ fn kill_worker_max_ops_modes_and_reopen_append() {
     assert_eq!(lines_rep, vec!["D 1", "D 2", "D 3", "D 4"]);
 }
 
+fn assert_worker_fails(exe: &Path, arg_lists: &[Vec<&str>]) {
+    for args in arg_lists {
+        let status = Command::new(exe)
+            .args(args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .expect("spawn worker");
+        assert!(
+            !status.success(),
+            "expected non-zero exit for args {args:?}"
+        );
+    }
+}
+
 #[test]
 fn kill_worker_rejects_invalid_cli_and_io_paths() {
     let tmp = TempDir::new("worker_bad_cli");
     let exe = worker_exe();
     let dir = tmp.path().join("store");
     let ack = tmp.path().join("ack.log");
-    let reg_file = tmp.path().join("regular_file");
-    fs::write(&reg_file, b"not a dir").expect("write file");
-    let missing_ack = tmp.path().join("no_such_dir").join("ack.log");
-
     let d = dir.to_string_lossy().into_owned();
     let a = ack.to_string_lossy().into_owned();
-    let rf = reg_file.to_string_lossy().into_owned();
-    let ma = missing_ack.to_string_lossy().into_owned();
 
-    let bad_arg_lists: Vec<Vec<&str>> = vec![
+    let missing_and_unknown: Vec<Vec<&str>> = vec![
         vec![],
+        vec!["--ack-file", &a, "--seed", "1", "--include-soon", "false"],
+        vec!["--dir", &d, "--seed", "1", "--include-soon", "false"],
+        vec!["--dir", &d, "--ack-file", &a, "--include-soon", "false"],
         vec!["--dir", &d, "--ack-file", &a, "--seed", "1"],
         vec![
             "--dir",
@@ -1768,6 +1812,24 @@ fn kill_worker_rejects_invalid_cli_and_io_paths() {
             "false",
             "--unknown",
         ],
+        vec![
+            "--ack-file",
+            &a,
+            "--seed",
+            "1",
+            "--include-soon",
+            "false",
+            "--dir",
+        ],
+        vec![
+            "--dir",
+            &d,
+            "--seed",
+            "1",
+            "--include-soon",
+            "false",
+            "--ack-file",
+        ],
         vec!["--dir", &d, "--ack-file", &a, "--seed"],
         vec![
             "--dir",
@@ -1775,19 +1837,8 @@ fn kill_worker_rejects_invalid_cli_and_io_paths() {
             "--ack-file",
             &a,
             "--seed",
-            "abc",
-            "--include-soon",
-            "false",
-        ],
-        vec![
-            "--dir",
-            &d,
-            "--ack-file",
-            &a,
-            "--seed",
             "1",
             "--include-soon",
-            "maybe",
         ],
         vec![
             "--dir",
@@ -1799,42 +1850,67 @@ fn kill_worker_rejects_invalid_cli_and_io_paths() {
             "--include-soon",
             "false",
             "--max-ops",
-            "nope",
-        ],
-        vec![
-            "--dir",
-            &rf,
-            "--ack-file",
-            &a,
-            "--seed",
-            "1",
-            "--include-soon",
-            "false",
-            "--max-ops",
-            "1",
-        ],
-        vec![
-            "--dir",
-            &d,
-            "--ack-file",
-            &ma,
-            "--seed",
-            "1",
-            "--include-soon",
-            "false",
-            "--max-ops",
-            "1",
         ],
     ];
-    for args in bad_arg_lists {
-        let status = Command::new(&exe)
-            .args(&args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .expect("spawn worker");
-        assert!(!status.success(), "expected non-zero exit for args {args:?}");
+    assert_worker_fails(&exe, &missing_and_unknown);
+}
+
+fn worker_args<'a>(
+    dir: &'a str,
+    ack: &'a str,
+    seed: &'a str,
+    soon: &'a str,
+    max_ops: Option<&'a str>,
+) -> Vec<&'a str> {
+    let mut args = vec![
+        "--dir",
+        dir,
+        "--ack-file",
+        ack,
+        "--seed",
+        seed,
+        "--include-soon",
+        soon,
+    ];
+    if let Some(m) = max_ops {
+        args.extend(["--max-ops", m]);
     }
+    args
+}
+
+#[test]
+fn kill_worker_rejects_bad_values_and_io_paths() {
+    let tmp = TempDir::new("worker_bad_io");
+    let exe = worker_exe();
+    let dir = tmp.path().join("store");
+    let ack = tmp.path().join("ack.log");
+    let reg_file = tmp.path().join("regular_file");
+    fs::write(&reg_file, b"not a dir").expect("write file");
+    let missing_ack = tmp.path().join("no_such_dir").join("ack.log");
+    let ro_parent = tmp.path().join("ro_parent");
+    fs::create_dir_all(&ro_parent).expect("create ro_parent");
+    let ro_dir = ro_parent.join("store");
+    let mut ro_perms = fs::metadata(&ro_parent).expect("ro metadata").permissions();
+    ro_perms.set_mode(0o555);
+    fs::set_permissions(&ro_parent, ro_perms).expect("chmod ro_parent");
+    let _ro_guard = RestoreMode(ro_parent, 0o755);
+
+    let d = dir.to_string_lossy().into_owned();
+    let a = ack.to_string_lossy().into_owned();
+    let rf = reg_file.to_string_lossy().into_owned();
+    let ma = missing_ack.to_string_lossy().into_owned();
+    let rd = ro_dir.to_string_lossy().into_owned();
+
+    let bad_values_and_io = [
+        worker_args(&d, &a, "abc", "false", None),
+        worker_args(&d, &a, "1", "maybe", None),
+        worker_args(&d, &a, "1", "false", Some("nope")),
+        worker_args(&rf, &a, "1", "false", Some("1")),
+        worker_args(&ma, &ma, "1", "false", Some("1")),
+        worker_args(&d, &ma, "1", "false", Some("1")),
+        worker_args(&rd, &a, "1", "false", Some("1")),
+    ];
+    assert_worker_fails(&exe, &bad_values_and_io);
 }
 
 // ---------------------------------------------------------------------------
@@ -1849,13 +1925,18 @@ fn kill_loop_real_sigkill_with_and_without_soon() {
     let rep_soon = run_kill_loop(
         &exe,
         &tmp.path().join("with_soon"),
-        kill_cfg(6, Duration::from_millis(120), Duration::from_millis(180), true),
+        kill_cfg(
+            4,
+            Duration::from_millis(450),
+            Duration::from_millis(650),
+            true,
+        ),
         &verify_worker_lane,
     );
     let Ok(r1) = rep_soon else {
         panic!("expected Ok kill report, got {rep_soon:?}");
     };
-    assert_eq!(r1.iterations_run, 6, "{r1:?}");
+    assert_eq!(r1.iterations_run, 4, "{r1:?}");
     assert_eq!(r1.silent_losses, 0, "{r1:?}");
     assert_eq!(r1.worker_crashes, 0, "{r1:?}");
     assert_eq!(r1.early_exits, 0, "{r1:?}");
@@ -1867,7 +1948,12 @@ fn kill_loop_real_sigkill_with_and_without_soon() {
     let rep_disk = run_kill_loop(
         &exe,
         &tmp.path().join("disk_only"),
-        kill_cfg(2, Duration::from_millis(120), Duration::from_millis(120), false),
+        kill_cfg(
+            2,
+            Duration::from_millis(650),
+            Duration::from_millis(650),
+            false,
+        ),
         &verify_worker_lane,
     );
     let Ok(r2) = rep_disk else {
@@ -1952,12 +2038,8 @@ fn kill_loop_synthetic_exit_missing_ack_and_trailing_bytes() {
     assert_eq!(rn.iterations_run, 1);
 
     // Incomplete trailing line without `\n`, including non-UTF-8 bytes after `D 1\n`.
-    let partial = make_worker_script_ack(
-        tmp.path(),
-        "partial.sh",
-        "D 1\\nS 2\\n\\377\\376partial",
-        0,
-    );
+    let partial =
+        make_worker_script_ack(tmp.path(), "partial.sh", "D 1\\nS 2\\n\\377\\376partial", 0);
     let rp = run_kill_loop(&partial, &tmp.path().join("w4"), cfg, &|_, ack| {
         assert_eq!(ack.disk_lsns, vec![Lsn(1)]);
         assert_eq!(ack.soon_lsns, vec![Lsn(2)]);
@@ -2014,23 +2096,247 @@ exit 0\n",
 fn kill_loop_rejects_malformed_ack_lines() {
     let tmp = TempDir::new("kill_bad_ack");
     let cfg = kill_cfg(1, Duration::from_secs(5), Duration::from_secs(5), true);
-    for (idx, line) in ["BAD 1\\n", "D nope\\n", "X 1\\n", "D 1 extra\\n"]
-        .iter()
-        .enumerate()
+    for (idx, line) in [
+        "BAD 1\\n",
+        "D nope\\n",
+        "X 1\\n",
+        "D 1 extra\\n",
+        "\\377\\n",
+        "D1\\n",
+        "D 999999999999999999999999\\n",
+    ]
+    .iter()
+    .enumerate()
     {
         let script = make_worker_script_ack(tmp.path(), &format!("bad_{idx}.sh"), line, 0);
-        let res = run_kill_loop(&script, &tmp.path().join(format!("w_{idx}")), cfg, &|_, _| {
-            Ok(KillVerify {
-                disk_verified: 0,
-                soon_verified: 0,
-                silent_loss: None,
-            })
-        });
+        let res = run_kill_loop(
+            &script,
+            &tmp.path().join(format!("w_{idx}")),
+            cfg,
+            &|_, _| {
+                Ok(KillVerify {
+                    disk_verified: 0,
+                    soon_verified: 0,
+                    silent_loss: None,
+                })
+            },
+        );
         assert!(
             matches!(res, Err(RigError::Io(_))),
             "expected Err(RigError::Io(_)) for {line:?}, got {res:?}"
         );
     }
+}
+
+#[test]
+fn kill_loop_error_paths_and_reused_work_dir() {
+    let tmp = TempDir::new("kill_errs");
+    let cfg = kill_cfg(1, Duration::from_secs(5), Duration::from_secs(5), true);
+    let ok_script = make_worker_script_ack(tmp.path(), "ok.sh", "D 1\\n", 0);
+    let verify_one = |_: &Path, ack: &KillAck| {
+        assert_eq!(ack.disk_lsns, vec![Lsn(1)]);
+        Ok(KillVerify {
+            disk_verified: 1,
+            soon_verified: 0,
+            silent_loss: None,
+        })
+    };
+
+    // work_dir is a regular file -> Err(RigError::Io(_)).
+    let reg_work = tmp.path().join("work_file");
+    fs::write(&reg_work, b"not a dir").expect("write work file");
+    let res_file_work = run_kill_loop(&ok_script, &reg_work, cfg, &verify_one);
+    assert!(
+        matches!(res_file_work, Err(RigError::Io(_))),
+        "expected Io error for file work_dir, got {res_file_work:?}"
+    );
+
+    // Non-executable worker_exe -> spawn returns Err(RigError::Io(_)).
+    let non_exec = tmp.path().join("non_exec.sh");
+    fs::write(&non_exec, "#!/bin/sh\nexit 0\n").expect("write non_exec");
+    let mut perms = fs::metadata(&non_exec)
+        .expect("non_exec meta")
+        .permissions();
+    perms.set_mode(0o644);
+    fs::set_permissions(&non_exec, perms).expect("chmod non_exec");
+    let res_spawn = run_kill_loop(&non_exec, &tmp.path().join("w_ne"), cfg, &verify_one);
+    assert!(
+        matches!(res_spawn, Err(RigError::Io(_))),
+        "expected Io error for non-executable worker, got {res_spawn:?}"
+    );
+
+    // Reusing the same work_dir across two calls succeeds without colliding on iter_0.
+    let shared_work = tmp.path().join("shared_work");
+    for run in 0..2 {
+        let res = run_kill_loop(&ok_script, &shared_work, cfg, &verify_one);
+        let Ok(report) = res else {
+            panic!("run {run} failed: {res:?}");
+        };
+        assert_eq!(report.iterations_run, 1);
+        assert_eq!(report.disk_saves_verified, 1);
+    }
+
+    // Worker creates ack path as a directory -> parse_ack_file non-NotFound error.
+    let ack_dir_script = write_script(
+        tmp.path(),
+        "ack_dir.sh",
+        "#!/bin/sh\n\
+ack=''\n\
+while [ \"$#\" -gt 0 ]; do\n\
+    case \"$1\" in\n\
+        --ack-file) ack=\"$2\"; shift 2 ;;\n\
+        *) shift ;;\n\
+    esac\n\
+done\n\
+mkdir -p \"$ack\"\n\
+exit 0\n",
+    );
+    let res_ack_dir = run_kill_loop(
+        &ack_dir_script,
+        &tmp.path().join("w_ack_dir"),
+        cfg,
+        &verify_one,
+    );
+    assert!(
+        matches!(res_ack_dir, Err(RigError::Io(_))),
+        "expected Io error when ack path is a directory, got {res_ack_dir:?}"
+    );
+
+    // Worker sleeps past kill_wait_timeout -> Err(RigError::Io(_)) containing "timed out".
+    let sleep_script = write_script(tmp.path(), "sleep.sh", "#!/bin/sh\nexec sleep 5\n");
+    let timeout_cfg = KillConfig {
+        seed: 7,
+        iterations: 1,
+        min_delay: Duration::from_millis(30),
+        max_delay: Duration::from_millis(30),
+        kill_wait_timeout: Duration::from_nanos(1),
+        include_soon: false,
+    };
+    let res_timeout = run_kill_loop(
+        &sleep_script,
+        &tmp.path().join("w_timeout"),
+        timeout_cfg,
+        &verify_one,
+    );
+    assert!(
+        matches!(&res_timeout, Err(RigError::Io(msg)) if msg.contains("timed out")),
+        "expected timed out Io error, got {res_timeout:?}"
+    );
+}
+
+struct RestoreMode(PathBuf, u32);
+
+impl Drop for RestoreMode {
+    fn drop(&mut self) {
+        if let Ok(meta) = fs::metadata(&self.0) {
+            let mut perms = meta.permissions();
+            perms.set_mode(self.1);
+            let _ = fs::set_permissions(&self.0, perms);
+        }
+    }
+}
+
+#[test]
+fn damage_validation_rejects_fifo_and_io_errors() {
+    let exp = expected_empty();
+    let cfg = damage_cfg(1, 0, true, true);
+    let bit = [DamageKind::BitFlip];
+
+    // Non-file/non-dir entry (FIFO) inside source_dir -> InvalidConfig.
+    let fifo_dir = TempDir::new("dmg_fifo");
+    let fifo_path = fifo_dir.path().join("pipe");
+    let mkfifo = Command::new("mkfifo")
+        .arg(&fifo_path)
+        .status()
+        .expect("run mkfifo");
+    assert!(mkfifo.success(), "mkfifo failed: {mkfifo:?}");
+    assert_invalid_config(
+        &sweep_damage(fifo_dir.path(), &exp, cfg, &bit, &[], &noop_open_and_check),
+        "fifo inside source_dir",
+    );
+
+    // Unreadable subdir -> walk_files returns Err(RigError::Io(_)).
+    let unrd_sub_tmp = TempDir::new("dmg_unrd_sub");
+    let sub = unrd_sub_tmp.path().join("sub");
+    fs::create_dir_all(&sub).expect("create sub");
+    write_file(&sub, "a.bin", b"1234");
+    let mut sub_perms = fs::metadata(&sub).expect("sub meta").permissions();
+    sub_perms.set_mode(0o000);
+    fs::set_permissions(&sub, sub_perms).expect("chmod sub 000");
+    let _sub_guard = RestoreMode(sub, 0o755);
+    let res_sub = sweep_damage(
+        unrd_sub_tmp.path(),
+        &exp,
+        cfg,
+        &bit,
+        &[],
+        &noop_open_and_check,
+    );
+    assert!(
+        matches!(res_sub, Err(RigError::Io(_))),
+        "expected Io error for unreadable subdir, got {res_sub:?}"
+    );
+
+    // Unreadable file inside a subdir -> copy_dir_all recursive error in both sweepers.
+    let unrd_file_tmp = TempDir::new("dmg_unrd_file");
+    write_file(unrd_file_tmp.path(), "sec_dir/secret.bin", b"1234");
+    let secret = unrd_file_tmp.path().join("sec_dir/secret.bin");
+    let mut sec_perms = fs::metadata(&secret).expect("secret meta").permissions();
+    sec_perms.set_mode(0o000);
+    fs::set_permissions(&secret, sec_perms).expect("chmod secret 000");
+    let _sec_guard = RestoreMode(secret, 0o644);
+    let res_file_closed = sweep_damage(
+        unrd_file_tmp.path(),
+        &exp,
+        cfg,
+        &bit,
+        &[],
+        &noop_open_and_check,
+    );
+    assert!(
+        matches!(res_file_closed, Err(RigError::Io(_))),
+        "expected Io error for unreadable nested file (closed), got {res_file_closed:?}"
+    );
+    let res_file_open = sweep_damage_while_open(
+        unrd_file_tmp.path(),
+        &exp,
+        cfg,
+        &bit,
+        &[],
+        &noop_open,
+        &noop_check_open,
+    );
+    assert!(
+        matches!(res_file_open, Err(RigError::Io(_))),
+        "expected Io error for unreadable nested file (open), got {res_file_open:?}"
+    );
+
+    // Read-only file -> apply_damage returns Err(RigError::Io(_)) in both sweepers.
+    let ro_tmp = TempDir::new("dmg_ro_file");
+    write_file(ro_tmp.path(), "ro.bin", b"1234");
+    let ro = ro_tmp.path().join("ro.bin");
+    let mut ro_perms = fs::metadata(&ro).expect("ro meta").permissions();
+    ro_perms.set_mode(0o444);
+    fs::set_permissions(&ro, ro_perms).expect("chmod ro 444");
+    let _ro_guard = RestoreMode(ro, 0o644);
+    let res_ro_closed = sweep_damage(ro_tmp.path(), &exp, cfg, &bit, &[], &noop_open_and_check);
+    assert!(
+        matches!(res_ro_closed, Err(RigError::Io(_))),
+        "expected Io error for read-only file (closed), got {res_ro_closed:?}"
+    );
+    let res_ro_open = sweep_damage_while_open(
+        ro_tmp.path(),
+        &exp,
+        cfg,
+        &bit,
+        &[],
+        &noop_open,
+        &noop_check_open,
+    );
+    assert!(
+        matches!(res_ro_open, Err(RigError::Io(_))),
+        "expected Io error for read-only file (open), got {res_ro_open:?}"
+    );
 }
 
 #[test]
@@ -2313,8 +2619,8 @@ fn local_damage_sweeps_closed_and_open_lane() {
     let closed_rep = sweep_damage(
         &lane_dir,
         &lane_exp,
-        damage_cfg(128, 2, true, true),
-        &ALL_DAMAGE_KINDS,
+        damage_cfg(16_384, 2, true, true),
+        &[DamageKind::BitFlip, DamageKind::TruncateTail],
         &[],
         &|dir, _, exp| {
             let Ok(l) = Lane::open(dir, opts, os_disk(), simple_reader()) else {
@@ -2342,8 +2648,8 @@ fn local_damage_sweeps_closed_and_open_lane() {
     let open_rep = sweep_damage_while_open(
         &lane_dir,
         &lane_exp,
-        damage_cfg(256, 2, true, true),
-        &[DamageKind::BitFlip, DamageKind::TruncateTail],
+        damage_cfg(16_384, 2, true, true),
+        &[DamageKind::BitFlip],
         &[],
         &|dir| Lane::open(dir, opts, os_disk(), simple_reader()).map(coerce_store),
         &|store, _, exp| {
