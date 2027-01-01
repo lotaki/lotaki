@@ -4,8 +4,8 @@ export const appName = 'Lotaki';
 export const docsRoute = '/docs';
 export const docsImageRoute = '/og/docs';
 
-/** Lotaki has no public repository yet, so this is the profile it will appear on. */
-export const githubUrl = 'https://github.com/xraph';
+/** Public Lotaki repository on GitHub. */
+export const githubUrl = 'https://github.com/lotaki/lotaki';
 
 const getImageUrl = createGetUrl(docsImageRoute);
 

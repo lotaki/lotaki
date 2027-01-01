@@ -37,7 +37,7 @@ export function Footer() {
               <Link href="/plan">Roadmap</Link>
             </li>
             <li>
-              <a href={githubUrl}>xraph on GitHub</a>
+              <a href={githubUrl}>Lotaki on GitHub</a>
             </li>
           </ul>
         </div>

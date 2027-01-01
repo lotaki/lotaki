@@ -130,7 +130,7 @@ export function Nav() {
             {name}
           </Link>
         ))}
-        <a className="gh" href={githubUrl} aria-label="xraph on GitHub">
+        <a className="gh" href={githubUrl} aria-label="Lotaki on GitHub">
           <Icon name="github" />
           <span className="gt">GitHub</span>
         </a>

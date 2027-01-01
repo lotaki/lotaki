@@ -253,7 +253,7 @@ test('every link goes somewhere', async ({ open, ok }) => {
     );
     for (const link of new Set(links)) {
       if (!link.startsWith(SITE)) {
-        ok(`${path} only leaves for GitHub`, link === 'https://github.com/xraph', link);
+        ok(`${path} only leaves for GitHub`, link === 'https://github.com/lotaki/lotaki', link);
         continue;
       }
       const [target, id] = link.split('#');

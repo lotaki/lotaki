@@ -142,6 +142,10 @@ check('page-parts removes Simulation apology banner', !/\bexport const Simulatio
 const nav = readFileSync(join(SITE, 'components/site/nav.tsx'), 'utf8');
 const pages = readFileSync(join(SITE, 'components/site/pages.ts'), 'utf8');
 const footer = readFileSync(join(SITE, 'components/site/footer.tsx'), 'utf8');
+const shared = readFileSync(join(SITE, 'lib/shared.ts'), 'utf8');
+check('shared.ts links lotaki/lotaki GitHub repo', /'https:\/\/github\.com\/lotaki\/lotaki'/.test(shared));
+check('nav labels GitHub link as Lotaki on GitHub', /Lotaki on GitHub/.test(nav));
+check('footer labels GitHub link as Lotaki on GitHub', /Lotaki on GitHub/.test(footer));
 check('pages.ts links Roadmap (/plan)', /'\/plan',\s*'Roadmap'/.test(pages));
 check('pages.ts links Extensions (/extensions)', /'\/extensions',\s*'Extensions'/.test(pages));
 check('pages.ts links Multi-Tenancy (/multi-tenancy)', /'\/multi-tenancy',\s*'Multi-Tenancy'/.test(pages));
