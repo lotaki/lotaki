@@ -325,7 +325,10 @@ fn parse_codepoints(spec: &str) -> String {
 }
 
 fn parse_rational_decimal(spec: &str, scale: u8) -> Decimal {
-    let (num_str, den_str) = spec.split_once('/').unwrap_or((spec, "1"));
+    let Some((num_str, den_str)) = spec.split_once('/') else {
+        return Decimal::parse(spec, scale)
+            .unwrap_or_else(|e| panic!("Decimal::parse failed for {spec}: {e}"));
+    };
     let num = num_str
         .parse::<i128>()
         .unwrap_or_else(|e| panic!("bad decimal numerator {num_str}: {e}"));
@@ -2335,6 +2338,94 @@ fn merge_row_part_part_one_and_errors() {
         merge_row_part(128, &old1, &delta1, true),
         Err(RowError::BadRowPartNumber)
     );
+}
+
+#[test]
+fn remaining_row_error_paths() {
+    // Bad varint on an array item length.
+    let int_arr = ColumnType::Array(ScalarType::Int);
+    assert_eq!(
+        decode_cell(int_arr, &[0x02, 0x01, 0x80, 0x00]),
+        Err(RowError::NonCanonical)
+    );
+    assert_eq!(
+        decode_cell(int_arr, &[0x02, 0x01, 0x80]),
+        Err(RowError::Truncated)
+    );
+
+    // Short seals inside decode_row_part (43 bytes for SealedKey, 35 for SealedKeyList).
+    let mut short_key = vec![0x01];
+    put_var_u64((5_u64 << 4) | 2, &mut short_key);
+    put_bytes(&[0xAA; 43], &mut short_key);
+    assert_eq!(
+        decode_row_part(1, &short_key),
+        Err(RowError::SealTooShort { column: 5 })
+    );
+
+    let mut short_list = vec![0x01];
+    put_var_u64((6_u64 << 4) | 3, &mut short_list);
+    put_bytes(&[0xBB; 35], &mut short_list);
+    assert_eq!(
+        decode_row_part(1, &short_list),
+        Err(RowError::SealTooShort { column: 6 })
+    );
+
+    // Corrupt old_part_bytes in merge_row_part.
+    assert_eq!(
+        merge_row_part(0, &[], &[0x00], false),
+        Err(RowError::Truncated)
+    );
+    assert_eq!(
+        merge_row_part(1, &[0x00, 0x00], &[0x00], false),
+        Err(RowError::TrailingBytes)
+    );
+}
+
+#[test]
+fn remaining_json_error_paths() {
+    // Bad varint on tag-5 decimal scale.
+    assert_eq!(
+        decode_json(&[0x05, 0x80, 0x00]),
+        Err(RowError::NonCanonical)
+    );
+    assert_eq!(decode_json(&[0x05, 0x80]), Err(RowError::Truncated));
+
+    // Invalid UTF-8 or truncated bytes on tag-8 object key.
+    assert_eq!(
+        decode_json(&[0x08, 0x01, 0x01, 0xFF, 0x00]),
+        Err(RowError::InvalidUtf8)
+    );
+    assert_eq!(
+        decode_json(&[0x08, 0x01, 0x02, 0x61]),
+        Err(RowError::Truncated)
+    );
+
+    let bad_syntax = [
+        "[1",
+        "{\"a\":1",
+        "{\"a\"",
+        "[1 2]",
+        "{\"a\":1 \"b\":2}",
+        "\"\\u12",
+        "\"abc",
+        "\"\\",
+        "\"\\uD800\\x\"",
+        "\"\\uD800\\u123\"",
+        "\"\\uD800\\uZZZZ\"",
+        "1x",
+        "1e999999999x",
+        "nul",
+        "fals",
+        "tru",
+        "{\"a\" 1}",
+    ];
+    for input in bad_syntax {
+        assert_eq!(
+            parse_and_encode_json(input),
+            Err(RowError::BadJsonSyntax),
+            "expected BadJsonSyntax for {input:?}"
+        );
+    }
 }
 
 #[test]
