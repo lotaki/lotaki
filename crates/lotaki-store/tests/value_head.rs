@@ -656,10 +656,12 @@ fn truncated_values_and_invalid_kind_bytes_rejected() {
             &[SECRET_KEY_MARKER],
         );
     }
-    // Truncated with 0x80: len 17, 24.
-    for len in [17usize, 24] {
+    // Truncated with 0x80: len 0, 1, 16, 17, 24.
+    for len in [0usize, 1, 16, 17, 24] {
         let mut buf = vec![0x81u8; len];
-        buf[1] = 1;
+        if len >= 2 {
+            buf[1] = 1;
+        }
         assert_damaged_private(
             decode_value(2, &key, &buf),
             Some("row"),
@@ -729,10 +731,12 @@ fn kind_contents_rules_enforced_on_encode_and_decode() {
         );
     }
 
-    // Absent requiring empty contents: Row (2), Index (4), At (10), Past len 8, Past key[8] == 2.
+    // Absent requiring empty contents: Row (2), Index (4), Link (5), Plugin (6), At (10), Past len 8, Past key[8] == 2.
     for (tree_no, name, k) in [
         (2u8, "row", &key[..]),
         (4, "index", &key[..]),
+        (5, "link", &key[..]),
+        (6, "plugin", &key[..]),
         (AT_TREE_NO, "at", &key[..]),
         (8, "past", &p_short[..]),
         (8, "past", &p_row[..]),

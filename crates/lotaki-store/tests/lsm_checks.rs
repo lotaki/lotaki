@@ -87,9 +87,8 @@ fn build_sfa(sections: &[(&str, &[u8])]) -> Vec<u8> {
     build_sfa_with_raw_toc(&payload, &toc)
 }
 
-fn build_current(version_id: u64) -> Vec<u8> {
-    let label = format!("v{version_id}");
-    let hash = xxh3::hash128(label.as_bytes());
+fn build_current(version_id: u64, version_bytes: &[u8]) -> Vec<u8> {
+    let hash = xxh3::hash128(version_bytes);
     let mut out = Vec::with_capacity(25);
     out.extend_from_slice(&version_id.to_le_bytes());
     out.extend_from_slice(&hash.to_le_bytes());
@@ -117,10 +116,14 @@ fn build_tables_section(levels: &[&[&[u64]]]) -> Vec<u8> {
 fn write_healthy_tree(dir: &Path, version_id: u64, levels: &[&[&[u64]]]) -> Vec<u64> {
     let tables_dir = dir.join("tables");
     fs::create_dir_all(&tables_dir).expect("create tables dir");
-    fs::write(dir.join("current"), build_current(version_id)).expect("write current");
     let tables_bytes = build_tables_section(levels);
     let version_bytes = build_sfa(&[("tables", &tables_bytes)]);
-    fs::write(dir.join(format!("v{version_id}")), version_bytes).expect("write version");
+    fs::write(dir.join(format!("v{version_id}")), &version_bytes).expect("write version");
+    fs::write(
+        dir.join("current"),
+        build_current(version_id, &version_bytes),
+    )
+    .expect("write current");
 
     let mut ids = Vec::new();
     for runs in levels {
@@ -457,7 +460,7 @@ fn current_file_validation_rejects_corruption_and_non_regular_files() {
     for len in [0usize, 24, 26] {
         let tmp = TempDir::new(&format!("cur-len-{len}"));
         let _ = write_healthy_tree(tmp.path(), 1, &[]);
-        let mut cur = build_current(1);
+        let mut cur = fs::read(tmp.path().join("current")).expect("read current");
         cur.resize(len, 0);
         fs::write(tmp.path().join("current"), cur).expect("write current");
         assert_damaged_only_table(
@@ -471,7 +474,7 @@ fn current_file_validation_rejects_corruption_and_non_regular_files() {
     for (tag, off) in [("cur-tail", 24usize), ("cur-sum", 8), ("cur-ver", 0)] {
         let tmp = TempDir::new(tag);
         let _ = write_healthy_tree(tmp.path(), 1, &[]);
-        let mut cur = build_current(1);
+        let mut cur = fs::read(tmp.path().join("current")).expect("read current");
         cur[off] ^= 0x01;
         fs::write(tmp.path().join("current"), cur).expect("write current");
         assert_damaged_only_table(
@@ -581,7 +584,13 @@ fn version_file_and_tables_section_validation() {
 
     let tmp_notbl = TempDir::new("ver-no-tables");
     let _ = write_healthy_tree(tmp_notbl.path(), 2, &[]);
-    fs::write(tmp_notbl.path().join("v2"), build_sfa(&[("other", b"x")])).expect("write v2");
+    let no_tbl_v2 = build_sfa(&[("other", b"x")]);
+    fs::write(tmp_notbl.path().join("v2"), &no_tbl_v2).expect("write v2");
+    fs::write(
+        tmp_notbl.path().join("current"),
+        build_current(2, &no_tbl_v2),
+    )
+    .expect("write current");
     assert_damaged_only_table(
         check_and_clean_tree_dir(tmp_notbl.path(), "row"),
         "row",
@@ -609,7 +618,9 @@ fn version_file_and_tables_section_validation() {
     ] {
         let tmp = TempDir::new(&format!("tbl-{tag}"));
         let _ = write_healthy_tree(tmp.path(), 2, &[&[&[1u64]]]);
-        fs::write(tmp.path().join("v2"), build_sfa(&[("tables", payload)])).expect("write bad v2");
+        let bad_v2 = build_sfa(&[("tables", payload)]);
+        fs::write(tmp.path().join("v2"), &bad_v2).expect("write bad v2");
+        fs::write(tmp.path().join("current"), build_current(2, &bad_v2)).expect("write current");
         assert_damaged_only_table(
             check_and_clean_tree_dir(tmp.path(), "row"),
             "row",
@@ -781,13 +792,15 @@ fn symlinks_subdirs_foreign_files_and_non_utf8_rejected_in_both_dirs() {
         } else {
             tmp_utf8.path().to_path_buf()
         };
+        // APFS rejects invalid UTF-8 filenames; ext4/tmpfs allow creating them to test lsm_check.
         let bad_name = OsStr::from_bytes(b"\xff.tmp");
-        fs::write(td.join(bad_name), b"x").expect("write non-utf8");
-        assert_damaged_only_table(
-            check_and_clean_tree_dir(tmp_utf8.path(), "row"),
-            "row",
-            &[&tmp_utf8.path().to_string_lossy()],
-        );
+        if fs::write(td.join(bad_name), b"x").is_ok() {
+            assert_damaged_only_table(
+                check_and_clean_tree_dir(tmp_utf8.path(), "row"),
+                "row",
+                &[&tmp_utf8.path().to_string_lossy()],
+            );
+        }
     }
 }
 
