@@ -321,7 +321,7 @@ fn parse_rfc3339_year(bytes: &[u8]) -> Result<(i64, &[u8]), SchemaError> {
     } else {
         year_abs
     };
-    if !(-290_309..=294_248).contains(&year) {
+    if !(-290_308..=294_247).contains(&year) {
         return Err(SchemaError::Overflow);
     }
     Ok((year, after_year))

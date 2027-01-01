@@ -126,7 +126,7 @@ impl<T> Id<T> {
     /// random value in `0..=2047` drawn separately from the payload random bytes. Otherwise the
     /// packed value increments by 1 so sequential identifiers strictly increase even beyond 4,096
     /// identifiers per millisecond and never move backward. Random bytes come from a thread-local
-    /// 512-byte `/dev/urandom` pool (refilled once per 64 identifiers per thread) mixed by XOR
+    /// 512-byte `/dev/urandom` pool (refilled once per 32 identifiers per thread) mixed by XOR
     /// with `SplitMix64` output seeded from Unix nanoseconds, process ID, a process-wide pool ID,
     /// and a per-thread refill counter.
     #[must_use]
