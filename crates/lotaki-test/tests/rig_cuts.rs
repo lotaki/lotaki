@@ -6062,6 +6062,81 @@ fn mutant_killers_record() {
         )
         .is_ok()
     );
+    // Extending WriteAllAt below synced.len() (prev_len=4, end=6 < synced=10) still has touches_len=true.
+    let ext_below_synced = RecordedTrace {
+        ops: vec![
+            DiskOp::CreateDirAll {
+                path: root.to_path_buf(),
+            },
+            DiskOp::OpenFile {
+                path: root.join("w2"),
+                mode: OpenMode::CreateNew,
+                handle: 1,
+                inode: 1,
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("w2"),
+                offset: 0,
+                bytes: vec![b'A'; 10],
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("w2"),
+            },
+            DiskOp::SyncDir {
+                path: PathBuf::from("."),
+            },
+            DiskOp::SyncDir {
+                path: root.to_path_buf(),
+            },
+            DiskOp::SetLen {
+                handle: 1,
+                inode: 1,
+                path: root.join("w2"),
+                len: 4,
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("w2"),
+                offset: 0,
+                bytes: b"BBBBBB".to_vec(),
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("w2"),
+            },
+        ],
+        poison_events: vec![(
+            8,
+            PoisonMark::FileRange {
+                inode: 1,
+                from_offset: 0,
+                len: 0,
+                poisons_len: true,
+            },
+        )],
+    };
+    assert!(
+        RecordingDisk::materialize_cut(
+            &ext_below_synced,
+            root,
+            &CutSpec {
+                cut_index: 8,
+                order: DiskOrder::OrderedWrites,
+                tear: TearGranularity::WholeOp,
+                surviving_unflushed: vec![6, 7],
+                tear_len: None,
+                seed: 1,
+            },
+            &tmp.path().join("m16_below_synced"),
+        )
+        .is_ok()
+    );
 
     // 17. record.rs:1431 (SetLen extending vs no-op same length).
     let setlen_trace = |new_len: u64, plen: u64| RecordedTrace {
