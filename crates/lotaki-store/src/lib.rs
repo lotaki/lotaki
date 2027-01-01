@@ -3,9 +3,11 @@
 mod check;
 mod disk;
 mod error;
+pub mod key;
 mod lane;
 pub mod log;
 mod memory;
+mod nfc_tables;
 mod standin;
 mod store;
 pub mod xxh3;
