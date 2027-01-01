@@ -1,0 +1,2934 @@
+//! Integration tests for piece 1.4a: `RecordingDisk`, power-cut rig, and failed-flush sweeper.
+
+use lotaki_store::{
+    Change, Disk, DiskFile, Expect, Kind, Lane, LaneOptions, Log, Lsn, Memory, OpenMode, Reader,
+    Save, Store, StoreError, Table, Transaction, Value, View,
+};
+use lotaki_test::rig::{
+    CutSpec, DiskOp, DiskOrder, ExpectedFaultBehavior, ExpectedState, FaultKind, FaultSite,
+    KernelWriteModel, MaterializeState, OpenOutcome, PoisonMark, PowerCutConfig, RecordedTrace,
+    RecordingDisk, RigError, TearGranularity, UnflushedRange, WorkloadOutcome, run_power_cuts,
+    sweep_failed_flushes,
+};
+use lotaki_test::store::{Simple, records};
+use std::error::Error;
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const TEST_DB_ID: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+const TEST_LANE_ID: u32 = 1;
+const TENANT: u64 = 7;
+
+const DATA_TABLES: [Table; 11] = [
+    Table::Meta,
+    Table::Row,
+    Table::Unique,
+    Table::Index,
+    Table::Link,
+    Table::Plugin,
+    Table::Block,
+    Table::Past,
+    Table::PastOrder,
+    Table::Brought,
+    Table::Once,
+];
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(label: &str) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or(Duration::ZERO)
+            .as_nanos();
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "lotaki_rig_cuts_{label}_{}_{stamp}_{seq}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path).expect("create temp dir");
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn find_file_named(root: &Path, name: &str) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(root).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            if let Some(found) = find_file_named(&p, name) {
+                return Some(found);
+            }
+        } else if p.file_name().and_then(|n| n.to_str()) == Some(name) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn coerce_disk(disk: Arc<RecordingDisk>) -> Arc<dyn Disk> {
+    disk
+}
+
+fn as_dyn_disk(disk: &Arc<RecordingDisk>) -> Arc<dyn Disk> {
+    coerce_disk(Arc::clone(disk))
+}
+
+fn simple_reader() -> Arc<dyn Reader> {
+    Arc::new(Simple)
+}
+
+fn lane_opts(reach_interval: Duration) -> LaneOptions {
+    LaneOptions {
+        db_id: TEST_DB_ID,
+        lane_id: TEST_LANE_ID,
+        max_segment_bytes: 64 * 1024 * 1024,
+        max_group_bytes: 64 * 1024 * 1024,
+        reach_interval,
+        spare_bytes: 0,
+    }
+}
+
+fn val(lsn: u64, bytes: &[u8]) -> Value {
+    Value {
+        kind: Kind::Ordinary,
+        lsn: Lsn(lsn),
+        older: None,
+        contents: bytes.to_vec(),
+    }
+}
+
+fn put_tx(lsn: u64, key: &[u8], contents: &[u8]) -> Transaction {
+    let changes = vec![Change::Put {
+        table: Table::Row,
+        key: key.to_vec(),
+        expect: Expect::Any,
+        value: val(lsn, contents),
+    }];
+    Transaction {
+        lsn: Lsn(lsn),
+        tenants: vec![TENANT],
+        records: records(&[TENANT], &changes),
+        changes,
+    }
+}
+
+fn drop_tx(lsn: u64, from: &[u8], to: &[u8]) -> Transaction {
+    let changes = vec![Change::DropRange {
+        table: Table::Row,
+        from: from.to_vec(),
+        to: to.to_vec(),
+    }];
+    Transaction {
+        lsn: Lsn(lsn),
+        tenants: vec![TENANT],
+        records: records(&[TENANT], &changes),
+        changes,
+    }
+}
+
+fn assert_report_sums(r: &lotaki_test::rig::PowerCutReport) {
+    assert_eq!(
+        r.states_tested,
+        r.clean + r.silent_losses + r.refused_healthy + r.panics,
+        "report counters must sum to states_tested: {r:?}"
+    );
+}
+
+fn expected_empty() -> ExpectedState {
+    ExpectedState {
+        must_have_lsn: Lsn(0),
+        max_seen_lsn: Lsn(0),
+        rows_by_lsn: vec![(Lsn(0), vec![])],
+    }
+}
+
+fn expected_single_row(lsn: u64, key: &[u8], contents: &[u8]) -> ExpectedState {
+    ExpectedState {
+        must_have_lsn: Lsn(lsn),
+        max_seen_lsn: Lsn(lsn),
+        rows_by_lsn: vec![(
+            Lsn(lsn),
+            vec![(Table::Row, key.to_vec(), val(lsn, contents))],
+        )],
+    }
+}
+
+fn collect_rows(store: &dyn Store) -> Result<Vec<(Table, Vec<u8>, Value)>, StoreError> {
+    let view = store.view()?;
+    let mut rows = Vec::new();
+    for table in DATA_TABLES {
+        view.scan(table, &[], None, false, &mut |k, v| {
+            rows.push((table, k.to_vec(), v.clone()));
+            ControlFlow::Continue(())
+        })?;
+    }
+    Ok(rows)
+}
+
+fn check_store_matches_expected(store: Arc<dyn Store>, expected: &ExpectedState) -> OpenOutcome {
+    let lsn = store.newest();
+    if lsn < expected.must_have_lsn || lsn > expected.max_seen_lsn {
+        return OpenOutcome::SilentLoss(format!(
+            "recovered LSN {lsn:?} outside {:?}..={:?}",
+            expected.must_have_lsn, expected.max_seen_lsn
+        ));
+    }
+    let rows = match collect_rows(&*store) {
+        Ok(r) => r,
+        Err(e) => return OpenOutcome::Refused(e),
+    };
+    match expected.rows_by_lsn.iter().find(|(e, _)| *e == lsn) {
+        Some((_, want)) if *want == rows => OpenOutcome::Opened {
+            store,
+            recovered_lsn: lsn,
+        },
+        Some((_, want)) => OpenOutcome::SilentLoss(format!(
+            "row mismatch at {lsn:?}: got {rows:?}, want {want:?}"
+        )),
+        None => OpenOutcome::SilentLoss(format!("unexpected LSN {lsn:?} not in rows_by_lsn")),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Minimal configurable store for rig self-tests
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent failure toggles for MiniStore self-tests"
+)]
+struct MiniOpts {
+    sync_data_on_disk: bool,
+    sync_dir_on_create: bool,
+    stop_on_flush_fail: bool,
+    sync_on_follow_up: bool,
+    trimmed_oldest: Option<Lsn>,
+}
+
+impl Default for MiniOpts {
+    fn default() -> Self {
+        Self {
+            sync_data_on_disk: true,
+            sync_dir_on_create: true,
+            stop_on_flush_fail: true,
+            sync_on_follow_up: true,
+            trimmed_oldest: None,
+        }
+    }
+}
+
+struct MiniInner {
+    lsn: u64,
+    stopped: Option<String>,
+    file: Arc<dyn DiskFile>,
+    root: PathBuf,
+    is_follow_up: bool,
+}
+
+struct MiniStore {
+    disk: Arc<RecordingDisk>,
+    opts: MiniOpts,
+    inner: Mutex<MiniInner>,
+}
+
+struct MiniView {
+    lsn: Lsn,
+}
+
+impl View for MiniView {
+    fn lsn(&self) -> Lsn {
+        self.lsn
+    }
+
+    fn get(&self, table: Table, key: &[u8]) -> Result<Option<Value>, StoreError> {
+        if table == Table::Row && key == b"k" && self.lsn.0 > 0 {
+            return Ok(Some(val(self.lsn.0, &self.lsn.0.to_le_bytes())));
+        }
+        Ok(None)
+    }
+
+    fn scan(
+        &self,
+        table: Table,
+        _from: &[u8],
+        _to: Option<&[u8]>,
+        _backwards: bool,
+        each: &mut dyn FnMut(&[u8], &Value) -> ControlFlow<()>,
+    ) -> Result<(), StoreError> {
+        if table == Table::Row && self.lsn.0 > 0 {
+            let v = val(self.lsn.0, &self.lsn.0.to_le_bytes());
+            let _ = each(b"k", &v);
+        }
+        Ok(())
+    }
+}
+
+impl MiniStore {
+    fn create(
+        disk: Arc<RecordingDisk>,
+        root: &Path,
+        opts: MiniOpts,
+    ) -> Result<Arc<Self>, StoreError> {
+        let tmp = root.with_file_name(format!(
+            "{}.new",
+            root.file_name().and_then(|n| n.to_str()).unwrap_or("lane")
+        ));
+        disk.create_dir_all(&tmp)?;
+        let f = disk.open_file(&tmp.join("data.log"), OpenMode::CreateNew)?;
+        f.write_all_at(0, &0u64.to_le_bytes())?;
+        f.sync_data()?;
+        drop(f);
+        disk.sync_dir(&tmp)?;
+        disk.rename(&tmp, root)?;
+        if opts.sync_dir_on_create {
+            let parent = match root.parent() {
+                Some(p) if !p.as_os_str().is_empty() => p,
+                _ => Path::new("."),
+            };
+            disk.sync_dir(parent)?;
+        }
+        let file = disk.open_file(&root.join("data.log"), OpenMode::ReadWrite)?;
+        Ok(Arc::new(Self {
+            disk,
+            opts,
+            inner: Mutex::new(MiniInner {
+                lsn: 0,
+                stopped: None,
+                file,
+                root: root.to_path_buf(),
+                is_follow_up: false,
+            }),
+        }))
+    }
+
+    fn open(
+        disk: Arc<RecordingDisk>,
+        root: &Path,
+        opts: MiniOpts,
+    ) -> Result<Arc<Self>, StoreError> {
+        let file = disk.open_file(&root.join("data.log"), OpenMode::ReadWrite)?;
+        let mut buf = [0u8; 8];
+        file.read_exact_at(0, &mut buf)?;
+        let lsn = u64::from_le_bytes(buf);
+        Ok(Arc::new(Self {
+            disk,
+            opts,
+            inner: Mutex::new(MiniInner {
+                lsn,
+                stopped: None,
+                file,
+                root: root.to_path_buf(),
+                is_follow_up: true,
+            }),
+        }))
+    }
+}
+
+impl Store for MiniStore {
+    fn write(&self, group: &[Transaction], save: Save) -> Result<(), StoreError> {
+        let mut st = self.inner.lock().expect("lock mini");
+        if let Some(msg) = &st.stopped {
+            return Err(StoreError::Stopped(msg.clone()));
+        }
+        let Some(last) = group.last() else {
+            return Ok(());
+        };
+        let bytes = last.lsn.0.to_le_bytes();
+        if let Err(e) = st.file.write_all_at(0, &bytes) {
+            if self.opts.stop_on_flush_fail {
+                st.stopped = Some(e.to_string());
+            }
+            return Err(StoreError::MaybeSaved(e.to_string()));
+        }
+        let should_sync = match save {
+            Save::Disk if st.is_follow_up => self.opts.sync_on_follow_up,
+            Save::Disk => self.opts.sync_data_on_disk,
+            Save::Soon => false,
+        };
+        if should_sync && let Err(e) = st.file.sync_data() {
+            if self.opts.stop_on_flush_fail {
+                st.stopped = Some(e.to_string());
+            }
+            return Err(StoreError::MaybeSaved(e.to_string()));
+        }
+        st.lsn = last.lsn.0;
+        let _ = (&self.disk, &st.root);
+        Ok(())
+    }
+
+    fn view(&self) -> Result<Arc<dyn View>, StoreError> {
+        let st = self.inner.lock().expect("lock mini");
+        Ok(Arc::new(MiniView { lsn: Lsn(st.lsn) }))
+    }
+
+    fn log(&self, after: Lsn) -> Result<Log, StoreError> {
+        if let Some(oldest) = self.opts.trimmed_oldest
+            && after.0.saturating_add(1) < oldest.0
+        {
+            return Err(StoreError::Trimmed { oldest });
+        }
+        Ok(Box::new(std::iter::empty()))
+    }
+
+    fn log_of(&self, _tenant: u64, after: Lsn) -> Result<Log, StoreError> {
+        if let Some(oldest) = self.opts.trimmed_oldest
+            && after.0.saturating_add(1) < oldest.0
+        {
+            return Err(StoreError::Trimmed { oldest });
+        }
+        Ok(Box::new(std::iter::empty()))
+    }
+
+    fn flush(&self) -> Result<Lsn, StoreError> {
+        let mut st = self.inner.lock().expect("lock mini");
+        if let Some(msg) = &st.stopped {
+            return Err(StoreError::Stopped(msg.clone()));
+        }
+        if let Err(e) = st.file.sync_data() {
+            if self.opts.stop_on_flush_fail {
+                st.stopped = Some(e.to_string());
+            }
+            return Err(StoreError::MaybeSaved(e.to_string()));
+        }
+        Ok(Lsn(st.lsn))
+    }
+
+    fn newest(&self) -> Lsn {
+        Lsn(self.inner.lock().expect("lock mini").lsn)
+    }
+
+    fn flushed(&self) -> Lsn {
+        Lsn(self.inner.lock().expect("lock mini").lsn)
+    }
+
+    fn next(&self) -> Lsn {
+        Lsn(self.inner.lock().expect("lock mini").lsn + 1)
+    }
+
+    fn skip_to(&self, _next: Lsn) -> Result<(), StoreError> {
+        let st = self.inner.lock().expect("lock mini");
+        if let Some(msg) = &st.stopped {
+            return Err(StoreError::Stopped(msg.clone()));
+        }
+        Ok(())
+    }
+
+    fn trim(&self, _before: Lsn) -> Result<Lsn, StoreError> {
+        let st = self.inner.lock().expect("lock mini");
+        if let Some(msg) = &st.stopped {
+            return Err(StoreError::Stopped(msg.clone()));
+        }
+        Ok(Lsn(1))
+    }
+}
+
+fn mini_expected(max_lsn: u64, must_lsn: u64) -> ExpectedState {
+    let rows_by_lsn = (0..=max_lsn)
+        .map(|n| {
+            let rows = if n == 0 {
+                vec![]
+            } else {
+                vec![(Table::Row, b"k".to_vec(), val(n, &n.to_le_bytes()))]
+            };
+            (Lsn(n), rows)
+        })
+        .collect();
+    ExpectedState {
+        must_have_lsn: Lsn(must_lsn),
+        max_seen_lsn: Lsn(max_lsn),
+        rows_by_lsn,
+    }
+}
+
+fn mini_follow_up(store: &dyn Store, cur: &ExpectedState) -> Result<ExpectedState, StoreError> {
+    let next = store.next();
+    store.write(&[put_tx(next.0, b"k", &next.0.to_le_bytes())], Save::Disk)?;
+    let mut rows_by_lsn = cur.rows_by_lsn.clone();
+    rows_by_lsn.push((
+        next,
+        vec![(
+            Table::Row,
+            b"k".to_vec(),
+            val(next.0, &next.0.to_le_bytes()),
+        )],
+    ));
+    Ok(ExpectedState {
+        must_have_lsn: next,
+        max_seen_lsn: next,
+        rows_by_lsn,
+    })
+}
+
+fn open_mini_and_check(
+    dir: &Path,
+    disk: Arc<RecordingDisk>,
+    expected: &ExpectedState,
+    opts: MiniOpts,
+) -> OpenOutcome {
+    if !disk.exists(dir).unwrap_or(false) {
+        return OpenOutcome::Refused(StoreError::Io("lane path does not exist".to_owned()));
+    }
+    match MiniStore::open(disk, dir, opts) {
+        Ok(s) => check_store_matches_expected(s, expected),
+        Err(e) => OpenOutcome::Refused(e),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Redaction and RigError
+// ---------------------------------------------------------------------------
+
+#[test]
+fn disk_op_and_recording_disk_redact_random_seed() {
+    let secret: u64 = 0x1234_5678_9ABC_DEF0;
+    let op_a = DiskOp::RandomSeed { value: secret };
+    let op_b = DiskOp::RandomSeed { value: secret ^ 1 };
+    assert_ne!(op_a, op_b);
+    assert_eq!(op_a, DiskOp::RandomSeed { value: secret });
+
+    let dbg = format!("{op_a:?}");
+    assert!(dbg.contains("<hidden>"), "expected <hidden> in {dbg}");
+    assert!(
+        !dbg.contains(&secret.to_string()),
+        "decimal seed leaked: {dbg}"
+    );
+    assert!(
+        !dbg.contains(&format!("{secret:x}")),
+        "lower hex leaked: {dbg}"
+    );
+    assert!(
+        !dbg.contains(&format!("{secret:X}")),
+        "upper hex leaked: {dbg}"
+    );
+
+    let disk = RecordingDisk::new(42);
+    let seed = disk.random_seed().expect("random_seed");
+    let disk_dbg = format!("{disk:?}");
+    assert!(
+        disk_dbg.contains("<hidden>"),
+        "expected <hidden> in {disk_dbg}"
+    );
+    assert!(
+        !disk_dbg.contains(&seed.to_string()),
+        "disk debug leaked decimal seed: {disk_dbg}"
+    );
+    assert!(
+        !disk_dbg.contains(&format!("{seed:x}")),
+        "disk debug leaked lower hex seed: {disk_dbg}"
+    );
+    assert!(
+        !disk_dbg.contains(&format!("{seed:X}")),
+        "disk debug leaked upper hex seed: {disk_dbg}"
+    );
+}
+
+#[test]
+fn rig_error_display_and_source() {
+    let io_err = RigError::Io("disk full".to_owned());
+    let store_err = RigError::Store(StoreError::TooHigh);
+    let cfg_err = RigError::InvalidConfig("bad stride".to_owned());
+
+    assert!(io_err.to_string().contains("disk full"));
+    assert_ne!(store_err.to_string(), "");
+    assert!(cfg_err.to_string().contains("bad stride"));
+
+    assert!(io_err.source().is_none());
+    assert!(cfg_err.source().is_none());
+    assert_eq!(
+        store_err.source().map(ToString::to_string),
+        Some(StoreError::TooHigh.to_string())
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 2. RecordingDisk Unix semantics, locks, normalization, clones, materialize_to
+// ---------------------------------------------------------------------------
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers path normalization, OpenMode matrix, unlinked handles, and seed determinism"
+)]
+fn recording_disk_normalization_open_modes_and_unix_semantics() {
+    let disk = RecordingDisk::new(777);
+    disk.create_dir_all(Path::new("./lane/./sub"))
+        .expect("create_dir_all");
+    disk.sync_dir(Path::new("")).expect("sync empty dir as .");
+    assert_eq!(disk.exists(Path::new("lane/sub")), Ok(true));
+    assert_eq!(disk.exists(Path::new("./lane/./sub")), Ok(true));
+
+    let mut entries = disk.read_dir(Path::new("./lane")).expect("read_dir");
+    entries.sort();
+    assert_eq!(entries, vec!["sub".to_owned()]);
+
+    let ops = disk.ops();
+    assert!(ops.contains(&DiskOp::CreateDirAll {
+        path: PathBuf::from("lane/sub")
+    }));
+    assert!(ops.contains(&DiskOp::SyncDir {
+        path: PathBuf::from(".")
+    }));
+
+    // OpenMode behaviors on missing and existing files.
+    let target = Path::new("./lane/./file.bin");
+    assert!(disk.open_file(target, OpenMode::Read).is_err());
+    assert!(disk.open_file(target, OpenMode::ReadWrite).is_err());
+
+    let f1 = disk
+        .open_file(target, OpenMode::CreateNew)
+        .expect("CreateNew");
+    assert!(disk.open_file(target, OpenMode::CreateNew).is_err());
+    f1.write_all_at(0, b"hello world").expect("write");
+    assert_eq!(f1.file_len(), Ok(11));
+
+    let f_ro = disk.open_file(target, OpenMode::Read).expect("Read");
+    let mut buf = [0u8; 5];
+    f_ro.read_exact_at(6, &mut buf).expect("read");
+    assert_eq!(&buf, b"world");
+    assert!(f_ro.write_all_at(0, b"nope").is_err());
+
+    let f_oc = disk
+        .open_file(target, OpenMode::OpenOrCreate)
+        .expect("OpenOrCreate existing");
+    assert_eq!(f_oc.file_len(), Ok(11));
+
+    let inode_before = disk
+        .ops()
+        .iter()
+        .find_map(|op| match op {
+            DiskOp::OpenFile { path, inode, .. } if path == Path::new("lane/file.bin") => {
+                Some(*inode)
+            }
+            _ => None,
+        })
+        .expect("open inode");
+
+    let f_trunc = disk
+        .open_file(target, OpenMode::CreateTruncate)
+        .expect("CreateTruncate existing");
+    assert_eq!(f_trunc.file_len(), Ok(0));
+    let inode_trunc = disk
+        .ops()
+        .iter()
+        .rev()
+        .find_map(|op| match op {
+            DiskOp::OpenFile {
+                mode: OpenMode::CreateTruncate,
+                inode,
+                ..
+            } => Some(*inode),
+            _ => None,
+        })
+        .expect("trunc inode");
+    assert_eq!(
+        inode_before, inode_trunc,
+        "CreateTruncate keeps inode in place"
+    );
+
+    // Unlinked open handle stays usable after remove_file.
+    f_trunc
+        .write_all_at(0, b"abcdef")
+        .expect("write before unlink");
+    disk.remove_file(target).expect("remove_file");
+    assert_eq!(disk.exists(target), Ok(false));
+    let mut after_unlink = [0u8; 6];
+    f_trunc
+        .read_exact_at(0, &mut after_unlink)
+        .expect("read unlinked");
+    assert_eq!(&after_unlink, b"abcdef");
+    f_trunc.write_all_at(6, b"gh").expect("write unlinked");
+    f_trunc.set_len(4).expect("set_len unlinked");
+    f_trunc.sync_data().expect("sync_data unlinked");
+    f_trunc.sync_all().expect("sync_all unlinked");
+    assert_eq!(f_trunc.file_len(), Ok(4));
+
+    // Unlinked open handle stays usable after overwriting rename.
+    let a = Path::new("lane/a");
+    let b = Path::new("lane/b");
+    let fa = disk.open_file(a, OpenMode::CreateNew).expect("open a");
+    fa.write_all_at(0, b"old-a").expect("write a");
+    let fb = disk.open_file(b, OpenMode::CreateNew).expect("open b");
+    fb.write_all_at(0, b"new-b").expect("write b");
+    disk.rename(b, a).expect("overwrite rename");
+    let mut old_buf = [0u8; 5];
+    fa.read_exact_at(0, &mut old_buf).expect("read replaced a");
+    assert_eq!(&old_buf, b"old-a");
+    fa.write_all_at(0, b"ALT-A").expect("write replaced a");
+    fa.set_len(3).expect("truncate replaced a");
+    fa.sync_all().expect("sync replaced a");
+    assert_eq!(fa.file_len(), Ok(3));
+
+    disk.remove_dir_all(Path::new("lane/sub"))
+        .expect("remove_dir_all");
+    assert_eq!(disk.exists(Path::new("lane/sub")), Ok(false));
+
+    // Determinism across identical seeds.
+    let d1 = RecordingDisk::new(9001);
+    let d2 = RecordingDisk::new(9001);
+    assert_eq!(d1.random_seed(), d2.random_seed());
+    assert_eq!(d1.random_seed(), d2.random_seed());
+}
+
+#[test]
+fn recording_disk_locks_and_isolated_clones() {
+    let disk = RecordingDisk::new(10);
+    disk.create_dir_all(Path::new("lane")).expect("mkdir");
+    let p = Path::new("lane/lock");
+    let h1 = disk.open_file(p, OpenMode::CreateNew).expect("open h1");
+    let h2 = disk.open_file(p, OpenMode::ReadWrite).expect("open h2");
+
+    h1.try_lock_exclusive().expect("lock h1");
+    assert!(
+        h2.try_lock_exclusive().is_err(),
+        "second handle must fail lock"
+    );
+
+    let cloned = disk.fresh_clone();
+    let faulted = disk.with_fault(FaultKind::SyncData, 0, KernelWriteModel::DropUnwritten);
+    let c_h = cloned
+        .open_file(p, OpenMode::ReadWrite)
+        .expect("cloned open");
+    c_h.try_lock_exclusive()
+        .expect("fresh_clone must clear locks");
+    let f_h = faulted
+        .open_file(p, OpenMode::ReadWrite)
+        .expect("faulted open");
+    f_h.try_lock_exclusive()
+        .expect("with_fault must clear locks");
+
+    // Mutating clones does not affect original.
+    c_h.write_all_at(0, b"clone").expect("write clone");
+    assert_eq!(h1.file_len(), Ok(0));
+    let orig_ops = disk.ops().len();
+    assert!(cloned.ops().len() > orig_ops);
+
+    // Dropping h1 releases lock on original inode.
+    drop(h1);
+    h2.try_lock_exclusive().expect("re-lock after drop");
+}
+
+#[test]
+fn recording_disk_unflushed_ranges_and_materialize_to() {
+    let disk = RecordingDisk::new(55);
+    disk.create_dir_all(Path::new("lane/sub")).expect("mkdir");
+    disk.sync_dir(Path::new(".")).expect("sync .");
+    disk.sync_dir(Path::new("lane")).expect("sync lane");
+    disk.sync_dir(Path::new("lane/sub")).expect("sync sub");
+
+    // a.bin: matches synced prefix 0..4, extends strictly past 4 -> included.
+    let fa = disk
+        .open_file(Path::new("lane/a.bin"), OpenMode::CreateNew)
+        .unwrap();
+    fa.write_all_at(0, b"1234").unwrap();
+    fa.sync_data().unwrap();
+    fa.write_all_at(4, b"56").unwrap();
+
+    // b.bin: completely synced -> omitted.
+    let fb = disk
+        .open_file(Path::new("lane/b.bin"), OpenMode::CreateNew)
+        .unwrap();
+    fb.write_all_at(0, b"1234").unwrap();
+    fb.sync_data().unwrap();
+
+    // c.bin: prefix 0..4 differs from synced -> omitted.
+    let fc = disk
+        .open_file(Path::new("lane/c.bin"), OpenMode::CreateNew)
+        .unwrap();
+    fc.write_all_at(0, b"1234").unwrap();
+    fc.sync_data().unwrap();
+    fc.write_all_at(0, b"993456").unwrap();
+
+    // sub/d.bin: synced len 0, unsynced len 2 -> included at offset 0.
+    let fd = disk
+        .open_file(Path::new("lane/sub/d.bin"), OpenMode::CreateNew)
+        .unwrap();
+    fd.write_all_at(0, b"xy").unwrap();
+
+    // Outside root: omitted.
+    disk.create_dir_all(Path::new("other")).unwrap();
+    let fe = disk
+        .open_file(Path::new("other/e.bin"), OpenMode::CreateNew)
+        .unwrap();
+    fe.write_all_at(0, b"zz").unwrap();
+    disk.sync_dir(Path::new("lane")).unwrap();
+    disk.sync_dir(Path::new("lane/sub")).unwrap();
+
+    let mut ranges = disk.unflushed_ranges(Path::new("./lane")).expect("ranges");
+    ranges.sort_by(|x, y| x.path.cmp(&y.path));
+    assert_eq!(
+        ranges,
+        vec![
+            UnflushedRange {
+                path: PathBuf::from("a.bin"),
+                from_offset: 4,
+            },
+            UnflushedRange {
+                path: PathBuf::from("sub/d.bin"),
+                from_offset: 0,
+            },
+        ]
+    );
+
+    let tmp = TempDir::new("mat");
+    let synced_dir = tmp.path().join("synced");
+    let synced_bytes = disk
+        .materialize_to(&synced_dir, MaterializeState::SyncedOnly)
+        .expect("materialize synced");
+    assert_eq!(synced_bytes, 12, "4 + 4 + 4 synced bytes");
+    assert_eq!(
+        std::fs::read(synced_dir.join("lane/a.bin")).unwrap(),
+        b"1234"
+    );
+    assert_eq!(
+        std::fs::read(synced_dir.join("lane/b.bin")).unwrap(),
+        b"1234"
+    );
+    assert_eq!(
+        std::fs::read(synced_dir.join("lane/c.bin")).unwrap(),
+        b"1234"
+    );
+    assert_eq!(
+        std::fs::read(synced_dir.join("lane/sub/d.bin")).unwrap(),
+        b""
+    );
+
+    let empty_dir = tmp.path().join("empty_target");
+    std::fs::create_dir_all(&empty_dir).unwrap();
+    let all_bytes = disk
+        .materialize_to(&empty_dir, MaterializeState::IncludeUnsynced)
+        .expect("materialize unsynced into empty dir");
+    assert_eq!(all_bytes, 20, "6 + 4 + 6 + 2 + 2 bytes");
+    assert_eq!(
+        std::fs::read(empty_dir.join("lane/a.bin")).unwrap(),
+        b"123456"
+    );
+    assert_eq!(
+        std::fs::read(empty_dir.join("lane/c.bin")).unwrap(),
+        b"993456"
+    );
+    assert_eq!(
+        std::fs::read(empty_dir.join("lane/sub/d.bin")).unwrap(),
+        b"xy"
+    );
+
+    let existing_file = tmp.path().join("file_target");
+    std::fs::write(&existing_file, b"x").unwrap();
+    assert!(matches!(
+        disk.materialize_to(&existing_file, MaterializeState::SyncedOnly),
+        Err(RigError::InvalidConfig(_))
+    ));
+    assert!(matches!(
+        disk.materialize_to(&empty_dir, MaterializeState::SyncedOnly),
+        Err(RigError::InvalidConfig(_))
+    ));
+}
+
+// ---------------------------------------------------------------------------
+// 3 & 4. Self-tests 1 & 2: skipped sync_data and skipped sync_dir
+// ---------------------------------------------------------------------------
+
+#[test]
+fn self_test_power_cuts_catches_skipped_sync_data() {
+    let disk = Arc::new(RecordingDisk::new(1));
+    let root = Path::new("lane");
+    let opts = MiniOpts {
+        sync_data_on_disk: false,
+        ..MiniOpts::default()
+    };
+    let s = MiniStore::create(Arc::clone(&disk), root, opts).expect("create");
+    s.write(&[put_tx(1, b"k", &1u64.to_le_bytes())], Save::Disk)
+        .expect("write");
+    drop(s);
+
+    let cfg = PowerCutConfig {
+        seed: 7,
+        order: DiskOrder::StrictFlushedOnly,
+        tear: TearGranularity::WholeOp,
+        stride: 1,
+        random_subsets: 4,
+        second_cut: false,
+    };
+    let exp = mini_expected(1, 1);
+    let report = run_power_cuts(
+        &disk.trace(),
+        root,
+        &exp,
+        cfg,
+        &|dir, d, e| open_mini_and_check(dir, d, e, opts),
+        &mini_follow_up,
+    )
+    .expect("run_power_cuts");
+    assert_report_sums(&report);
+    assert!(
+        report.silent_losses > 0,
+        "expected silent loss when sync_data is skipped: {report:?}"
+    );
+    assert!(report.first_failure.is_some());
+}
+
+#[test]
+fn self_test_power_cuts_catches_skipped_sync_dir() {
+    let disk = Arc::new(RecordingDisk::new(2));
+    let root = Path::new("lane");
+    let opts = MiniOpts {
+        sync_dir_on_create: false,
+        ..MiniOpts::default()
+    };
+    let s = MiniStore::create(Arc::clone(&disk), root, opts).expect("create");
+    s.write(&[put_tx(1, b"k", &1u64.to_le_bytes())], Save::Disk)
+        .expect("write");
+    drop(s);
+
+    let cfg = PowerCutConfig {
+        seed: 8,
+        order: DiskOrder::StrictFlushedOnly,
+        tear: TearGranularity::WholeOp,
+        stride: 1,
+        random_subsets: 4,
+        second_cut: false,
+    };
+    let exp = mini_expected(1, 1);
+    let report = run_power_cuts(
+        &disk.trace(),
+        root,
+        &exp,
+        cfg,
+        &|dir, d, e| open_mini_and_check(dir, d, e, opts),
+        &mini_follow_up,
+    )
+    .expect("run_power_cuts");
+    assert_report_sums(&report);
+    assert!(
+        report.silent_losses > 0 || report.refused_healthy > 0,
+        "expected failure when sync_dir is skipped: {report:?}"
+    );
+    assert!(report.first_failure.is_some());
+}
+
+// ---------------------------------------------------------------------------
+// 5. Self-test 3: CreateTruncate replay
+// ---------------------------------------------------------------------------
+
+#[test]
+fn self_test_create_truncate_replay() {
+    let disk = RecordingDisk::new(3);
+    let root = Path::new("lane");
+    disk.create_dir_all(root).unwrap();
+    let p = root.join("tmp");
+    let f = disk.open_file(&p, OpenMode::CreateNew).unwrap();
+    f.write_all_at(0, b"LONG-EXISTING-CONTENT").unwrap();
+    f.sync_data().unwrap();
+    disk.sync_dir(root).unwrap();
+    drop(f);
+
+    let f2 = disk.open_file(&p, OpenMode::CreateTruncate).unwrap();
+    f2.write_all_at(0, b"SHORT").unwrap();
+    f2.sync_data().unwrap();
+    let trace_trunc = disk.trace();
+
+    let tmp = TempDir::new("trunc");
+    let cut1 = tmp.path().join("cut_trunc");
+    let spec1 = CutSpec {
+        cut_index: trace_trunc.ops.len() - 1,
+        order: DiskOrder::StrictFlushedOnly,
+        tear: TearGranularity::WholeOp,
+        surviving_unflushed: vec![],
+        tear_len: None,
+        seed: 1,
+    };
+    RecordingDisk::materialize_cut(&trace_trunc, root, &spec1, &cut1).expect("cut with trunc");
+    assert_eq!(std::fs::read(cut1.join("tmp")).unwrap(), b"SHORT");
+
+    // Omitting CreateTruncate (using ReadWrite) leaves trailing old bytes.
+    let disk_no = RecordingDisk::new(3);
+    disk_no.create_dir_all(root).unwrap();
+    let g = disk_no.open_file(&p, OpenMode::CreateNew).unwrap();
+    g.write_all_at(0, b"LONG-EXISTING-CONTENT").unwrap();
+    g.sync_data().unwrap();
+    disk_no.sync_dir(root).unwrap();
+    drop(g);
+
+    let g2 = disk_no.open_file(&p, OpenMode::ReadWrite).unwrap();
+    g2.write_all_at(0, b"SHORT").unwrap();
+    g2.sync_data().unwrap();
+    let trace_rw = disk_no.trace();
+
+    let cut2 = tmp.path().join("cut_rw");
+    let spec2 = CutSpec {
+        cut_index: trace_rw.ops.len() - 1,
+        order: DiskOrder::StrictFlushedOnly,
+        tear: TearGranularity::WholeOp,
+        surviving_unflushed: vec![],
+        tear_len: None,
+        seed: 1,
+    };
+    RecordingDisk::materialize_cut(&trace_rw, root, &spec2, &cut2).expect("cut without trunc");
+    assert_eq!(
+        std::fs::read(cut2.join("tmp")).unwrap(),
+        b"SHORTEXISTING-CONTENT"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 6. Self-test 4: Poison semantics + R3-S1 + DropUnwritten all 16 FaultKinds
+// ---------------------------------------------------------------------------
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers SyncData, SyncAll, SyncDir, and partial/empty/overflow WriteAllAt poison rules"
+)]
+fn self_test_poison_keep_unwritten_readable() {
+    // 6a. Failed SyncData emits FileDirty; retry never promotes dirty bytes or len delta.
+    let base = RecordingDisk::new(11);
+    let root = Path::new("lane");
+    base.create_dir_all(root).unwrap();
+    let f = base
+        .open_file(&root.join("d"), OpenMode::CreateNew)
+        .unwrap();
+    f.write_all_at(0, b"BASE").unwrap();
+    f.sync_data().unwrap();
+    base.sync_dir(root).unwrap();
+
+    let fd_sync = base.with_fault(
+        FaultKind::SyncData,
+        0,
+        KernelWriteModel::KeepUnwrittenReadable,
+    );
+    let ff = fd_sync
+        .open_file(&root.join("d"), OpenMode::ReadWrite)
+        .unwrap();
+    ff.write_all_at(4, b"-DIRTY").unwrap();
+    assert!(ff.sync_data().is_err());
+    assert_eq!(fd_sync.fault_fired(), Some((FaultKind::SyncData, 0)));
+    // Unsynced stays readable.
+    let mut rd = [0u8; 10];
+    ff.read_exact_at(0, &mut rd).unwrap();
+    assert_eq!(&rd, b"BASE-DIRTY");
+    // Retry sync_data must NOT promote poisoned bytes/len.
+    ff.sync_data().expect("retry sync_data");
+
+    let tr = fd_sync.trace();
+    assert!(
+        tr.poison_events
+            .iter()
+            .any(|(_, m)| matches!(m, PoisonMark::FileDirty { .. })),
+        "expected FileDirty in {tr:?}"
+    );
+    let tmp = TempDir::new("poison");
+    let mat_sync = tmp.path().join("mat_sync");
+    fd_sync
+        .materialize_to(&mat_sync, MaterializeState::SyncedOnly)
+        .unwrap();
+    assert_eq!(std::fs::read(mat_sync.join("lane/d")).unwrap(), b"BASE");
+    let cut_sync = tmp.path().join("cut_sync");
+    let spec = CutSpec {
+        cut_index: tr.ops.len() - 1,
+        order: DiskOrder::StrictFlushedOnly,
+        tear: TearGranularity::WholeOp,
+        surviving_unflushed: vec![],
+        tear_len: None,
+        seed: 1,
+    };
+    RecordingDisk::materialize_cut(&tr, root, &spec, &cut_sync).unwrap();
+    assert_eq!(std::fs::read(cut_sync.join("d")).unwrap(), b"BASE");
+
+    // 6b. Failed SyncAll also emits FileDirty and blocks promotion.
+    let fd_all = base.with_fault(
+        FaultKind::SyncAll,
+        0,
+        KernelWriteModel::KeepUnwrittenReadable,
+    );
+    let fa = fd_all
+        .open_file(&root.join("d"), OpenMode::ReadWrite)
+        .unwrap();
+    fa.write_all_at(4, b"-ALL").unwrap();
+    assert!(fa.sync_all().is_err());
+    fa.sync_all().expect("retry sync_all");
+    let tr_all = fd_all.trace();
+    assert!(
+        tr_all
+            .poison_events
+            .iter()
+            .any(|(_, m)| matches!(m, PoisonMark::FileDirty { .. }))
+    );
+    let mat_all = tmp.path().join("mat_all");
+    fd_all
+        .materialize_to(&mat_all, MaterializeState::SyncedOnly)
+        .unwrap();
+    assert_eq!(std::fs::read(mat_all.join("lane/d")).unwrap(), b"BASE");
+
+    // 6c. Failed SyncDir emits DirDirty; retry never promotes dirty adds/overwrites/removals.
+    let fd_dir = base.with_fault(
+        FaultKind::SyncDir,
+        0,
+        KernelWriteModel::KeepUnwrittenReadable,
+    );
+    let fadd = fd_dir
+        .open_file(&root.join("added"), OpenMode::CreateNew)
+        .unwrap();
+    fadd.write_all_at(0, b"A").unwrap();
+    fadd.sync_data().unwrap();
+    let fover = fd_dir
+        .open_file(&root.join("tmp2"), OpenMode::CreateNew)
+        .unwrap();
+    fover.write_all_at(0, b"O").unwrap();
+    fover.sync_data().unwrap();
+    fd_dir.rename(&root.join("tmp2"), &root.join("d")).unwrap();
+    assert!(fd_dir.sync_dir(root).is_err());
+    assert_eq!(fd_dir.exists(&root.join("added")), Ok(true));
+    fd_dir.sync_dir(root).expect("retry sync_dir");
+    let tr_dir = fd_dir.trace();
+    assert!(
+        tr_dir
+            .poison_events
+            .iter()
+            .any(|(_, m)| matches!(m, PoisonMark::DirDirty { path } if path == root))
+    );
+    let mat_dir = tmp.path().join("mat_dir");
+    fd_dir
+        .materialize_to(&mat_dir, MaterializeState::SyncedOnly)
+        .unwrap();
+    assert!(!mat_dir.join("lane/added").exists());
+    assert_eq!(std::fs::read(mat_dir.join("lane/d")).unwrap(), b"BASE");
+
+    // 6d. Failed WriteAllAt > 512 B with zero hole records ONLY first 512 B + FileRange(poisons_len = true).
+    let fd_wr = base.with_fault(
+        FaultKind::WriteAllAt,
+        0,
+        KernelWriteModel::KeepUnwrittenReadable,
+    );
+    let fw = fd_wr
+        .open_file(&root.join("d"), OpenMode::ReadWrite)
+        .unwrap();
+    let payload = vec![0x5Au8; 700];
+    assert!(fw.write_all_at(100, &payload).is_err());
+    fw.sync_data().expect("retry sync after partial write");
+    let tr_wr = fd_wr.trace();
+    let recorded_wr = tr_wr
+        .ops
+        .iter()
+        .find_map(|op| match op {
+            DiskOp::WriteAllAt { offset, bytes, .. } if *offset == 100 => Some(bytes.clone()),
+            _ => None,
+        })
+        .expect("partial write op");
+    assert_eq!(recorded_wr.len(), 512, "only 512 B prefix recorded");
+    assert!(tr_wr.poison_events.iter().any(|(_, m)| matches!(
+        m,
+        PoisonMark::FileRange {
+            from_offset: 4,
+            len: 608,
+            poisons_len: true,
+            ..
+        }
+    )));
+    let mat_wr = tmp.path().join("mat_wr");
+    fd_wr
+        .materialize_to(&mat_wr, MaterializeState::SyncedOnly)
+        .unwrap();
+    assert_eq!(std::fs::read(mat_wr.join("lane/d")).unwrap(), b"BASE");
+
+    // Failed WriteAllAt inside existing synced range sets poisons_len = false.
+    let base_big = RecordingDisk::new(12);
+    base_big.create_dir_all(root).unwrap();
+    let fb = base_big
+        .open_file(&root.join("big"), OpenMode::CreateNew)
+        .unwrap();
+    fb.write_all_at(0, &vec![1u8; 1024]).unwrap();
+    fb.sync_data().unwrap();
+    base_big.sync_dir(root).unwrap();
+    let fd_in = base_big.with_fault(
+        FaultKind::WriteAllAt,
+        0,
+        KernelWriteModel::KeepUnwrittenReadable,
+    );
+    let fbi = fd_in
+        .open_file(&root.join("big"), OpenMode::ReadWrite)
+        .unwrap();
+    assert!(fbi.write_all_at(0, &vec![2u8; 600]).is_err());
+    assert!(fd_in.trace().poison_events.iter().any(|(_, m)| matches!(
+        m,
+        PoisonMark::FileRange {
+            from_offset: 0,
+            len: 512,
+            poisons_len: false,
+            ..
+        }
+    )));
+
+    // Empty WriteAllAt and offset overflow emit no op and no poison.
+    let fd_empty = base.with_fault(
+        FaultKind::WriteAllAt,
+        0,
+        KernelWriteModel::KeepUnwrittenReadable,
+    );
+    let ops_before = fd_empty.ops().len();
+    let fe = fd_empty
+        .open_file(&root.join("d"), OpenMode::ReadWrite)
+        .unwrap();
+    assert!(fe.write_all_at(0, &[]).is_err());
+    assert_eq!(fd_empty.trace().poison_events.len(), 0);
+    assert!(
+        !fd_empty.ops()[ops_before..]
+            .iter()
+            .any(|op| matches!(op, DiskOp::WriteAllAt { .. }))
+    );
+
+    let fd_ovf = base.with_fault(
+        FaultKind::WriteAllAt,
+        0,
+        KernelWriteModel::KeepUnwrittenReadable,
+    );
+    let ops_before_ovf = fd_ovf.ops().len();
+    let fo = fd_ovf
+        .open_file(&root.join("d"), OpenMode::ReadWrite)
+        .unwrap();
+    assert!(fo.write_all_at(u64::MAX - 10, &[1u8; 32]).is_err());
+    assert_eq!(fd_ovf.trace().poison_events.len(), 0);
+    assert!(
+        !fd_ovf.ops()[ops_before_ovf..]
+            .iter()
+            .any(|op| matches!(op, DiskOp::WriteAllAt { .. }))
+    );
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers post-reboot clean poison across WriteAllAt, SyncData, and SyncDir"
+)]
+fn self_test_r3_s1_cut_disk_starts_with_clean_poison() {
+    let tmp = TempDir::new("r3s1");
+    let root = Path::new("lane");
+
+    // 1. Cut at failed WriteAllAt under KeepUnwrittenReadable + StrictFlushedOnly.
+    {
+        let base = RecordingDisk::new(21);
+        base.create_dir_all(root).unwrap();
+        let f = base
+            .open_file(&root.join("data"), OpenMode::CreateNew)
+            .unwrap();
+        f.write_all_at(0, b"SEED").unwrap();
+        f.sync_data().unwrap();
+        base.sync_dir(root).unwrap();
+
+        let fd = base.with_fault(
+            FaultKind::WriteAllAt,
+            0,
+            KernelWriteModel::KeepUnwrittenReadable,
+        );
+        let fw = fd
+            .open_file(&root.join("data"), OpenMode::ReadWrite)
+            .unwrap();
+        assert!(fw.write_all_at(4, &vec![0xAAu8; 600]).is_err());
+        let trace = fd.trace();
+        let cut_dir = tmp.path().join("cut_wr");
+        let spec = CutSpec {
+            cut_index: trace.ops.len() - 1,
+            order: DiskOrder::StrictFlushedOnly,
+            tear: TearGranularity::WholeOp,
+            surviving_unflushed: vec![],
+            tear_len: None,
+            seed: 1,
+        };
+        let cut_disk = RecordingDisk::materialize_cut(&trace, root, &spec, &cut_dir).unwrap();
+        let post = cut_disk
+            .open_file(&cut_dir.join("data"), OpenMode::ReadWrite)
+            .unwrap();
+        post.write_all_at(4, b"-POST-WR").unwrap();
+        post.sync_data().unwrap();
+        let out = tmp.path().join("out_wr");
+        cut_disk
+            .materialize_to(&out, MaterializeState::SyncedOnly)
+            .unwrap();
+        let found = find_file_named(&out, "data").expect("materialized data");
+        assert_eq!(std::fs::read(found).unwrap(), b"SEED-POST-WR");
+    }
+
+    // 2. Cut at failed SyncData under KeepUnwrittenReadable + StrictFlushedOnly.
+    {
+        let base = RecordingDisk::new(22);
+        base.create_dir_all(root).unwrap();
+        let f = base
+            .open_file(&root.join("data"), OpenMode::CreateNew)
+            .unwrap();
+        f.write_all_at(0, b"SEED").unwrap();
+        f.sync_data().unwrap();
+        base.sync_dir(root).unwrap();
+
+        let fd = base.with_fault(
+            FaultKind::SyncData,
+            0,
+            KernelWriteModel::KeepUnwrittenReadable,
+        );
+        let fw = fd
+            .open_file(&root.join("data"), OpenMode::ReadWrite)
+            .unwrap();
+        fw.write_all_at(4, b"-DIRTY").unwrap();
+        assert!(fw.sync_data().is_err());
+        let trace = fd.trace();
+        let cut_dir = tmp.path().join("cut_sd");
+        let spec = CutSpec {
+            cut_index: trace.ops.len() - 1,
+            order: DiskOrder::StrictFlushedOnly,
+            tear: TearGranularity::WholeOp,
+            surviving_unflushed: vec![],
+            tear_len: None,
+            seed: 1,
+        };
+        let cut_disk = RecordingDisk::materialize_cut(&trace, root, &spec, &cut_dir).unwrap();
+        let post = cut_disk
+            .open_file(&cut_dir.join("data"), OpenMode::ReadWrite)
+            .unwrap();
+        post.write_all_at(4, b"-POST-SD").unwrap();
+        post.sync_data().unwrap();
+        let out = tmp.path().join("out_sd");
+        cut_disk
+            .materialize_to(&out, MaterializeState::SyncedOnly)
+            .unwrap();
+        let found = find_file_named(&out, "data").expect("materialized data");
+        assert_eq!(std::fs::read(found).unwrap(), b"SEED-POST-SD");
+    }
+
+    // 3. Cut at failed SyncDir under KeepUnwrittenReadable + StrictFlushedOnly.
+    {
+        let base = RecordingDisk::new(23);
+        base.create_dir_all(root).unwrap();
+        base.sync_dir(root).unwrap();
+
+        let fd = base.with_fault(
+            FaultKind::SyncDir,
+            0,
+            KernelWriteModel::KeepUnwrittenReadable,
+        );
+        let fw = fd
+            .open_file(&root.join("name"), OpenMode::CreateNew)
+            .unwrap();
+        fw.write_all_at(0, b"OLD").unwrap();
+        fw.sync_data().unwrap();
+        assert!(fd.sync_dir(root).is_err());
+        let trace = fd.trace();
+        let cut_dir = tmp.path().join("cut_sdir");
+        let spec = CutSpec {
+            cut_index: trace.ops.len() - 1,
+            order: DiskOrder::StrictFlushedOnly,
+            tear: TearGranularity::WholeOp,
+            surviving_unflushed: vec![],
+            tear_len: None,
+            seed: 1,
+        };
+        let cut_disk = RecordingDisk::materialize_cut(&trace, root, &spec, &cut_dir).unwrap();
+        let post = cut_disk
+            .open_file(&cut_dir.join("name"), OpenMode::CreateNew)
+            .unwrap();
+        post.write_all_at(0, b"POST-DIR").unwrap();
+        post.sync_data().unwrap();
+        cut_disk.sync_dir(&cut_dir).unwrap();
+        let out = tmp.path().join("out_sdir");
+        cut_disk
+            .materialize_to(&out, MaterializeState::SyncedOnly)
+            .unwrap();
+        let found = find_file_named(&out, "name").expect("materialized name");
+        assert_eq!(std::fs::read(found).unwrap(), b"POST-DIR");
+    }
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "exercises all 16 FaultKind variants under DropUnwritten"
+)]
+fn self_test_drop_unwritten_all_16_fault_kinds() {
+    let base = RecordingDisk::new(31);
+    base.create_dir_all(Path::new("src")).unwrap();
+    base.create_dir_all(Path::new("dst")).unwrap();
+    base.sync_dir(Path::new(".")).unwrap();
+    let f = base
+        .open_file(Path::new("src/f"), OpenMode::CreateNew)
+        .unwrap();
+    f.write_all_at(0, b"SYNCED").unwrap();
+    f.sync_data().unwrap();
+    base.sync_dir(Path::new("src")).unwrap();
+    base.sync_dir(Path::new("dst")).unwrap();
+    drop(f);
+
+    let all_kinds = [
+        FaultKind::OpenFile,
+        FaultKind::CreateDirAll,
+        FaultKind::ReadDir,
+        FaultKind::Rename,
+        FaultKind::RemoveFile,
+        FaultKind::RemoveDirAll,
+        FaultKind::Exists,
+        FaultKind::SyncDir,
+        FaultKind::RandomSeed,
+        FaultKind::ReadExactAt,
+        FaultKind::WriteAllAt,
+        FaultKind::FileLen,
+        FaultKind::SetLen,
+        FaultKind::SyncAll,
+        FaultKind::SyncData,
+        FaultKind::TryLockExclusive,
+    ];
+
+    for kind in all_kinds {
+        let fd = base.with_fault(kind, 0, KernelWriteModel::DropUnwritten);
+        let ops_before = fd.ops().len();
+        match kind {
+            FaultKind::OpenFile => {
+                assert!(
+                    fd.open_file(Path::new("src/new"), OpenMode::CreateNew)
+                        .is_err()
+                );
+                assert_eq!(fd.ops().len(), ops_before);
+            }
+            FaultKind::CreateDirAll => {
+                assert!(fd.create_dir_all(Path::new("src/sub")).is_err());
+                assert_eq!(fd.ops().len(), ops_before);
+            }
+            FaultKind::ReadDir => {
+                assert!(fd.read_dir(Path::new("src")).is_err());
+                assert_eq!(fd.ops().len(), ops_before);
+            }
+            FaultKind::Rename => {
+                // Dirty both parent dirs first; DropUnwritten reverts both.
+                let _ = fd
+                    .open_file(Path::new("src/dirty_s"), OpenMode::CreateNew)
+                    .unwrap();
+                let _ = fd
+                    .open_file(Path::new("dst/dirty_d"), OpenMode::CreateNew)
+                    .unwrap();
+                let before_ren = fd.ops().len();
+                assert!(fd.rename(Path::new("src/f"), Path::new("dst/f")).is_err());
+                assert_eq!(fd.ops().len(), before_ren);
+                assert_eq!(fd.exists(Path::new("src/dirty_s")), Ok(false));
+                assert_eq!(fd.exists(Path::new("dst/dirty_d")), Ok(false));
+            }
+            FaultKind::RemoveFile => {
+                assert!(fd.remove_file(Path::new("src/f")).is_err());
+                assert_eq!(fd.ops().len(), ops_before);
+                assert_eq!(fd.exists(Path::new("src/f")), Ok(true));
+            }
+            FaultKind::RemoveDirAll => {
+                assert!(fd.remove_dir_all(Path::new("dst")).is_err());
+                assert_eq!(fd.ops().len(), ops_before);
+                assert_eq!(fd.exists(Path::new("dst")), Ok(true));
+            }
+            FaultKind::Exists => {
+                assert!(fd.exists(Path::new("src/f")).is_err());
+                assert_eq!(fd.ops().len(), ops_before);
+            }
+            FaultKind::SyncDir => {
+                let fh = fd
+                    .open_file(Path::new("src/extra"), OpenMode::CreateNew)
+                    .unwrap();
+                fh.write_all_at(0, b"KEPT").unwrap();
+                assert!(fd.sync_dir(Path::new("src")).is_err());
+                assert_eq!(fd.exists(Path::new("src/extra")), Ok(false));
+                let mut b = [0u8; 4];
+                fh.read_exact_at(0, &mut b)
+                    .expect("open handle stays valid via inode");
+                assert_eq!(&b, b"KEPT");
+            }
+            FaultKind::RandomSeed => {
+                assert!(fd.random_seed().is_err());
+                assert_eq!(fd.ops().len(), ops_before);
+            }
+            FaultKind::ReadExactAt => {
+                let h = fd.open_file(Path::new("src/f"), OpenMode::Read).unwrap();
+                let before_rd = fd.ops().len();
+                let mut buf = [0u8; 4];
+                assert!(h.read_exact_at(0, &mut buf).is_err());
+                assert_eq!(fd.ops().len(), before_rd);
+            }
+            FaultKind::WriteAllAt => {
+                let h = fd
+                    .open_file(Path::new("src/f"), OpenMode::ReadWrite)
+                    .unwrap();
+                let before_wr = fd.ops().len();
+                assert!(h.write_all_at(0, b"MUTATE").is_err());
+                assert_eq!(fd.ops().len(), before_wr);
+                let mut buf = [0u8; 6];
+                h.read_exact_at(0, &mut buf).unwrap();
+                assert_eq!(&buf, b"SYNCED");
+            }
+            FaultKind::FileLen => {
+                let h = fd.open_file(Path::new("src/f"), OpenMode::Read).unwrap();
+                let before_len = fd.ops().len();
+                assert!(h.file_len().is_err());
+                assert_eq!(fd.ops().len(), before_len);
+            }
+            FaultKind::SetLen => {
+                let h = fd
+                    .open_file(Path::new("src/f"), OpenMode::ReadWrite)
+                    .unwrap();
+                let before_sl = fd.ops().len();
+                assert!(h.set_len(1).is_err());
+                assert_eq!(fd.ops().len(), before_sl);
+                assert_eq!(h.file_len(), Ok(6));
+            }
+            FaultKind::SyncAll => {
+                let h = fd
+                    .open_file(Path::new("src/f"), OpenMode::ReadWrite)
+                    .unwrap();
+                h.write_all_at(0, b"DIRTY!").unwrap();
+                assert!(h.sync_all().is_err());
+                let mut buf = [0u8; 6];
+                h.read_exact_at(0, &mut buf).unwrap();
+                assert_eq!(&buf, b"SYNCED");
+            }
+            FaultKind::SyncData => {
+                let h = fd
+                    .open_file(Path::new("src/f"), OpenMode::ReadWrite)
+                    .unwrap();
+                h.write_all_at(0, b"DIRTY!").unwrap();
+                assert!(h.sync_data().is_err());
+                let mut buf = [0u8; 6];
+                h.read_exact_at(0, &mut buf).unwrap();
+                assert_eq!(&buf, b"SYNCED");
+            }
+            FaultKind::TryLockExclusive => {
+                let h = fd
+                    .open_file(Path::new("src/f"), OpenMode::ReadWrite)
+                    .unwrap();
+                let before_lk = fd.ops().len();
+                assert!(h.try_lock_exclusive().is_err());
+                assert_eq!(fd.ops().len(), before_lk);
+            }
+        }
+        assert_eq!(
+            fd.fault_fired(),
+            Some((kind, 0)),
+            "fault_fired mismatch for {kind:?}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 7. Self-test 5: sweep_failed_flushes catches accepting writes after failure
+// ---------------------------------------------------------------------------
+
+#[test]
+fn self_test_sweep_failed_flushes_catches_writes_after_failure() {
+    let opts = MiniOpts {
+        stop_on_flush_fail: false,
+        ..MiniOpts::default()
+    };
+    let cut_cfg = PowerCutConfig {
+        seed: 5,
+        order: DiskOrder::StrictFlushedOnly,
+        tear: TearGranularity::WholeOp,
+        stride: 1,
+        random_subsets: 2,
+        second_cut: false,
+    };
+    let report = sweep_failed_flushes(
+        &[FaultKind::SyncData],
+        KernelWriteModel::KeepUnwrittenReadable,
+        cut_cfg,
+        &|site: FaultSite| {
+            if site.nth == 0 {
+                ExpectedFaultBehavior::IoOrDamaged
+            } else {
+                ExpectedFaultBehavior::MaybeSavedThenStopped
+            }
+        },
+        &|disk| {
+            let root = PathBuf::from("lane");
+            let s = match MiniStore::create(disk, &root, opts) {
+                Ok(s) => s,
+                Err(e) => {
+                    return WorkloadOutcome {
+                        source_root: root,
+                        store: None,
+                        expected: expected_empty(),
+                        call_result: Err(e),
+                    };
+                }
+            };
+            let res = s.write(&[put_tx(1, b"k", &1u64.to_le_bytes())], Save::Disk);
+            WorkloadOutcome {
+                source_root: root,
+                store: Some(s),
+                expected: mini_expected(1, 0),
+                call_result: res,
+            }
+        },
+        &|dir, d, e| open_mini_and_check(dir, d, e, opts),
+        &mini_follow_up,
+    )
+    .expect("sweep_failed_flushes");
+    assert!(
+        report.silent_losses + report.refused_healthy > 0,
+        "expected broken store to be caught: {report:?}"
+    );
+    assert!(report.first_failure_site.is_some());
+    assert!(report.first_failure.is_some());
+}
+
+// ---------------------------------------------------------------------------
+// 8. Self-test 7: callback panics caught via catch_unwind
+// ---------------------------------------------------------------------------
+
+#[test]
+fn self_test_callback_panics_caught() {
+    let disk = Arc::new(RecordingDisk::new(41));
+    let root = Path::new("lane");
+    let opts = MiniOpts::default();
+    let s = MiniStore::create(Arc::clone(&disk), root, opts).unwrap();
+    s.write(&[put_tx(1, b"k", &1u64.to_le_bytes())], Save::Disk)
+        .unwrap();
+    drop(s);
+
+    let trace = disk.trace();
+    let exp = mini_expected(1, 1);
+    let cfg = PowerCutConfig {
+        seed: 1,
+        order: DiskOrder::StrictFlushedOnly,
+        tear: TearGranularity::WholeOp,
+        stride: 100,
+        random_subsets: 1,
+        second_cut: false,
+    };
+
+    let r_open = run_power_cuts(
+        &trace,
+        root,
+        &exp,
+        cfg,
+        &|_, _, _| panic!("boom in open_and_check"),
+        &mini_follow_up,
+    )
+    .expect("open panic caught");
+    assert_report_sums(&r_open);
+    assert!(r_open.panics > 0);
+    assert!(r_open.first_failure.is_some());
+
+    let r_fu = run_power_cuts(
+        &trace,
+        root,
+        &exp,
+        cfg,
+        &|dir, d, e| open_mini_and_check(dir, d, e, opts),
+        &|_, _| panic!("boom in write_follow_up"),
+    )
+    .expect("follow-up panic caught");
+    assert_report_sums(&r_fu);
+    assert_eq!(r_fu.clean, 0);
+    assert!(r_fu.panics > 0);
+    assert!(r_fu.first_failure.is_some());
+
+    let r_wl = sweep_failed_flushes(
+        &[FaultKind::SyncData],
+        KernelWriteModel::DropUnwritten,
+        cfg,
+        &|_| ExpectedFaultBehavior::IoOrDamaged,
+        &|_| panic!("boom in workload"),
+        &|dir, d, e| open_mini_and_check(dir, d, e, opts),
+        &mini_follow_up,
+    )
+    .expect("workload panic caught");
+    assert!(r_wl.panics > 0);
+    assert!(r_wl.first_failure.is_some());
+
+    let r_cls = sweep_failed_flushes(
+        &[FaultKind::SyncData],
+        KernelWriteModel::DropUnwritten,
+        cfg,
+        &|_| panic!("boom in classify"),
+        &|d| {
+            let root = PathBuf::from("lane");
+            let res = MiniStore::create(d, &root, opts).map(|_| ());
+            WorkloadOutcome {
+                source_root: root,
+                store: None,
+                expected: expected_empty(),
+                call_result: res,
+            }
+        },
+        &|dir, d, e| open_mini_and_check(dir, d, e, opts),
+        &mini_follow_up,
+    )
+    .expect("classify panic caught");
+    assert!(r_cls.panics > 0);
+    assert!(r_cls.first_failure.is_some());
+}
+
+// ---------------------------------------------------------------------------
+// 9. Self-test 8: Depth-2 second_cut, R3-M1, R3-M2, R3-M3
+// ---------------------------------------------------------------------------
+
+#[test]
+fn self_test_second_cut_and_reopen2_r3_m1_r3_m2() {
+    let disk = Arc::new(RecordingDisk::new(61));
+    let root = Path::new("lane");
+    let opts = MiniOpts::default();
+    let s = MiniStore::create(Arc::clone(&disk), root, opts).unwrap();
+    s.write(&[put_tx(1, b"k", &1u64.to_le_bytes())], Save::Disk)
+        .unwrap();
+    drop(s);
+    let trace = disk.trace();
+    let exp = mini_expected(1, 1);
+
+    // Depth-1 vs depth-2 state counts; follow_up writes on the handle opened during recovery (R3-M2).
+    let cfg_d1 = PowerCutConfig {
+        seed: 2,
+        order: DiskOrder::StrictFlushedOnly,
+        tear: TearGranularity::WholeOp,
+        stride: 1,
+        random_subsets: 1,
+        second_cut: false,
+    };
+    let cfg_d2 = PowerCutConfig {
+        second_cut: true,
+        ..cfg_d1
+    };
+    let r1 = run_power_cuts(
+        &trace,
+        root,
+        &exp,
+        cfg_d1,
+        &|dir, d, e| open_mini_and_check(dir, d, e, opts),
+        &mini_follow_up,
+    )
+    .unwrap();
+    let r2 = run_power_cuts(
+        &trace,
+        root,
+        &exp,
+        cfg_d2,
+        &|dir, d, e| open_mini_and_check(dir, d, e, opts),
+        &mini_follow_up,
+    )
+    .unwrap();
+    assert_report_sums(&r1);
+    assert_report_sums(&r2);
+    assert_eq!(r1.clean, r1.states_tested);
+    assert_eq!(r2.clean, r2.states_tested);
+    assert!(
+        r2.states_tested > r1.states_tested,
+        "second_cut must test recovery and follow-up cuts: d1={r1:?} d2={r2:?}"
+    );
+
+    // R3-M1a: Reopen #2 receives a SyncedOnly clone remapped to reopen2_dir; unsynced follow-up fails it.
+    let seen_dirs: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    let no_sync_fu = MiniOpts {
+        sync_on_follow_up: false,
+        ..MiniOpts::default()
+    };
+    let r_nosync = run_power_cuts(
+        &trace,
+        root,
+        &exp,
+        PowerCutConfig {
+            stride: 100,
+            ..cfg_d1
+        },
+        &|dir, d, e| {
+            seen_dirs.lock().unwrap().push(dir.to_path_buf());
+            open_mini_and_check(dir, d, e, no_sync_fu)
+        },
+        &mini_follow_up,
+    )
+    .unwrap();
+    assert_report_sums(&r_nosync);
+    assert_eq!(
+        r_nosync.clean, 0,
+        "Cut 1 must not stay clean when Reopen #2 fails: {r_nosync:?}"
+    );
+    assert!(
+        r_nosync.silent_losses > 0 || r_nosync.refused_healthy > 0,
+        "expected unsynced follow-up failure on Reopen #2: {r_nosync:?}"
+    );
+    let dirs = seen_dirs.lock().unwrap();
+    assert!(
+        dirs.len() >= 2 && dirs[0] != dirs[1],
+        "distinct cut1 and reopen2 dirs: {dirs:?}"
+    );
+
+    // R3-M1b: Cut 1 succeeds, write_follow_up returns Err -> Cut 1 flips to refused_healthy.
+    let r_fu_err = run_power_cuts(
+        &trace,
+        root,
+        &exp,
+        PowerCutConfig {
+            stride: 100,
+            ..cfg_d1
+        },
+        &|dir, d, e| open_mini_and_check(dir, d, e, opts),
+        &|_, _| Err(StoreError::Io("follow-up refused".to_owned())),
+    )
+    .unwrap();
+    assert_report_sums(&r_fu_err);
+    assert_eq!(r_fu_err.clean, 0);
+    assert!(r_fu_err.refused_healthy > 0);
+    assert!(r_fu_err.first_failure.is_some());
+}
+
+#[test]
+fn self_test_r3_m3_post_rename_create_sync_dir_and_absent_dir() {
+    let opts = MiniOpts::default();
+    let cfg = PowerCutConfig {
+        seed: 3,
+        order: DiskOrder::StrictFlushedOnly,
+        tear: TearGranularity::WholeOp,
+        stride: 1,
+        random_subsets: 2,
+        second_cut: false,
+    };
+
+    // Post-rename SyncDir failure under KeepUnwrittenReadable: unsynced exists == true, synced == false.
+    let rep = sweep_failed_flushes(
+        &[FaultKind::SyncDir],
+        KernelWriteModel::KeepUnwrittenReadable,
+        cfg,
+        &|_| ExpectedFaultBehavior::IoOrDamaged,
+        &|disk| {
+            let root = PathBuf::from("lane");
+            let res = MiniStore::create(disk, &root, opts).map(|_| ());
+            WorkloadOutcome {
+                source_root: root,
+                store: None,
+                expected: expected_empty(),
+                call_result: res,
+            }
+        },
+        &|dir, d, e| open_mini_and_check(dir, d, e, opts),
+        &mini_follow_up,
+    )
+    .expect("sweep SyncDir create");
+    assert_eq!(rep.clean, rep.runs_tested, "expected all clean: {rep:?}");
+    assert_eq!(rep.silent_losses, 0);
+    assert_eq!(rep.refused_healthy, 0);
+    assert_eq!(rep.panics, 0);
+    assert_eq!(
+        rep.power_cut_states_tested, 0,
+        "create SyncDir failure with must_have_lsn=0 must skip run_power_cuts"
+    );
+
+    // Direct run_power_cuts with absent dir and must_have_lsn == 0 counts clean.
+    let trace_absent = RecordedTrace::from_ops(vec![DiskOp::CreateDirAll {
+        path: PathBuf::from("lane.new"),
+    }]);
+    let r_abs = run_power_cuts(
+        &trace_absent,
+        Path::new("lane"),
+        &expected_empty(),
+        cfg,
+        &|dir, d, e| open_mini_and_check(dir, d, e, opts),
+        &mini_follow_up,
+    )
+    .expect("run_power_cuts absent");
+    assert_report_sums(&r_abs);
+    assert_eq!(r_abs.clean, r_abs.states_tested);
+    assert_eq!(r_abs.refused_healthy, 0);
+    assert_eq!(r_abs.silent_losses, 0);
+}
+
+// ---------------------------------------------------------------------------
+// 10. Self-test 9: InvalidConfig, replay modes, 6 behaviors, 1.2 & 1.3 sweeps
+// ---------------------------------------------------------------------------
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "exercises every InvalidConfig check and positive replay mode"
+)]
+fn invalid_config_validations_and_replay_modes() {
+    let root = Path::new("lane");
+    let valid_trace = RecordedTrace::from_ops(vec![DiskOp::CreateDirAll {
+        path: root.to_path_buf(),
+    }]);
+    let base_cfg = PowerCutConfig {
+        seed: 1,
+        order: DiskOrder::StrictFlushedOnly,
+        tear: TearGranularity::WholeOp,
+        stride: 1,
+        random_subsets: 1,
+        second_cut: false,
+    };
+    let noop_open = |_: &Path, _: Arc<RecordingDisk>, _: &ExpectedState| {
+        OpenOutcome::Refused(StoreError::Io("unused".to_owned()))
+    };
+    let noop_fu = |_: &dyn Store, e: &ExpectedState| Ok(e.clone());
+
+    // PowerCutConfig bounds.
+    for bad_cfg in [
+        PowerCutConfig {
+            stride: 0,
+            ..base_cfg
+        },
+        PowerCutConfig {
+            random_subsets: 31,
+            ..base_cfg
+        },
+    ] {
+        assert!(matches!(
+            run_power_cuts(
+                &valid_trace,
+                root,
+                &expected_empty(),
+                bad_cfg,
+                &noop_open,
+                &noop_fu
+            ),
+            Err(RigError::InvalidConfig(_))
+        ));
+    }
+
+    // ExpectedState validations.
+    for bad_exp in [
+        ExpectedState {
+            must_have_lsn: Lsn(2),
+            max_seen_lsn: Lsn(1),
+            rows_by_lsn: vec![],
+        },
+        ExpectedState {
+            must_have_lsn: Lsn(0),
+            max_seen_lsn: Lsn(2),
+            rows_by_lsn: vec![(Lsn(2), vec![]), (Lsn(1), vec![])],
+        },
+        ExpectedState {
+            must_have_lsn: Lsn(0),
+            max_seen_lsn: Lsn(2),
+            rows_by_lsn: vec![(Lsn(1), vec![]), (Lsn(1), vec![])],
+        },
+        ExpectedState {
+            must_have_lsn: Lsn(0),
+            max_seen_lsn: Lsn(1),
+            rows_by_lsn: vec![(Lsn(2), vec![])],
+        },
+    ] {
+        assert!(matches!(
+            run_power_cuts(&valid_trace, root, &bad_exp, base_cfg, &noop_open, &noop_fu),
+            Err(RigError::InvalidConfig(_))
+        ));
+    }
+
+    // sweep_failed_flushes empty kinds and invalid WorkloadOutcome::expected.
+    assert!(matches!(
+        sweep_failed_flushes(
+            &[],
+            KernelWriteModel::DropUnwritten,
+            base_cfg,
+            &|_| ExpectedFaultBehavior::IoOrDamaged,
+            &|_| WorkloadOutcome {
+                source_root: root.to_path_buf(),
+                store: None,
+                expected: expected_empty(),
+                call_result: Ok(()),
+            },
+            &noop_open,
+            &noop_fu,
+        ),
+        Err(RigError::InvalidConfig(_))
+    ));
+    assert!(matches!(
+        sweep_failed_flushes(
+            &[FaultKind::Exists],
+            KernelWriteModel::DropUnwritten,
+            base_cfg,
+            &|_| ExpectedFaultBehavior::IoOrDamaged,
+            &|d| {
+                let _ = d.exists(root);
+                WorkloadOutcome {
+                    source_root: root.to_path_buf(),
+                    store: None,
+                    expected: ExpectedState {
+                        must_have_lsn: Lsn(3),
+                        max_seen_lsn: Lsn(1),
+                        rows_by_lsn: vec![],
+                    },
+                    call_result: Err(StoreError::Io("err".to_owned())),
+                }
+            },
+            &noop_open,
+            &noop_fu,
+        ),
+        Err(RigError::InvalidConfig(_))
+    ));
+
+    // materialize_cut InvalidConfig conditions.
+    let tmp = TempDir::new("bad_cut");
+    let cut_dir = tmp.path().join("cut");
+    let bad_spec = |tr: &RecordedTrace, spec: CutSpec, src: &Path, dst: &Path| {
+        assert!(
+            matches!(
+                RecordingDisk::materialize_cut(tr, src, &spec, dst),
+                Err(RigError::InvalidConfig(_))
+            ),
+            "expected InvalidConfig for {spec:?} on {tr:?}"
+        );
+    };
+
+    let empty_tr = RecordedTrace::from_ops(vec![]);
+    let sp0 = CutSpec {
+        cut_index: 0,
+        order: DiskOrder::StrictFlushedOnly,
+        tear: TearGranularity::WholeOp,
+        surviving_unflushed: vec![],
+        tear_len: None,
+        seed: 1,
+    };
+    bad_spec(&empty_tr, sp0.clone(), root, &cut_dir);
+    bad_spec(
+        &valid_trace,
+        CutSpec {
+            cut_index: 1,
+            ..sp0.clone()
+        },
+        root,
+        &cut_dir,
+    );
+
+    // Unsorted poison_events, out-of-range at_op_count, missing inode, FileRange overflow.
+    let p_ops = vec![
+        DiskOp::CreateDirAll {
+            path: root.to_path_buf(),
+        },
+        DiskOp::OpenFile {
+            path: root.join("f"),
+            mode: OpenMode::CreateNew,
+            handle: 1,
+            inode: 1,
+        },
+    ];
+    bad_spec(
+        &RecordedTrace {
+            ops: p_ops.clone(),
+            poison_events: vec![
+                (2, PoisonMark::FileDirty { inode: 1 }),
+                (1, PoisonMark::FileDirty { inode: 1 }),
+            ],
+        },
+        CutSpec {
+            cut_index: 1,
+            ..sp0.clone()
+        },
+        root,
+        &cut_dir,
+    );
+    bad_spec(
+        &RecordedTrace {
+            ops: p_ops.clone(),
+            poison_events: vec![(3, PoisonMark::FileDirty { inode: 1 })],
+        },
+        CutSpec {
+            cut_index: 1,
+            ..sp0.clone()
+        },
+        root,
+        &cut_dir,
+    );
+    bad_spec(
+        &RecordedTrace {
+            ops: p_ops.clone(),
+            poison_events: vec![(0, PoisonMark::FileDirty { inode: 99 })],
+        },
+        CutSpec {
+            cut_index: 1,
+            ..sp0.clone()
+        },
+        root,
+        &cut_dir,
+    );
+    bad_spec(
+        &RecordedTrace {
+            ops: p_ops.clone(),
+            poison_events: vec![(
+                2,
+                PoisonMark::FileRange {
+                    inode: 1,
+                    from_offset: u64::MAX - 4,
+                    len: 10,
+                    poisons_len: true,
+                },
+            )],
+        },
+        CutSpec {
+            cut_index: 1,
+            ..sp0.clone()
+        },
+        root,
+        &cut_dir,
+    );
+
+    // surviving_unflushed validation across DiskOrder variants and tear_len.
+    let wr_trace = RecordedTrace::from_ops(vec![
+        DiskOp::CreateDirAll {
+            path: root.to_path_buf(),
+        },
+        DiskOp::SyncDir {
+            path: PathBuf::from("."),
+        },
+        DiskOp::OpenFile {
+            path: root.join("f"),
+            mode: OpenMode::CreateNew,
+            handle: 1,
+            inode: 1,
+        },
+        DiskOp::SyncDir {
+            path: root.to_path_buf(),
+        },
+        DiskOp::WriteAllAt {
+            handle: 1,
+            inode: 1,
+            path: root.join("f"),
+            offset: 0,
+            bytes: vec![1u8; 1024],
+        },
+        DiskOp::WriteAllAt {
+            handle: 1,
+            inode: 1,
+            path: root.join("f"),
+            offset: 1024,
+            bytes: vec![2u8; 1024],
+        },
+    ]);
+    // Non-empty under StrictFlushedOnly.
+    bad_spec(
+        &wr_trace,
+        CutSpec {
+            cut_index: 5,
+            surviving_unflushed: vec![4],
+            ..sp0.clone()
+        },
+        root,
+        &cut_dir,
+    );
+    // Unsorted / duplicate / > cut_index / sync op in surviving_unflushed.
+    for bad_surv in [vec![5, 4], vec![4, 4], vec![6], vec![3]] {
+        bad_spec(
+            &wr_trace,
+            CutSpec {
+                cut_index: 5,
+                order: DiskOrder::OrderedWrites,
+                surviving_unflushed: bad_surv,
+                ..sp0.clone()
+            },
+            root,
+            &cut_dir,
+        );
+    }
+    // Non-prefix under OrderedWrites.
+    bad_spec(
+        &wr_trace,
+        CutSpec {
+            cut_index: 5,
+            order: DiskOrder::OrderedWrites,
+            surviving_unflushed: vec![5],
+            ..sp0.clone()
+        },
+        root,
+        &cut_dir,
+    );
+    // Dir-entry op under OrderedWrites & DirEntriesImmediate (CreateTruncate on missing path too).
+    let create_tr = RecordedTrace::from_ops(vec![
+        DiskOp::CreateDirAll {
+            path: root.to_path_buf(),
+        },
+        DiskOp::OpenFile {
+            path: root.join("miss"),
+            mode: OpenMode::CreateTruncate,
+            handle: 1,
+            inode: 1,
+        },
+    ]);
+    bad_spec(
+        &create_tr,
+        CutSpec {
+            cut_index: 1,
+            order: DiskOrder::OrderedWrites,
+            surviving_unflushed: vec![1],
+            ..sp0.clone()
+        },
+        root,
+        &cut_dir,
+    );
+    bad_spec(
+        &create_tr,
+        CutSpec {
+            cut_index: 1,
+            order: DiskOrder::DirEntriesImmediate,
+            surviving_unflushed: vec![1],
+            ..sp0.clone()
+        },
+        root,
+        &cut_dir,
+    );
+    // tear_len rules.
+    bad_spec(
+        &wr_trace,
+        CutSpec {
+            cut_index: 5,
+            order: DiskOrder::OrderedWrites,
+            tear: TearGranularity::WholeOp,
+            surviving_unflushed: vec![4],
+            tear_len: Some(512),
+            seed: 1,
+        },
+        root,
+        &cut_dir,
+    );
+    bad_spec(
+        &wr_trace,
+        CutSpec {
+            cut_index: 5,
+            order: DiskOrder::OrderedWrites,
+            tear: TearGranularity::Sector512,
+            surviving_unflushed: vec![],
+            tear_len: Some(512),
+            seed: 1,
+        },
+        root,
+        &cut_dir,
+    );
+    bad_spec(
+        &wr_trace,
+        CutSpec {
+            cut_index: 5,
+            order: DiskOrder::OrderedWrites,
+            tear: TearGranularity::Sector512,
+            surviving_unflushed: vec![4],
+            tear_len: Some(1024),
+            seed: 1,
+        },
+        root,
+        &cut_dir,
+    );
+    // Missing file_name() and unmapped path.
+    bad_spec(&valid_trace, sp0.clone(), Path::new("/"), &cut_dir);
+    bad_spec(&valid_trace, sp0.clone(), root, Path::new("/"));
+    let unmapped = RecordedTrace::from_ops(vec![DiskOp::CreateDirAll {
+        path: PathBuf::from("elsewhere/dir"),
+    }]);
+    bad_spec(&unmapped, sp0.clone(), root, &cut_dir);
+    // Non-empty dir or existing file at dir / <dir>.new.
+    let occupied = tmp.path().join("occupied");
+    std::fs::create_dir_all(occupied.join("child")).unwrap();
+    bad_spec(&valid_trace, sp0.clone(), root, &occupied);
+    let occ_new_parent = tmp.path().join("occ_new");
+    std::fs::create_dir_all(&occ_new_parent).unwrap();
+    let occ_target = occ_new_parent.join("cut");
+    std::fs::write(occ_new_parent.join("cut.new"), b"x").unwrap();
+    bad_spec(&valid_trace, sp0, root, &occ_target);
+
+    // Positive replay: OrderedWrites + Sector512/Block4096 + tear_len, and DirEntriesImmediate.
+    let cut_sec = tmp.path().join("cut_sec");
+    RecordingDisk::materialize_cut(
+        &wr_trace,
+        root,
+        &CutSpec {
+            cut_index: 5,
+            order: DiskOrder::OrderedWrites,
+            tear: TearGranularity::Sector512,
+            surviving_unflushed: vec![4],
+            tear_len: Some(512),
+            seed: 1,
+        },
+        &cut_sec,
+    )
+    .expect("OrderedWrites Sector512");
+    assert_eq!(std::fs::read(cut_sec.join("f")).unwrap().len(), 512);
+
+    let cut_blk = tmp.path().join("cut_blk");
+    let big_wr = RecordedTrace::from_ops(vec![
+        DiskOp::CreateDirAll {
+            path: root.to_path_buf(),
+        },
+        DiskOp::SyncDir {
+            path: PathBuf::from("."),
+        },
+        DiskOp::OpenFile {
+            path: root.join("f"),
+            mode: OpenMode::CreateNew,
+            handle: 1,
+            inode: 1,
+        },
+        DiskOp::SyncDir {
+            path: root.to_path_buf(),
+        },
+        DiskOp::WriteAllAt {
+            handle: 1,
+            inode: 1,
+            path: root.join("f"),
+            offset: 0,
+            bytes: vec![7u8; 8192],
+        },
+    ]);
+    RecordingDisk::materialize_cut(
+        &big_wr,
+        root,
+        &CutSpec {
+            cut_index: 4,
+            order: DiskOrder::DirEntriesImmediate,
+            tear: TearGranularity::Block4096,
+            surviving_unflushed: vec![4],
+            tear_len: Some(4096),
+            seed: 1,
+        },
+        &cut_blk,
+    )
+    .expect("DirEntriesImmediate Block4096");
+    assert_eq!(std::fs::read(cut_blk.join("f")).unwrap().len(), 4096);
+
+    // R3-L2 positive: CreateTruncate on existing file under OrderedWrites, and poisoned WriteAllAt after SyncData.
+    let r3_l2_tr = RecordedTrace {
+        ops: vec![
+            DiskOp::CreateDirAll {
+                path: root.to_path_buf(),
+            },
+            DiskOp::SyncDir {
+                path: PathBuf::from("."),
+            },
+            DiskOp::OpenFile {
+                path: root.join("f"),
+                mode: OpenMode::CreateNew,
+                handle: 1,
+                inode: 1,
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("f"),
+                offset: 0,
+                bytes: vec![9u8; 100],
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("f"),
+            },
+            DiskOp::SyncDir {
+                path: root.to_path_buf(),
+            },
+            DiskOp::OpenFile {
+                path: root.join("f"),
+                mode: OpenMode::CreateTruncate,
+                handle: 2,
+                inode: 1,
+            },
+            DiskOp::WriteAllAt {
+                handle: 2,
+                inode: 1,
+                path: root.join("f"),
+                offset: 0,
+                bytes: vec![3u8; 60],
+            },
+            DiskOp::SyncData {
+                handle: 2,
+                inode: 1,
+                path: root.join("f"),
+            },
+        ],
+        poison_events: vec![(
+            8,
+            PoisonMark::FileRange {
+                inode: 1,
+                from_offset: 0,
+                len: 60,
+                poisons_len: false,
+            },
+        )],
+    };
+    let cut_l2 = tmp.path().join("cut_l2");
+    RecordingDisk::materialize_cut(
+        &r3_l2_tr,
+        root,
+        &CutSpec {
+            cut_index: 8,
+            order: DiskOrder::OrderedWrites,
+            tear: TearGranularity::WholeOp,
+            surviving_unflushed: vec![6, 7],
+            tear_len: None,
+            seed: 1,
+        },
+        &cut_l2,
+    )
+    .expect("R3-L2 CreateTruncate existing + poisoned WriteAllAt valid");
+    assert_eq!(std::fs::read(cut_l2.join("f")).unwrap(), vec![3u8; 60]);
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "exercises all six ExpectedFaultBehavior contracts plus Trimmed retry and store None"
+)]
+fn sweep_failed_flushes_all_six_behaviors_and_trimmed_retry() {
+    let cfg = PowerCutConfig {
+        seed: 9,
+        order: DiskOrder::StrictFlushedOnly,
+        tear: TearGranularity::WholeOp,
+        stride: 10,
+        random_subsets: 1,
+        second_cut: false,
+    };
+    let opts = MiniOpts {
+        trimmed_oldest: Some(Lsn(3)),
+        ..MiniOpts::default()
+    };
+
+    // 1. MaybeSavedThenStopped with Trimmed { oldest: Lsn(3) } read retry.
+    let rep_ms = sweep_failed_flushes(
+        &[FaultKind::SyncData],
+        KernelWriteModel::DropUnwritten,
+        cfg,
+        &|site| {
+            if site.nth == 0 {
+                ExpectedFaultBehavior::IoOrDamaged
+            } else {
+                ExpectedFaultBehavior::MaybeSavedThenStopped
+            }
+        },
+        &|disk| {
+            let root = PathBuf::from("lane");
+            let s = match MiniStore::create(disk, &root, opts) {
+                Ok(s) => s,
+                Err(e) => {
+                    return WorkloadOutcome {
+                        source_root: root,
+                        store: None,
+                        expected: expected_empty(),
+                        call_result: Err(e),
+                    };
+                }
+            };
+            let res = s.write(&[put_tx(1, b"k", &1u64.to_le_bytes())], Save::Disk);
+            WorkloadOutcome {
+                source_root: root,
+                store: Some(s),
+                expected: mini_expected(1, 0),
+                call_result: res,
+            }
+        },
+        &|dir, d, e| open_mini_and_check(dir, d, e, opts),
+        &mini_follow_up,
+    )
+    .unwrap();
+    assert_eq!(rep_ms.clean, rep_ms.runs_tested, "{rep_ms:?}");
+
+    // 2. OkThenStopped, StoppedDirectly, CloseIoOrMaybeSaved, AsyncStop.
+    for behavior in [
+        ExpectedFaultBehavior::OkThenStopped,
+        ExpectedFaultBehavior::StoppedDirectly,
+        ExpectedFaultBehavior::CloseIoOrMaybeSaved,
+        ExpectedFaultBehavior::AsyncStop,
+    ] {
+        let rep = sweep_failed_flushes(
+            &[FaultKind::Exists],
+            KernelWriteModel::DropUnwritten,
+            cfg,
+            &|_| behavior,
+            &|disk| {
+                let root = PathBuf::from("lane");
+                let s = MiniStore::create(Arc::clone(&disk), &root, MiniOpts::default()).unwrap();
+                let _ = disk.exists(&root);
+                match behavior {
+                    ExpectedFaultBehavior::OkThenStopped => {
+                        s.inner.lock().unwrap().stopped = Some("post-vis".to_owned());
+                        WorkloadOutcome {
+                            source_root: root,
+                            store: Some(s),
+                            expected: expected_empty(),
+                            call_result: Ok(()),
+                        }
+                    }
+                    ExpectedFaultBehavior::StoppedDirectly => {
+                        s.inner.lock().unwrap().stopped = Some("trim fail".to_owned());
+                        WorkloadOutcome {
+                            source_root: root,
+                            store: Some(s),
+                            expected: expected_empty(),
+                            call_result: Err(StoreError::Stopped("trim fail".to_owned())),
+                        }
+                    }
+                    ExpectedFaultBehavior::CloseIoOrMaybeSaved => WorkloadOutcome {
+                        source_root: root,
+                        store: None,
+                        expected: expected_empty(),
+                        call_result: Err(StoreError::MaybeSaved("close".to_owned())),
+                    },
+                    ExpectedFaultBehavior::AsyncStop => {
+                        s.inner.lock().unwrap().stopped = Some("async".to_owned());
+                        WorkloadOutcome {
+                            source_root: root,
+                            store: Some(s),
+                            expected: expected_empty(),
+                            call_result: Ok(()),
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+            },
+            &|dir, d, e| open_mini_and_check(dir, d, e, MiniOpts::default()),
+            &mini_follow_up,
+        )
+        .unwrap();
+        assert_eq!(rep.clean, rep.runs_tested, "{behavior:?}: {rep:?}");
+
+        // store: None must count refused_healthy for the 4 store-requiring behaviors.
+        if behavior != ExpectedFaultBehavior::CloseIoOrMaybeSaved {
+            let rep_none = sweep_failed_flushes(
+                &[FaultKind::Exists],
+                KernelWriteModel::DropUnwritten,
+                cfg,
+                &|_| behavior,
+                &|disk| {
+                    let root = PathBuf::from("lane");
+                    let _ = disk.exists(&root);
+                    WorkloadOutcome {
+                        source_root: root,
+                        store: None,
+                        expected: expected_empty(),
+                        call_result: Err(StoreError::Stopped("none".to_owned())),
+                    }
+                },
+                &|dir, d, e| open_mini_and_check(dir, d, e, MiniOpts::default()),
+                &mini_follow_up,
+            )
+            .unwrap();
+            assert!(
+                rep_none.refused_healthy > 0,
+                "store: None must be refused_healthy for {behavior:?}: {rep_none:?}"
+            );
+        }
+    }
+
+    // Also MaybeSavedThenStopped with store: None -> refused_healthy.
+    let rep_ms_none = sweep_failed_flushes(
+        &[FaultKind::Exists],
+        KernelWriteModel::DropUnwritten,
+        cfg,
+        &|_| ExpectedFaultBehavior::MaybeSavedThenStopped,
+        &|disk| {
+            let root = PathBuf::from("lane");
+            let _ = disk.exists(&root);
+            WorkloadOutcome {
+                source_root: root,
+                store: None,
+                expected: expected_empty(),
+                call_result: Err(StoreError::MaybeSaved("none".to_owned())),
+            }
+        },
+        &|dir, d, e| open_mini_and_check(dir, d, e, MiniOpts::default()),
+        &mini_follow_up,
+    )
+    .unwrap();
+    assert!(rep_ms_none.refused_healthy > 0);
+}
+
+#[test]
+fn local_sweep_memory_1_2() {
+    let mem = Memory::new();
+    mem.write(&[put_tx(1, b"m", b"val")], Save::Disk)
+        .expect("memory write");
+    assert_eq!(mem.flushed(), Lsn(1));
+
+    // Memory is in-memory only and performs no disk I/O, so must_have_lsn is 0.
+    let trace = RecordedTrace::from_ops(vec![DiskOp::CreateDirAll {
+        path: PathBuf::from("mem"),
+    }]);
+    let cfg = PowerCutConfig {
+        seed: 12,
+        order: DiskOrder::StrictFlushedOnly,
+        tear: TearGranularity::WholeOp,
+        stride: 1,
+        random_subsets: 1,
+        second_cut: false,
+    };
+    let report = run_power_cuts(
+        &trace,
+        Path::new("mem"),
+        &expected_empty(),
+        cfg,
+        &|_, _, e| check_store_matches_expected(Arc::new(Memory::new()), e),
+        &|store, e| {
+            let next = store.next();
+            store.write(&[put_tx(next.0, b"m", b"fu")], Save::Disk)?;
+            let mut rows = e.rows_by_lsn.clone();
+            rows.push((next, vec![(Table::Row, b"m".to_vec(), val(next.0, b"fu"))]));
+            Ok(ExpectedState {
+                must_have_lsn: Lsn(0),
+                max_seen_lsn: next,
+                rows_by_lsn: rows,
+            })
+        },
+    )
+    .expect("memory run_power_cuts");
+    assert_report_sums(&report);
+    assert_eq!(report.silent_losses, 0);
+    assert_eq!(report.refused_healthy, 0);
+    assert_eq!(report.panics, 0);
+}
+
+#[derive(Clone, Copy)]
+enum LanePhase {
+    Create,
+    WriteDisk,
+    WriteSoon,
+    WriteDrop,
+    Trim,
+    Close,
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "runs local Lane 1.3 power-cut, failed-flush, open, and AsyncStop sweeps"
+)]
+fn local_sweep_lane_1_3_power_cuts_and_failed_flushes() {
+    let start = Instant::now();
+    let opts = lane_opts(Duration::from_secs(3600));
+    let root = Path::new("lane");
+    let tx1 = put_tx(1, b"a", b"one");
+    let tx2 = put_tx(2, b"b", b"two");
+    let tx3 = drop_tx(3, b"a", b"b");
+
+    let rows0: Vec<(Table, Vec<u8>, Value)> = vec![];
+    let rows1 = vec![(Table::Row, b"a".to_vec(), val(1, b"one"))];
+    let rows2 = vec![
+        (Table::Row, b"a".to_vec(), val(1, b"one")),
+        (Table::Row, b"b".to_vec(), val(2, b"two")),
+    ];
+    let rows3 = vec![(Table::Row, b"b".to_vec(), val(2, b"two"))];
+
+    let open_lane = |dir: &Path, disk: Arc<RecordingDisk>, e: &ExpectedState| {
+        if !disk.exists(dir).unwrap_or(false) {
+            return OpenOutcome::Refused(StoreError::Io("lane path does not exist".to_owned()));
+        }
+        match Lane::open(dir, opts, as_dyn_disk(&disk), simple_reader()) {
+            Ok(lane) => check_store_matches_expected(lane, e),
+            Err(err) => OpenOutcome::Refused(err),
+        }
+    };
+    let lane_follow_up = |store: &dyn Store, cur: &ExpectedState| {
+        let next = store.next();
+        let tx = put_tx(next.0, b"fu", b"dur");
+        store.write(&[tx], Save::Disk)?;
+        let mut rows = cur
+            .rows_by_lsn
+            .iter()
+            .find(|(l, _)| *l == cur.max_seen_lsn)
+            .map_or_default(|(_, r)| r.clone());
+        rows.push((Table::Row, b"fu".to_vec(), val(next.0, b"dur")));
+        rows.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        let mut rows_by_lsn = cur.rows_by_lsn.clone();
+        rows_by_lsn.push((next, rows));
+        Ok(ExpectedState {
+            must_have_lsn: next,
+            max_seen_lsn: next,
+            rows_by_lsn,
+        })
+    };
+
+    // 1. Power-cut sweep over Lane::create + write(Disk) + write(Soon) + flush + close.
+    let disk = Arc::new(RecordingDisk::new(101));
+    let lane = Lane::create(root, opts, as_dyn_disk(&disk), simple_reader()).expect("create lane");
+    lane.write(std::slice::from_ref(&tx1), Save::Disk)
+        .expect("tx1");
+    lane.write(std::slice::from_ref(&tx2), Save::Soon)
+        .expect("tx2");
+    lane.flush().expect("flush");
+    lane.close().expect("close");
+
+    let pc_exp = ExpectedState {
+        must_have_lsn: Lsn(0),
+        max_seen_lsn: Lsn(2),
+        rows_by_lsn: vec![
+            (Lsn(0), rows0.clone()),
+            (Lsn(1), rows1.clone()),
+            (Lsn(2), rows2.clone()),
+        ],
+    };
+    let pc_rep = run_power_cuts(
+        &disk.trace(),
+        root,
+        &pc_exp,
+        PowerCutConfig {
+            seed: 13,
+            order: DiskOrder::StrictFlushedOnly,
+            tear: TearGranularity::WholeOp,
+            stride: 4,
+            random_subsets: 4,
+            second_cut: true,
+        },
+        &open_lane,
+        &lane_follow_up,
+    )
+    .expect("lane power cuts");
+    assert_report_sums(&pc_rep);
+    assert_eq!(pc_rep.silent_losses, 0, "{pc_rep:?}");
+    assert_eq!(pc_rep.refused_healthy, 0, "{pc_rep:?}");
+    assert_eq!(pc_rep.panics, 0, "{pc_rep:?}");
+
+    // 2. Failed-flush sweep over Lane lifecycle (Create, WriteDisk, WriteSoon, WriteDrop, Trim, Close).
+    let cur_phase = Arc::new(Mutex::new(LanePhase::Create));
+    let sweep_cfg = PowerCutConfig {
+        seed: 17,
+        order: DiskOrder::StrictFlushedOnly,
+        tear: TearGranularity::WholeOp,
+        stride: 16,
+        random_subsets: 2,
+        second_cut: false,
+    };
+    let kinds = [
+        FaultKind::WriteAllAt,
+        FaultKind::SyncData,
+        FaultKind::SyncAll,
+        FaultKind::SyncDir,
+        FaultKind::OpenFile,
+        FaultKind::CreateDirAll,
+        FaultKind::Rename,
+        FaultKind::RemoveFile,
+        FaultKind::SetLen,
+        FaultKind::TryLockExclusive,
+        FaultKind::Exists,
+        FaultKind::RandomSeed,
+    ];
+    for model in [
+        KernelWriteModel::KeepUnwrittenReadable,
+        KernelWriteModel::DropUnwritten,
+    ] {
+        let p_cls = Arc::clone(&cur_phase);
+        let p_wl = Arc::clone(&cur_phase);
+        let rep = sweep_failed_flushes(
+            &kinds,
+            model,
+            sweep_cfg,
+            &|site| match *p_cls.lock().unwrap() {
+                LanePhase::Create => ExpectedFaultBehavior::IoOrDamaged,
+                LanePhase::WriteDisk | LanePhase::WriteSoon => {
+                    ExpectedFaultBehavior::MaybeSavedThenStopped
+                }
+                LanePhase::WriteDrop => {
+                    if site.path.to_string_lossy().contains("tables") {
+                        ExpectedFaultBehavior::OkThenStopped
+                    } else {
+                        ExpectedFaultBehavior::MaybeSavedThenStopped
+                    }
+                }
+                LanePhase::Trim => ExpectedFaultBehavior::StoppedDirectly,
+                LanePhase::Close => ExpectedFaultBehavior::CloseIoOrMaybeSaved,
+            },
+            &|d| {
+                let root = PathBuf::from("lane");
+                *p_wl.lock().unwrap() = LanePhase::Create;
+                let lane = match Lane::create(&root, opts, as_dyn_disk(&d), simple_reader()) {
+                    Ok(l) => l,
+                    Err(e) => {
+                        return WorkloadOutcome {
+                            source_root: root,
+                            store: None,
+                            expected: expected_empty(),
+                            call_result: Err(e),
+                        };
+                    }
+                };
+                *p_wl.lock().unwrap() = LanePhase::WriteDisk;
+                if let Err(e) = lane.write(std::slice::from_ref(&tx1), Save::Disk) {
+                    return WorkloadOutcome {
+                        source_root: root,
+                        store: Some(lane),
+                        expected: ExpectedState {
+                            must_have_lsn: Lsn(0),
+                            max_seen_lsn: Lsn(1),
+                            rows_by_lsn: vec![(Lsn(0), rows0.clone()), (Lsn(1), rows1.clone())],
+                        },
+                        call_result: Err(e),
+                    };
+                }
+                *p_wl.lock().unwrap() = LanePhase::WriteSoon;
+                if let Err(e) = lane.write(std::slice::from_ref(&tx2), Save::Soon) {
+                    return WorkloadOutcome {
+                        source_root: root,
+                        store: Some(lane),
+                        expected: ExpectedState {
+                            must_have_lsn: Lsn(1),
+                            max_seen_lsn: Lsn(2),
+                            rows_by_lsn: vec![(Lsn(1), rows1.clone()), (Lsn(2), rows2.clone())],
+                        },
+                        call_result: Err(e),
+                    };
+                }
+                *p_wl.lock().unwrap() = LanePhase::WriteDrop;
+                match lane.write(std::slice::from_ref(&tx3), Save::Disk) {
+                    Err(e) => {
+                        return WorkloadOutcome {
+                            source_root: root,
+                            store: Some(lane),
+                            expected: ExpectedState {
+                                must_have_lsn: Lsn(1),
+                                max_seen_lsn: Lsn(3),
+                                rows_by_lsn: vec![
+                                    (Lsn(1), rows1.clone()),
+                                    (Lsn(2), rows2.clone()),
+                                    (Lsn(3), rows3.clone()),
+                                ],
+                            },
+                            call_result: Err(e),
+                        };
+                    }
+                    Ok(()) if d.fault_fired().is_some() => {
+                        return WorkloadOutcome {
+                            source_root: root,
+                            store: Some(lane),
+                            expected: ExpectedState {
+                                must_have_lsn: Lsn(3),
+                                max_seen_lsn: Lsn(3),
+                                rows_by_lsn: vec![(Lsn(3), rows3.clone())],
+                            },
+                            call_result: Ok(()),
+                        };
+                    }
+                    Ok(()) => {}
+                }
+                *p_wl.lock().unwrap() = LanePhase::Trim;
+                if let Err(e) = lane.trim(Lsn(2)) {
+                    return WorkloadOutcome {
+                        source_root: root,
+                        store: Some(lane),
+                        expected: ExpectedState {
+                            must_have_lsn: Lsn(3),
+                            max_seen_lsn: Lsn(3),
+                            rows_by_lsn: vec![(Lsn(3), rows3.clone())],
+                        },
+                        call_result: Err(e),
+                    };
+                }
+                *p_wl.lock().unwrap() = LanePhase::Close;
+                let res = lane.close();
+                WorkloadOutcome {
+                    source_root: root,
+                    store: None,
+                    expected: ExpectedState {
+                        must_have_lsn: Lsn(3),
+                        max_seen_lsn: Lsn(3),
+                        rows_by_lsn: vec![(Lsn(3), rows3.clone())],
+                    },
+                    call_result: res,
+                }
+            },
+            &open_lane,
+            &lane_follow_up,
+        )
+        .expect("lane failed-flush sweep");
+        assert_eq!(rep.silent_losses, 0, "{model:?}: {rep:?}");
+        assert_eq!(rep.refused_healthy, 0, "{model:?}: {rep:?}");
+        assert_eq!(rep.panics, 0, "{model:?}: {rep:?}");
+    }
+
+    // 3. Lane::open read faults (ReadExactAt, FileLen, ReadDir).
+    let open_rep = sweep_failed_flushes(
+        &[
+            FaultKind::ReadExactAt,
+            FaultKind::FileLen,
+            FaultKind::ReadDir,
+        ],
+        KernelWriteModel::DropUnwritten,
+        sweep_cfg,
+        &|_| ExpectedFaultBehavior::IoOrDamaged,
+        &|d| {
+            let root = PathBuf::from("lane");
+            let lane = Lane::create(&root, opts, as_dyn_disk(&d), simple_reader()).expect("create");
+            lane.write(std::slice::from_ref(&tx1), Save::Disk)
+                .expect("tx1");
+            lane.close().expect("close");
+            let res = Lane::open(&root, opts, as_dyn_disk(&d), simple_reader()).map(|_| ());
+            WorkloadOutcome {
+                source_root: root,
+                store: None,
+                expected: expected_single_row(1, b"a", b"one"),
+                call_result: res,
+            }
+        },
+        &open_lane,
+        &lane_follow_up,
+    )
+    .expect("lane open sweep");
+    assert_eq!(open_rep.silent_losses, 0, "{open_rep:?}");
+    assert_eq!(open_rep.refused_healthy, 0, "{open_rep:?}");
+    assert_eq!(open_rep.panics, 0, "{open_rep:?}");
+
+    // 4. Dedicated short-reach_interval AsyncStop sweep on reached SyncAll.
+    let fast_opts = lane_opts(Duration::from_millis(5));
+    let async_phase = Arc::new(Mutex::new(true));
+    let ap_cls = Arc::clone(&async_phase);
+    let ap_wl = Arc::clone(&async_phase);
+    let async_rep = sweep_failed_flushes(
+        &[FaultKind::SyncAll],
+        KernelWriteModel::KeepUnwrittenReadable,
+        sweep_cfg,
+        &|_| {
+            if *ap_cls.lock().unwrap() {
+                ExpectedFaultBehavior::IoOrDamaged
+            } else {
+                ExpectedFaultBehavior::AsyncStop
+            }
+        },
+        &|d| {
+            let root = PathBuf::from("lane");
+            *ap_wl.lock().unwrap() = true;
+            let lane = match Lane::create(&root, fast_opts, as_dyn_disk(&d), simple_reader()) {
+                Ok(l) => l,
+                Err(e) => {
+                    return WorkloadOutcome {
+                        source_root: root,
+                        store: None,
+                        expected: expected_empty(),
+                        call_result: Err(e),
+                    };
+                }
+            };
+            *ap_wl.lock().unwrap() = false;
+            lane.write(std::slice::from_ref(&tx1), Save::Disk)
+                .expect("tx1 before async stop");
+            let deadline = Instant::now() + Duration::from_millis(500);
+            let mut call_res = Ok(());
+            while Instant::now() < deadline {
+                if d.fault_fired().is_some() {
+                    let probe = lane.write(&[], Save::Disk);
+                    if matches!(probe, Err(StoreError::Stopped(_))) {
+                        call_res = probe;
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            WorkloadOutcome {
+                source_root: root,
+                store: Some(lane),
+                expected: expected_single_row(1, b"a", b"one"),
+                call_result: call_res,
+            }
+        },
+        &open_lane,
+        &lane_follow_up,
+    )
+    .expect("lane async stop sweep");
+    assert_eq!(async_rep.silent_losses, 0, "{async_rep:?}");
+    assert_eq!(async_rep.refused_healthy, 0, "{async_rep:?}");
+    assert_eq!(async_rep.panics, 0, "{async_rep:?}");
+
+    assert!(
+        start.elapsed() < Duration::from_secs(60),
+        "unexpectedly slow local lane sweep: {:?}",
+        start.elapsed()
+    );
+}
