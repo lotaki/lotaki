@@ -439,12 +439,15 @@ impl InodeData {
     }
 
     fn apply_write(&mut self, offset: u64, bytes: &[u8]) -> Result<(u64, u64), StoreError> {
+        let prev_len = self.unsynced.len() as u64;
+        if bytes.is_empty() {
+            return Ok((prev_len, prev_len));
+        }
         let end_u64 = offset
             .checked_add(bytes.len() as u64)
             .ok_or_else(|| StoreError::Io("write offset overflow".to_owned()))?;
         let end = u64_to_usize(end_u64);
         let start = u64_to_usize(offset);
-        let prev_len = self.unsynced.len() as u64;
         if end > self.unsynced.len() {
             self.unsynced.resize(end, 0);
         }
@@ -535,8 +538,7 @@ impl InodeData {
 #[derive(Clone)]
 struct PendingFileOp {
     op_idx: usize,
-    start: u64,
-    end: u64,
+    ranges: Vec<(u64, u64)>,
     touches_len: bool,
 }
 
@@ -577,6 +579,7 @@ struct DiskState {
     armed_fault: Option<FaultRule>,
     fault_fired: Option<(FaultKind, usize)>,
     faulted_path: PathBuf,
+    faulted_at_op_count: Option<usize>,
 }
 
 impl DiskState {
@@ -598,6 +601,7 @@ impl DiskState {
             armed_fault: None,
             fault_fired: None,
             faulted_path: PathBuf::new(),
+            faulted_at_op_count: None,
         }
     }
 
@@ -626,6 +630,7 @@ impl DiskState {
             armed_fault: None,
             fault_fired: None,
             faulted_path: PathBuf::new(),
+            faulted_at_op_count: None,
         }
     }
 
@@ -636,6 +641,7 @@ impl DiskState {
         if rule.kind == kind && rule.nth == idx {
             let model = rule.model;
             self.fault_fired = Some((kind, idx));
+            self.faulted_at_op_count = Some(self.ops.len());
             self.faulted_path = if kind == FaultKind::RandomSeed {
                 PathBuf::new()
             } else {
@@ -937,6 +943,7 @@ fn remap_snapshot(snap: &DiskSnapshot, map: &PathMap, synced_only: bool) -> Disk
     out.ensure_dir_chain(&map.dst_parent, true)
         .expect("empty disk has no file components");
 
+    // Internal invariant: remap_snapshot only runs on live snapshots created by replay_phase1.
     let src_pid =
         resolve_dir_in(&snap.dirs, &map.src_parent, Layer::Unsynced).expect("src parent exists");
     let dst_parent_id = out
@@ -989,18 +996,50 @@ fn remap_snapshot(snap: &DiskSnapshot, map: &PathMap, synced_only: bool) -> Disk
     out.snapshot()
 }
 
-fn range_overlaps(start: u64, end: u64, ranges: &[(u64, u64)]) -> bool {
-    start < end && ranges.iter().any(|&(rs, re)| start < re && rs < end)
+fn intersect_ranges(a: &[(u64, u64)], b: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut hits = Vec::new();
+    for &(s, e) in a {
+        for &(ps, pe) in b {
+            let lo = s.max(ps);
+            let hi = e.min(pe);
+            if lo < hi {
+                hits.push((lo, hi));
+            }
+        }
+    }
+    hits.sort_unstable();
+    let mut merged: Vec<(u64, u64)> = Vec::new();
+    for (s, e) in hits {
+        if let Some(last) = merged.last_mut()
+            && s <= last.1
+        {
+            last.1 = last.1.max(e);
+        } else {
+            merged.push((s, e));
+        }
+    }
+    merged
 }
 
-fn apply_poison_mark(state: &mut DiskState, mark: &PoisonMark, map: &PathMap) {
+fn poison_inode_mut(
+    state: &mut DiskState,
+    inode: u64,
+    at: usize,
+) -> Result<&mut InodeData, RigError> {
+    state.inodes.get_mut(&inode).ok_or_else(|| {
+        RigError::InvalidConfig(format!("poison inode {inode} absent before op {at}"))
+    })
+}
+
+fn apply_poison_mark(
+    state: &mut DiskState,
+    mark: &PoisonMark,
+    at: usize,
+    map: &PathMap,
+) -> Result<(), RigError> {
     match mark {
         PoisonMark::FileDirty { inode } => {
-            state
-                .inodes
-                .get_mut(inode)
-                .expect("validated inode")
-                .poison_dirty();
+            poison_inode_mut(state, *inode, at)?.poison_dirty();
         }
         PoisonMark::FileRange {
             inode,
@@ -1008,11 +1047,7 @@ fn apply_poison_mark(state: &mut DiskState, mark: &PoisonMark, map: &PathMap) {
             len,
             poisons_len,
         } => {
-            state
-                .inodes
-                .get_mut(inode)
-                .expect("validated inode")
-                .poison_range(*from_offset, *len, *poisons_len);
+            poison_inode_mut(state, *inode, at)?.poison_range(*from_offset, *len, *poisons_len);
         }
         PoisonMark::DirDirty { path } => {
             let mapped = map
@@ -1027,17 +1062,11 @@ fn apply_poison_mark(state: &mut DiskState, mark: &PoisonMark, map: &PathMap) {
             }
         }
     }
+    Ok(())
 }
 
-fn validate_trace_poison(
-    trace: &RecordedTrace,
-    base: Option<&DiskSnapshot>,
-    map: &PathMap,
-) -> Result<(), RigError> {
+fn validate_trace_poison(trace: &RecordedTrace, map: &PathMap) -> Result<(), RigError> {
     let mut prev_at = 0usize;
-    let mut scanned_ops = 0usize;
-    let mut known_inodes: BTreeSet<u64> =
-        base.map_or_default(|b| b.inodes.keys().copied().collect());
 
     for (idx, &(at, ref mark)) in trace.poison_events.iter().enumerate() {
         if idx > 0 && at < prev_at {
@@ -1051,33 +1080,13 @@ fn validate_trace_poison(
                 trace.ops.len()
             )));
         }
-        for op in &trace.ops[scanned_ops..at] {
-            if let DiskOp::OpenFile { inode, .. } = op {
-                known_inodes.insert(*inode);
-            }
-        }
-        scanned_ops = at;
         prev_at = at;
 
         match mark {
-            PoisonMark::FileDirty { inode } => {
-                if !known_inodes.contains(inode) {
-                    return Err(RigError::InvalidConfig(format!(
-                        "poison inode {inode} absent before op {at}"
-                    )));
-                }
-            }
+            PoisonMark::FileDirty { .. } => {}
             PoisonMark::FileRange {
-                inode,
-                from_offset,
-                len,
-                ..
+                from_offset, len, ..
             } => {
-                if !known_inodes.contains(inode) {
-                    return Err(RigError::InvalidConfig(format!(
-                        "poison inode {inode} absent before op {at}"
-                    )));
-                }
                 if from_offset.checked_add(*len).is_none() {
                     return Err(RigError::InvalidConfig(
                         "poison FileRange offset + len overflows u64".to_owned(),
@@ -1263,7 +1272,7 @@ pub(crate) fn replay_phase1(
             trace.ops.len()
         )));
     }
-    validate_trace_poison(trace, base, map)?;
+    validate_trace_poison(trace, map)?;
 
     let mut state = if let Some(snap) = base {
         DiskState::from_snapshot(remap_snapshot(snap, map, false), 0)
@@ -1288,7 +1297,7 @@ pub(crate) fn replay_phase1(
 
     for (i, raw_op) in trace.ops[..=cut_index].iter().enumerate() {
         while pe_idx < trace.poison_events.len() && trace.poison_events[pe_idx].0 == i {
-            apply_poison_mark(&mut state, &trace.poison_events[pe_idx].1, map);
+            apply_poison_mark(&mut state, &trace.poison_events[pe_idx].1, i, map)?;
             pe_idx += 1;
         }
         validate_op_paths(raw_op, map)?;
@@ -1323,38 +1332,49 @@ pub(crate) fn replay_phase1(
                             path.display()
                         ))
                     })?;
-                if let Some(DirEntry::File(existing_inode)) = existing {
-                    let target_inode = existing_inode;
-                    if *mode == OpenMode::CreateTruncate {
-                        let data = state.inodes.entry(target_inode).or_default();
-                        let prev_len = data.unsynced.len() as u64;
-                        data.unsynced.clear();
-                        data_ops.insert(i, Phase2Op::Truncate(target_inode));
-                        pending_file
-                            .entry(target_inode)
-                            .or_default()
-                            .push(PendingFileOp {
-                                op_idx: i,
-                                start: 0,
-                                end: prev_len,
-                                touches_len: prev_len > 0,
-                            });
-                    } else {
-                        sync_or_entropy_ops.insert(i);
+                match existing {
+                    Some(DirEntry::File(target_inode)) => {
+                        if *mode == OpenMode::CreateTruncate {
+                            let data = state.inodes.entry(target_inode).or_default();
+                            let prev_len = data.unsynced.len() as u64;
+                            data.unsynced.clear();
+                            data_ops.insert(i, Phase2Op::Truncate(target_inode));
+                            pending_file
+                                .entry(target_inode)
+                                .or_default()
+                                .push(PendingFileOp {
+                                    op_idx: i,
+                                    ranges: if prev_len > 0 {
+                                        vec![(0, prev_len)]
+                                    } else {
+                                        Vec::new()
+                                    },
+                                    touches_len: prev_len > 0,
+                                });
+                        } else {
+                            sync_or_entropy_ops.insert(i);
+                        }
                     }
-                } else {
-                    dir_entry_ops.insert(i);
-                    state.inodes.entry(*inode).or_default();
-                    state
-                        .dirs
-                        .get_mut(&parent_id)
-                        .expect("parent dir")
-                        .unsynced
-                        .insert(name.clone(), DirEntry::File(*inode));
-                    pending_dir.push(PendingDirOp {
-                        op_idx: i,
-                        remaining: BTreeSet::from([(parent_id, name)]),
-                    });
+                    Some(DirEntry::Dir(_)) => {
+                        return Err(RigError::InvalidConfig(format!(
+                            "OpenFile targets directory: {}",
+                            path.display()
+                        )));
+                    }
+                    None => {
+                        dir_entry_ops.insert(i);
+                        state.inodes.entry(*inode).or_default();
+                        state
+                            .dirs
+                            .get_mut(&parent_id)
+                            .expect("parent dir")
+                            .unsynced
+                            .insert(name.clone(), DirEntry::File(*inode));
+                        pending_dir.push(PendingDirOp {
+                            op_idx: i,
+                            remaining: BTreeSet::from([(parent_id, name)]),
+                        });
+                    }
                 }
             }
             DiskOp::WriteAllAt {
@@ -1376,12 +1396,16 @@ pub(crate) fn replay_phase1(
                         inode: *inode,
                         offset: *offset,
                         bytes: bytes.clone(),
+                        ranges: None,
                     },
                 );
                 pending_file.entry(*inode).or_default().push(PendingFileOp {
                     op_idx: i,
-                    start: *offset,
-                    end,
+                    ranges: if *offset < end {
+                        vec![(*offset, end)]
+                    } else {
+                        Vec::new()
+                    },
                     touches_len: end > prev_len,
                 });
             }
@@ -1400,10 +1424,11 @@ pub(crate) fn replay_phase1(
                         len: *len,
                     },
                 );
+                let lo = (*len).min(prev_len);
+                let hi = (*len).max(prev_len);
                 pending_file.entry(*inode).or_default().push(PendingFileOp {
                     op_idx: i,
-                    start: (*len).min(prev_len),
-                    end: (*len).max(prev_len),
+                    ranges: if lo < hi { vec![(lo, hi)] } else { Vec::new() },
                     touches_len: *len != prev_len,
                 });
             }
@@ -1448,9 +1473,17 @@ pub(crate) fn replay_phase1(
                     let poisoned = &data.poisoned_ranges;
                     if let Some(list) = pending_file.get_mut(inode) {
                         let mut kept = Vec::new();
-                        for p in list.drain(..) {
-                            if (p.touches_len && frozen) || range_overlaps(p.start, p.end, poisoned)
-                            {
+                        for mut p in list.drain(..) {
+                            let next_ranges = intersect_ranges(&p.ranges, poisoned);
+                            if (p.touches_len && frozen) || !next_ranges.is_empty() {
+                                if !next_ranges.is_empty() {
+                                    p.ranges = next_ranges;
+                                    if let Some(Phase2Op::Write { ranges, .. }) =
+                                        data_ops.get_mut(&p.op_idx)
+                                    {
+                                        *ranges = Some(p.ranges.clone());
+                                    }
+                                }
                                 kept.push(p);
                             } else {
                                 flushed_ops.insert(p.op_idx);
@@ -1491,7 +1524,12 @@ pub(crate) fn replay_phase1(
     }
 
     while pe_idx < trace.poison_events.len() && trace.poison_events[pe_idx].0 == cut_index + 1 {
-        apply_poison_mark(&mut state, &trace.poison_events[pe_idx].1, map);
+        apply_poison_mark(
+            &mut state,
+            &trace.poison_events[pe_idx].1,
+            cut_index + 1,
+            map,
+        )?;
         pe_idx += 1;
     }
 
@@ -1523,6 +1561,7 @@ enum Phase2Op {
         inode: u64,
         offset: u64,
         bytes: Vec<u8>,
+        ranges: Option<Vec<(u64, u64)>>,
     },
     SetLen {
         inode: u64,
@@ -1689,6 +1728,7 @@ impl RecordingDisk {
         cloned.armed_fault = None;
         cloned.fault_fired = None;
         cloned.faulted_path.clear();
+        cloned.faulted_at_op_count = None;
         Arc::new(Self {
             state: Arc::new(Mutex::new(cloned)),
         })
@@ -1706,6 +1746,7 @@ impl RecordingDisk {
         cloned.locks.clear();
         cloned.fault_fired = None;
         cloned.faulted_path.clear();
+        cloned.faulted_at_op_count = None;
         cloned.fault_counts[kind.index()] = 0;
         cloned.armed_fault = Some(FaultRule { kind, nth, model });
         Arc::new(Self {
@@ -1717,6 +1758,13 @@ impl RecordingDisk {
     #[must_use]
     pub fn fault_fired(&self) -> Option<(FaultKind, usize)> {
         self.state.lock().expect("recording disk lock").fault_fired
+    }
+
+    pub(crate) fn faulted_at_op_count(&self) -> Option<usize> {
+        self.state
+            .lock()
+            .expect("recording disk lock")
+            .faulted_at_op_count
     }
 
     pub(crate) fn faulted_path(&self) -> PathBuf {
@@ -1759,8 +1807,17 @@ impl RecordingDisk {
             MaterializeState::IncludeUnsynced => Layer::Unsynced,
         };
         let st = self.state.lock().expect("recording disk lock");
+        let abs_entries = st.dirs[&ABS_ROOT_ID].entries(layer);
+        let rel_entries = st.dirs[&REL_ROOT_ID].entries(layer);
+        for name in abs_entries.keys() {
+            if rel_entries.contains_key(name) {
+                return Err(RigError::InvalidConfig(format!(
+                    "relative and absolute roots collide on entry {name}"
+                )));
+            }
+        }
         let rel_bytes = st.write_dir_to_os(REL_ROOT_ID, dir, layer)?;
-        let abs_bytes = if st.dirs[&ABS_ROOT_ID].entries(layer).is_empty() {
+        let abs_bytes = if abs_entries.is_empty() {
             0
         } else {
             st.write_dir_to_os(ABS_ROOT_ID, dir, layer)?
@@ -1821,13 +1878,27 @@ impl RecordingDisk {
                     inode,
                     offset,
                     bytes,
+                    ranges,
                 } => {
-                    let _ = post
-                        .inodes
-                        .get_mut(&inode)
-                        .expect("inode exists")
-                        .apply_write(offset, &bytes)
-                        .expect("validated in phase 1");
+                    let data = post.inodes.get_mut(&inode).expect("inode exists");
+                    if let Some(sub_ranges) = ranges {
+                        let write_end = offset + bytes.len() as u64;
+                        for (rs, re) in sub_ranges {
+                            let cs = rs.max(offset);
+                            let ce = re.min(write_end);
+                            if cs < ce {
+                                let s = u64_to_usize(cs - offset);
+                                let e = u64_to_usize(ce - offset);
+                                let _ = data
+                                    .apply_write(cs, &bytes[s..e])
+                                    .expect("validated in phase 1");
+                            }
+                        }
+                    } else {
+                        let _ = data
+                            .apply_write(offset, &bytes)
+                            .expect("validated in phase 1");
+                    }
                 }
                 Phase2Op::SetLen { inode, len } => {
                     post.inodes
@@ -1849,6 +1920,7 @@ impl RecordingDisk {
         post.ops.clear();
         post.poison_events.clear();
         post.locks.clear();
+        post.faulted_at_op_count = None;
         post.rng = SplitMix64::new(spec.seed);
         post.next_inode = p1.max_inode.saturating_add(1).max(1);
         post.next_handle = p1.max_handle.saturating_add(1).max(1);
@@ -1859,6 +1931,7 @@ impl RecordingDisk {
         }))
     }
 
+    // Internal invariant: called only by run_power_cuts_from with fresh scratch dirs.
     pub(crate) fn synced_remapped_clone(
         &self,
         source_root: &Path,

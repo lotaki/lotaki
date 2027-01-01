@@ -154,6 +154,7 @@ impl ScratchDir {
             "lotaki_rig_{label}_{}_{stamp}_{seq}",
             std::process::id()
         ));
+        // Only fails if the OS temp dir itself is unwritable.
         std::fs::create_dir_all(&path).expect("create scratch dir");
         Self(path)
     }
@@ -240,12 +241,13 @@ fn build_cut_specs(
     trace: &RecordedTrace,
     source_root: &Path,
     cfg: PowerCutConfig,
+    start_cut_index: usize,
     scratch: &Path,
 ) -> Result<Vec<CutSpec>, RigError> {
     let mut rng = SplitMix64::new(cfg.seed);
     let mut cut_points = Vec::new();
     let last = trace.ops.len() - 1;
-    let mut idx = 0usize;
+    let mut idx = start_cut_index.min(last);
     while idx < last {
         cut_points.push(idx);
         idx = idx.saturating_add(cfg.stride);
@@ -333,6 +335,7 @@ fn build_cut_specs(
 type FollowUpFn<'a> = &'a dyn Fn(&dyn Store, &ExpectedState) -> Result<ExpectedState, StoreError>;
 
 #[allow(
+    clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "coordinates Cut 1, write_follow_up, Reopen #2, and depth-2 cuts with unified report accounting"
 )]
@@ -342,6 +345,7 @@ fn run_power_cuts_from(
     source_root: &Path,
     expected: &ExpectedState,
     cfg: PowerCutConfig,
+    start_cut_index: usize,
     open_and_check: &dyn Fn(&Path, Arc<RecordingDisk>, &ExpectedState) -> OpenOutcome,
     write_follow_up: Option<FollowUpFn<'_>>,
 ) -> Result<PowerCutReport, RigError> {
@@ -352,7 +356,14 @@ fn run_power_cuts_from(
     }
 
     let scratch = ScratchDir::new("cuts");
-    let specs = build_cut_specs(base, trace, source_root, cfg, scratch.path())?;
+    let specs = build_cut_specs(
+        base,
+        trace,
+        source_root,
+        cfg,
+        start_cut_index,
+        scratch.path(),
+    )?;
     let mut report = PowerCutReport {
         states_tested: 0,
         clean: 0,
@@ -464,10 +475,10 @@ fn run_power_cuts_from(
                         &cut_dir,
                         expected,
                         depth2_cfg,
+                        0,
                         open_and_check,
                         None,
-                    )
-                    .expect("valid recovery depth-2 trace");
+                    )?;
                     merge_report(&mut report, &sub);
                 }
                 continue;
@@ -539,10 +550,10 @@ fn run_power_cuts_from(
                     &cut_dir,
                     expected,
                     depth2_cfg,
+                    0,
                     open_and_check,
                     None,
-                )
-                .expect("valid recovery depth-2 trace");
+                )?;
                 merge_report(&mut report, &sub_a);
             }
             if !follow_up_trace.ops.is_empty() {
@@ -563,10 +574,10 @@ fn run_power_cuts_from(
                     &cut_dir,
                     &follow_up_expected,
                     depth2_cfg,
+                    0,
                     open_and_check,
                     None,
-                )
-                .expect("valid follow-up depth-2 trace");
+                )?;
                 merge_report(&mut report, &sub_b);
             }
         }
@@ -591,6 +602,7 @@ pub fn run_power_cuts(
         source_root,
         expected,
         cfg,
+        0,
         open_and_check,
         Some(write_follow_up),
     )
@@ -867,13 +879,16 @@ pub fn sweep_failed_flushes(
                 continue;
             }
 
-            let pc_rep = run_power_cuts(
+            let start_cut_index = faulted.faulted_at_op_count().expect("fault fired");
+            let pc_rep = run_power_cuts_from(
+                None,
                 &trace,
                 &outcome.source_root,
                 &outcome.expected,
                 cut_cfg,
+                start_cut_index,
                 open_and_check,
-                write_follow_up,
+                Some(write_follow_up),
             )?;
             report.power_cut_states_tested += pc_rep.states_tested;
             if pc_rep.panics > 0 {
