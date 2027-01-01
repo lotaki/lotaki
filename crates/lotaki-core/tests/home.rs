@@ -1075,17 +1075,17 @@ fn constants_and_number_kind_bounds() {
     }
 }
 
+// covers: No tenant given
 #[test]
 fn covers_no_tenant_given() {
-    // covers: No tenant given
     assert_eq!(require_tenant(None), Err(HomeError::MissingTenant));
     assert_eq!(require_tenant(Some(FIRST_DYNAMIC_TENANT)), Ok(16));
     assert_eq!(require_tenant(Some(TENANT_HOME)), Ok(1));
 }
 
+// covers: A tenant name typed wrong
 #[test]
 fn covers_tenant_name_typed_wrong() {
-    // covers: A tenant name typed wrong
     let mem = Arc::new(Memory::new());
     let home = home_of(&mem);
     let acme = sample_tenant(16, "acme");
@@ -1112,9 +1112,9 @@ fn covers_tenant_name_typed_wrong() {
     assert_eq!(home.resolve_tenant_by_name("acme"), Ok(acme));
 }
 
+// covers: Row-level security in Postgres, and refusing a database user that skips it
 #[test]
 fn covers_row_level_security_via_key_prefix_and_single_home_path() {
-    // covers: Row-level security in Postgres, and refusing a database user that skips it
     let mem = Arc::new(Memory::new());
     let home = home_of(&mem);
     let t1 = sample_tenant(16, "alpha");
