@@ -5057,4 +5057,154 @@ fn regression_f5_range_level_poison_tracking() {
     assert_eq!(mbytes.len(), 1024);
     assert_eq!(mbytes[0], 9);
     assert_eq!(mbytes[512], 0);
+
+    // F5-R2 exact repro: frozen tail [1024, u64::MAX) stays unpromoted alongside [600, 1112).
+    let f5r2_trace = RecordedTrace {
+        ops: vec![
+            DiskOp::CreateDirAll {
+                path: root.to_path_buf(),
+            },
+            DiskOp::OpenFile {
+                path: root.join("f5r2"),
+                mode: OpenMode::CreateNew,
+                handle: 1,
+                inode: 1,
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("f5r2"),
+                offset: 0,
+                bytes: vec![0u8; 1024],
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("f5r2"),
+            },
+            DiskOp::SyncDir {
+                path: PathBuf::from("."),
+            },
+            DiskOp::SyncDir {
+                path: root.to_path_buf(),
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("f5r2"),
+                offset: 0,
+                bytes: vec![1u8; 1200],
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("f5r2"),
+                offset: 600,
+                bytes: vec![2u8; 512],
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("f5r2"),
+            },
+        ],
+        poison_events: vec![(
+            8,
+            PoisonMark::FileRange {
+                inode: 1,
+                from_offset: 600,
+                len: 512,
+                poisons_len: true,
+            },
+        )],
+    };
+    let cut3 = tmp.path().join("f5r2_exact");
+    let _ = RecordingDisk::materialize_cut(
+        &f5r2_trace,
+        root,
+        &CutSpec {
+            cut_index: 8,
+            order: DiskOrder::OrderedWrites,
+            tear: TearGranularity::WholeOp,
+            surviving_unflushed: vec![6],
+            tear_len: None,
+            seed: 1,
+        },
+        &cut3,
+    )
+    .expect("f5r2 cut");
+    let r2_bytes = std::fs::read(cut3.join("f5r2")).unwrap();
+    assert_eq!(r2_bytes.len(), 1200);
+    assert_eq!(r2_bytes[0], 1);
+    assert_eq!(r2_bytes[599], 1);
+    assert_eq!(r2_bytes[1199], 1);
+
+    // Shrinking SetLen below frozen synced length keeps SetLen pending with empty range intersection.
+    let shrink_trace = RecordedTrace {
+        ops: vec![
+            DiskOp::CreateDirAll {
+                path: root.to_path_buf(),
+            },
+            DiskOp::OpenFile {
+                path: root.join("sh"),
+                mode: OpenMode::CreateNew,
+                handle: 1,
+                inode: 1,
+            },
+            DiskOp::WriteAllAt {
+                handle: 1,
+                inode: 1,
+                path: root.join("sh"),
+                offset: 0,
+                bytes: vec![7u8; 100],
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("sh"),
+            },
+            DiskOp::SyncDir {
+                path: PathBuf::from("."),
+            },
+            DiskOp::SyncDir {
+                path: root.to_path_buf(),
+            },
+            DiskOp::SetLen {
+                handle: 1,
+                inode: 1,
+                path: root.join("sh"),
+                len: 50,
+            },
+            DiskOp::SyncData {
+                handle: 1,
+                inode: 1,
+                path: root.join("sh"),
+            },
+        ],
+        poison_events: vec![(
+            7,
+            PoisonMark::FileRange {
+                inode: 1,
+                from_offset: 0,
+                len: 0,
+                poisons_len: true,
+            },
+        )],
+    };
+    let cut4 = tmp.path().join("f5r2_shrink");
+    let _ = RecordingDisk::materialize_cut(
+        &shrink_trace,
+        root,
+        &CutSpec {
+            cut_index: 7,
+            order: DiskOrder::OrderedWrites,
+            tear: TearGranularity::WholeOp,
+            surviving_unflushed: vec![6],
+            tear_len: None,
+            seed: 1,
+        },
+        &cut4,
+    )
+    .expect("f5r2 shrink cut");
+    assert_eq!(std::fs::read(cut4.join("sh")).unwrap().len(), 50);
 }
