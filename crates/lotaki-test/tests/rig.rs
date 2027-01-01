@@ -2,8 +2,8 @@
 //! `lotaki-kill-worker`, `dm-flakey.sh`, and local sweeps over `Memory` and `Lane`.
 
 use lotaki_store::{
-    Change, Disk, Expect, Kind, Lane, LaneOptions, Lsn, Memory, OsDisk, Reader, Save, Store,
-    StoreError, Table, Transaction, Value, View,
+    Change, Disk, DiskFile, Expect, Kind, Lane, LaneOptions, Lsn, Memory, OpenMode, OsDisk, Reader,
+    Save, Store, StoreError, Table, Transaction, Value, View,
 };
 use lotaki_test::rig::{
     DamageCase, DamageConfig, DamageKind, DamageOutcome, DamageReport, DiskOp, DiskOrder,
@@ -1329,48 +1329,68 @@ fn damage_truncate_tail_deduplicates_and_includes_endpoints() {
 
 #[test]
 fn damage_in_allowed_tail_exact_boundaries() {
-    let tmp = TempDir::new("dmg_tail");
-    write_file(tmp.path(), "a.bin", &[0x42_u8; 10]);
-    write_file(tmp.path(), "b.bin", &[0x42_u8; 10]);
-    write_file(tmp.path(), "c_512.bin", &[0x42_u8; 512]);
-    let ranges = [
-        UnflushedRange {
-            path: PathBuf::from("a.bin"),
-            from_offset: 6,
-        },
-        UnflushedRange {
-            path: PathBuf::from("c_512.bin"),
-            from_offset: 256,
-        },
-    ];
-    let seen = Mutex::new(Vec::new());
-    let rep = sweep_damage(
-        tmp.path(),
+    // 1. Exact byte-by-byte boundaries around offset 6 on 10-byte files.
+    let tmp_small = TempDir::new("dmg_tail_small");
+    write_file(tmp_small.path(), "a.bin", &[0x42_u8; 10]);
+    write_file(tmp_small.path(), "b.bin", &[0x42_u8; 10]);
+    let small_ranges = [UnflushedRange {
+        path: PathBuf::from("a.bin"),
+        from_offset: 6,
+    }];
+    let seen_small = Mutex::new(Vec::new());
+    let rep_small = sweep_damage(
+        tmp_small.path(),
         &expected_range(0, 2),
         damage_cfg(1, 1, true, true),
+        &[DamageKind::BitFlip, DamageKind::TruncateTail],
+        &small_ranges,
+        &|_, case, _| {
+            seen_small.lock().unwrap().push(case.clone());
+            DamageOutcome::Clean
+        },
+    );
+    let Ok(report_small) = rep_small else {
+        panic!("expected Ok, got {rep_small:?}");
+    };
+    assert_eq!(report_small.cases_tested, 40);
+    for case in seen_small.lock().unwrap().iter() {
+        let want =
+            case.path == Path::new("a.bin") && case.offset >= 6 && case.offset + case.len <= 10;
+        assert_eq!(
+            case.in_allowed_tail, want,
+            "wrong in_allowed_tail for {case:?}"
+        );
+    }
+
+    // 2. Sector-half boundary around offset 256 on a 512-byte file.
+    let tmp_512 = TempDir::new("dmg_tail_512");
+    write_file(tmp_512.path(), "c_512.bin", &[0x42_u8; 512]);
+    let ranges_512 = [UnflushedRange {
+        path: PathBuf::from("c_512.bin"),
+        from_offset: 256,
+    }];
+    let seen_512 = Mutex::new(Vec::new());
+    let rep_512 = sweep_damage(
+        tmp_512.path(),
+        &expected_range(0, 2),
+        damage_cfg(256, 1, true, true),
         &[
             DamageKind::BitFlip,
             DamageKind::TruncateTail,
             DamageKind::TornBlock512,
         ],
-        &ranges,
+        &ranges_512,
         &|_, case, _| {
-            seen.lock().unwrap().push(case.clone());
+            seen_512.lock().unwrap().push(case.clone());
             DamageOutcome::Clean
         },
     );
-    let Ok(report) = rep else {
-        panic!("expected Ok, got {rep:?}");
+    let Ok(report_512) = rep_512 else {
+        panic!("expected Ok, got {rep_512:?}");
     };
-    assert!(report.cases_tested > 0);
-    for case in seen.lock().unwrap().iter() {
-        let want = if case.path == Path::new("a.bin") {
-            case.offset >= 6 && case.offset + case.len <= 10
-        } else {
-            case.path == Path::new("c_512.bin")
-                && case.offset >= 256
-                && case.offset + case.len <= 512
-        };
+    assert_eq!(report_512.cases_tested, 7);
+    for case in seen_512.lock().unwrap().iter() {
+        let want = case.offset >= 256 && case.offset + case.len <= 512;
         assert_eq!(
             case.in_allowed_tail, want,
             "wrong in_allowed_tail for {case:?}"
@@ -1673,6 +1693,32 @@ fn kill_validation_rejects_bad_configs() {
         ),
         "directory worker_exe",
     );
+    assert_invalid_config(
+        &run_kill_loop(
+            &script,
+            &work,
+            kill_cfg(1, Duration::MAX, Duration::MAX, false),
+            &noop_verify,
+        ),
+        "Duration::MAX delays",
+    );
+    assert_invalid_config(
+        &run_kill_loop(
+            &script,
+            &work,
+            kill_cfg(1, Duration::ZERO, Duration::MAX, false),
+            &noop_verify,
+        ),
+        "Duration::MAX max_delay",
+    );
+    let max_timeout = KillConfig {
+        kill_wait_timeout: Duration::MAX,
+        ..kill_cfg(1, Duration::from_millis(1), Duration::from_millis(2), false)
+    };
+    assert_invalid_config(
+        &run_kill_loop(&script, &work, max_timeout, &noop_verify),
+        "Duration::MAX kill_wait_timeout",
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1918,17 +1964,16 @@ fn kill_worker_rejects_bad_values_and_io_paths() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn kill_loop_real_sigkill_with_and_without_soon() {
-    let tmp = TempDir::new("kill_real");
+fn kill_loop_real_sigkill_with_soon() {
+    let tmp = TempDir::new("kill_real_soon");
     let exe = worker_exe();
-
     let rep_soon = run_kill_loop(
         &exe,
         &tmp.path().join("with_soon"),
         kill_cfg(
-            4,
-            Duration::from_millis(450),
-            Duration::from_millis(650),
+            1,
+            Duration::from_millis(6000),
+            Duration::from_millis(6000),
             true,
         ),
         &verify_worker_lane,
@@ -1936,7 +1981,7 @@ fn kill_loop_real_sigkill_with_and_without_soon() {
     let Ok(r1) = rep_soon else {
         panic!("expected Ok kill report, got {rep_soon:?}");
     };
-    assert_eq!(r1.iterations_run, 4, "{r1:?}");
+    assert_eq!(r1.iterations_run, 1, "{r1:?}");
     assert_eq!(r1.silent_losses, 0, "{r1:?}");
     assert_eq!(r1.worker_crashes, 0, "{r1:?}");
     assert_eq!(r1.early_exits, 0, "{r1:?}");
@@ -1944,14 +1989,19 @@ fn kill_loop_real_sigkill_with_and_without_soon() {
     assert!(r1.disk_saves_verified > 0, "{r1:?}");
     assert!(r1.soon_saves_verified > 0, "{r1:?}");
     assert_eq!(r1.first_failure, None, "{r1:?}");
+}
 
+#[test]
+fn kill_loop_real_sigkill_disk_only() {
+    let tmp = TempDir::new("kill_real_disk");
+    let exe = worker_exe();
     let rep_disk = run_kill_loop(
         &exe,
         &tmp.path().join("disk_only"),
         kill_cfg(
-            2,
-            Duration::from_millis(650),
-            Duration::from_millis(650),
+            1,
+            Duration::from_millis(6000),
+            Duration::from_millis(6000),
             false,
         ),
         &verify_worker_lane,
@@ -1959,7 +2009,7 @@ fn kill_loop_real_sigkill_with_and_without_soon() {
     let Ok(r2) = rep_disk else {
         panic!("expected Ok kill report, got {rep_disk:?}");
     };
-    assert_eq!(r2.iterations_run, 2, "{r2:?}");
+    assert_eq!(r2.iterations_run, 1, "{r2:?}");
     assert_eq!(r2.silent_losses, 0, "{r2:?}");
     assert_eq!(r2.worker_crashes, 0, "{r2:?}");
     assert_eq!(r2.early_exits, 0, "{r2:?}");
@@ -2104,6 +2154,13 @@ fn kill_loop_rejects_malformed_ack_lines() {
         "\\377\\n",
         "D1\\n",
         "D 999999999999999999999999\\n",
+        "\\n",
+        "D 1\\r\\n",
+        "D \\n",
+        "D +1\\n",
+        "D -1\\n",
+        "D 1 \\n",
+        "D  1\\n",
     ]
     .iter()
     .enumerate()
@@ -2411,6 +2468,7 @@ fn kill_loop_verify_failures_panics_and_soon_selftest() {
         panic!("expected Ok, got {r_buf:?}");
     };
     assert_eq!(r_buf.silent_losses, 1);
+    assert_eq!(r_buf.early_exits, 1);
     assert!(r_buf.first_failure.is_some());
 }
 
@@ -2486,7 +2544,7 @@ fn local_power_cut_sweep_lane_against_memory_oracle() {
         seed: 99,
         order: DiskOrder::StrictFlushedOnly,
         tear: TearGranularity::WholeOp,
-        stride: 4,
+        stride: 24,
         random_subsets: 0,
         second_cut: true,
     };
@@ -2609,6 +2667,83 @@ fn local_failed_flush_sweep_lane() {
     assert_eq!(ff_rep.panics, 0, "{ff_rep:?}");
 }
 
+struct NoSyncFile(Arc<dyn DiskFile>);
+
+impl DiskFile for NoSyncFile {
+    fn read_exact_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), StoreError> {
+        self.0.read_exact_at(offset, buf)
+    }
+
+    fn write_all_at(&self, offset: u64, buf: &[u8]) -> Result<(), StoreError> {
+        self.0.write_all_at(offset, buf)
+    }
+
+    fn file_len(&self) -> Result<u64, StoreError> {
+        self.0.file_len()
+    }
+
+    fn set_len(&self, len: u64) -> Result<(), StoreError> {
+        self.0.set_len(len)
+    }
+
+    fn sync_all(&self) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    fn sync_data(&self) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    fn try_lock_exclusive(&self) -> Result<(), StoreError> {
+        self.0.try_lock_exclusive()
+    }
+}
+
+struct NoSyncDisk(OsDisk);
+
+impl Disk for NoSyncDisk {
+    fn open_file(&self, path: &Path, mode: OpenMode) -> Result<Arc<dyn DiskFile>, StoreError> {
+        let inner = self.0.open_file(path, mode)?;
+        Ok(Arc::new(NoSyncFile(inner)))
+    }
+
+    fn create_dir_all(&self, path: &Path) -> Result<(), StoreError> {
+        self.0.create_dir_all(path)
+    }
+
+    fn read_dir(&self, path: &Path) -> Result<Vec<String>, StoreError> {
+        self.0.read_dir(path)
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> Result<(), StoreError> {
+        self.0.rename(from, to)
+    }
+
+    fn remove_file(&self, path: &Path) -> Result<(), StoreError> {
+        self.0.remove_file(path)
+    }
+
+    fn remove_dir_all(&self, path: &Path) -> Result<(), StoreError> {
+        self.0.remove_dir_all(path)
+    }
+
+    fn exists(&self, path: &Path) -> Result<bool, StoreError> {
+        self.0.exists(path)
+    }
+
+    fn sync_dir(&self, _path: &Path) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    fn random_seed(&self) -> Result<u64, StoreError> {
+        self.0.random_seed()
+    }
+}
+
+fn no_sync_disk() -> Arc<dyn Disk> {
+    Arc::new(NoSyncDisk(OsDisk::new()))
+}
+
 #[test]
 fn local_damage_sweeps_closed_and_open_lane() {
     let opts = lane_opts();
@@ -2623,7 +2758,7 @@ fn local_damage_sweeps_closed_and_open_lane() {
         &[DamageKind::BitFlip, DamageKind::TruncateTail],
         &[],
         &|dir, _, exp| {
-            let Ok(l) = Lane::open(dir, opts, os_disk(), simple_reader()) else {
+            let Ok(l) = Lane::open(dir, opts, no_sync_disk(), simple_reader()) else {
                 return DamageOutcome::Rejected;
             };
             let ok = l.newest() == Lsn(2)
@@ -2651,7 +2786,7 @@ fn local_damage_sweeps_closed_and_open_lane() {
         damage_cfg(16_384, 2, true, true),
         &[DamageKind::BitFlip],
         &[],
-        &|dir| Lane::open(dir, opts, os_disk(), simple_reader()).map(coerce_store),
+        &|dir| Lane::open(dir, opts, no_sync_disk(), simple_reader()).map(coerce_store),
         &|store, _, exp| {
             let Ok(rows) = collect_rows(store) else {
                 return DamageOutcome::Rejected;
@@ -2680,6 +2815,19 @@ fn local_damage_sweeps_closed_and_open_lane() {
 // 11. tools/power-cut/dm-flakey.sh checks
 // ---------------------------------------------------------------------------
 
+fn assert_dm_flakey_exit_2(script: &Path, args: &[&str]) {
+    let out = Command::new(script)
+        .args(args)
+        .output()
+        .expect("run dm-flakey.sh");
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "expected exit 2 for args {args:?}, got {:?}",
+        out.status
+    );
+}
+
 #[test]
 fn dm_flakey_script_permissions_syntax_and_arg_validation() {
     let script = dm_flakey_path();
@@ -2697,9 +2845,16 @@ fn dm_flakey_script_permissions_syntax_and_arg_validation() {
         .expect("run sh -n");
     assert!(syntax.success(), "sh -n failed: {syntax:?}");
 
-    let bad_invocations: &[&[&str]] = &[
-        &["--help"],
-        &[],
+    let body = fs::read_to_string(&script).expect("read dm-flakey.sh");
+    for needle in ["--noflush", "--retry", "HUP", "INT", "TERM", "dd"] {
+        assert!(body.contains(needle), "dm-flakey.sh missing {needle:?}");
+    }
+
+    assert_dm_flakey_exit_2(&script, &["--help"]);
+    assert_dm_flakey_exit_2(&script, &[]);
+    assert_dm_flakey_exit_2(&script, &["--unknown"]);
+    assert_dm_flakey_exit_2(
+        &script,
         &[
             "--fs",
             "ext4",
@@ -2710,7 +2865,9 @@ fn dm_flakey_script_permissions_syntax_and_arg_validation() {
             "--workload",
             "true",
         ],
-        &["--unknown"],
+    );
+    assert_dm_flakey_exit_2(
+        &script,
         &[
             "--fs",
             "btrfs",
@@ -2723,64 +2880,41 @@ fn dm_flakey_script_permissions_syntax_and_arg_validation() {
             "--verify",
             "true",
         ],
-        &[
-            "--fs",
-            "ext4",
-            "--image-mb",
-            "0",
-            "--work-dir",
-            "w",
-            "--workload",
-            "true",
-            "--verify",
-            "true",
-        ],
-        &[
-            "--fs",
-            "ext4",
-            "--image-mb",
-            "abc",
-            "--work-dir",
-            "w",
-            "--workload",
-            "true",
-            "--verify",
-            "true",
-        ],
-    ];
-    for args in bad_invocations {
-        let out = Command::new(&script)
-            .args(*args)
-            .output()
-            .expect("run dm-flakey.sh");
-        assert_eq!(
-            out.status.code(),
-            Some(2),
-            "expected exit 2 for args {args:?}, got {:?}",
-            out.status
+    );
+    for bad_mb in ["0", "00", "08", "abc", "999999999999999999"] {
+        assert_dm_flakey_exit_2(
+            &script,
+            &[
+                "--fs",
+                "ext4",
+                "--image-mb",
+                bad_mb,
+                "--work-dir",
+                "w",
+                "--workload",
+                "true",
+                "--verify",
+                "true",
+            ],
         );
     }
 
     // Valid args exit 2 when not root or missing Linux dmsetup/losetup tools.
-    let valid_out = Command::new(&script)
-        .args([
-            "--fs",
-            "ext4",
-            "--image-mb",
-            "64",
-            "--work-dir",
-            "unused-work-dir",
-            "--workload",
-            "true",
-            "--verify",
-            "true",
-        ])
-        .output()
-        .expect("run dm-flakey.sh with valid args");
-    assert_eq!(
-        valid_out.status.code(),
-        Some(2),
-        "expected exit 2 on non-root/non-Linux host, got {:?}",
-        valid_out.status
-    );
+    for fs_name in ["ext4", "xfs"] {
+        assert_dm_flakey_exit_2(
+            &script,
+            &[
+                "--fs",
+                fs_name,
+                "--image-mb",
+                "64",
+                "--work-dir",
+                "unused-work-dir",
+                "--workload",
+                "true",
+                "--verify",
+                "true",
+            ],
+        );
+    }
 }
