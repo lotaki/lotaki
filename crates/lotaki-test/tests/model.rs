@@ -304,6 +304,7 @@ impl SimState {
             let drop_skip = self.quirks.has(Quirks::ALTERNATE_DROP_SKIP) && self.reopen_toggle;
             self.reopen_toggle = !self.reopen_toggle;
             if drop_skip {
+                self.skips_at.remove(&newest);
                 Lsn(newest.0.saturating_add(1))
             } else {
                 self.skips_at
@@ -388,6 +389,7 @@ impl SimState {
         let drop_skip = self.quirks.has(Quirks::ALTERNATE_DROP_SKIP) && self.reopen_toggle;
         self.reopen_toggle = !self.reopen_toggle;
         let next = if drop_skip {
+            self.skips_at.remove(&target);
             Lsn(target.0.saturating_add(1))
         } else {
             self.skips_at
@@ -468,12 +470,10 @@ impl Store for SimStore {
         } else if state.quirks.has(Quirks::EARLY_FLUSH_INTERIOR)
             && !has_range
             && state.write_count.is_multiple_of(2)
+            && let Some(prev_end) = state.groups.iter().rev().nth(1).map(|g| g.end_lsn)
+            && prev_end > state.flushed
         {
-            if group.len() >= 2 {
-                state.flushed = group[0].lsn;
-            } else {
-                state.flushed = last.lsn;
-            }
+            state.flushed = prev_end;
         }
         Ok(())
     }
@@ -1208,8 +1208,8 @@ fn versioned_store_key_and_range_bounds() {
             put(Table::Row, &exact_max, Expect::Absent, ordinary(1, b"ok")),
             put(Table::Row, &just_below, Expect::Absent, ordinary(1, b"ok")),
             put(Table::Index, b"a", Expect::Absent, ordinary(1, b"ok")),
-            drop_range(Table::Row, b"a", b"c"),
-            drop_range(Table::Row, b"b", &RESERVED),
+            drop_range(Table::Meta, b"a", b"c"),
+            drop_range(Table::Meta, b"b", &RESERVED),
             drop_range(Table::Row, b"z", b"a"),
             put(
                 Table::Row,
@@ -1466,7 +1466,7 @@ fn versioned_store_replaced_and_atomicity() {
             2,
             &[1],
             vec![
-                drop_range(Table::Row, b"a", b"z"),
+                drop_range(Table::Row, b"a", b"m"),
                 put(Table::Row, b"new", Expect::Absent, ordinary(2, b"temp")),
             ],
         ),
