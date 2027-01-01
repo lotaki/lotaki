@@ -6,6 +6,7 @@
 use lotaki_store::Store;
 use std::sync::Arc;
 
+mod failures;
 mod helpers;
 mod log;
 mod numbers;
@@ -13,6 +14,7 @@ mod reading;
 mod records;
 mod writing;
 
+pub use failures::{FailureHarness, FailurePoint, promise_23};
 pub use log::{promise_17, promise_18, promise_19, promise_20, promise_21};
 pub use numbers::{promise_14, promise_15, promise_16};
 pub use reading::{promise_11, promise_12, promise_13, promise_22};

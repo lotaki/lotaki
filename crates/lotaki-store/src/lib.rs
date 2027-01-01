@@ -3,13 +3,16 @@
 mod check;
 mod disk;
 mod error;
+mod lane;
 pub mod log;
 mod memory;
+mod standin;
 mod store;
 pub mod xxh3;
 
 pub use disk::{Disk, DiskFile, LaneOptions, OpenMode, OsDisk};
 pub use error::StoreError;
+pub use lane::Lane;
 pub use memory::Memory;
 pub use store::{
     Change, Expect, Kind, Log, Logged, Reader, Save, Store, Table, Tables, Transaction, Value, View,
