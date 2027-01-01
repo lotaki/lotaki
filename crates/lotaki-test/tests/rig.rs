@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const TEST_DB_ID: [u8; 16] = [2, 4, 6, 8, 10, 12, 14, 16, 1, 3, 5, 7, 9, 11, 13, 15];
 const TEST_LANE_ID: u32 = 1;
@@ -1190,6 +1190,37 @@ fn damage_block_4k_modes_exact_bytes_and_clamping() {
         }
         assert_eq!(bytes, &want, "mismatch for {kind:?} at {offset}");
     }
+    let exact_tmp = TempDir::new("dmg_exact_4k");
+    write_file(exact_tmp.path(), "exact_4k.bin", &vec![0x5A_u8; 4096]);
+    let exact_cases = Mutex::new(Vec::new());
+    let exact_rep = sweep_damage(
+        exact_tmp.path(),
+        &expected_empty(),
+        damage_cfg(7, 0, true, true),
+        &[DamageKind::ZeroBlock4k, DamageKind::PatternBlock4k],
+        &[],
+        &|_, case, _| {
+            exact_cases
+                .lock()
+                .unwrap()
+                .push((case.kind, case.offset, case.len));
+            DamageOutcome::Clean
+        },
+    );
+    let Ok(exact_report) = exact_rep else {
+        panic!("expected Ok, got {exact_rep:?}");
+    };
+    assert_eq!(
+        exact_report.cases_tested, 2,
+        "exact 4096-byte file must emit 1 case per 4k mode, got {exact_report:?}"
+    );
+    assert_eq!(
+        *exact_cases.lock().unwrap(),
+        vec![
+            (DamageKind::ZeroBlock4k, 0, 4096),
+            (DamageKind::PatternBlock4k, 0, 4096),
+        ]
+    );
 }
 
 #[test]
@@ -2017,6 +2048,40 @@ fn kill_loop_real_sigkill_disk_only() {
     assert!(r2.disk_saves_verified > 0, "{r2:?}");
     assert_eq!(r2.soon_saves_verified, 0, "{r2:?}");
     assert_eq!(r2.first_failure, None, "{r2:?}");
+}
+
+#[test]
+fn kill_loop_delay_uses_full_range() {
+    let tmp = TempDir::new("kill_delay_range");
+    let sleep_script = write_script(tmp.path(), "sleep.sh", "#!/bin/sh\nexec sleep 5\n");
+    let cfg = KillConfig {
+        seed: 42,
+        iterations: 4,
+        min_delay: Duration::from_millis(50),
+        max_delay: Duration::from_millis(300),
+        kill_wait_timeout: Duration::from_secs(2),
+        include_soon: false,
+    };
+    let start = Instant::now();
+    let res = run_kill_loop(&sleep_script, &tmp.path().join("work"), cfg, &|_, _| {
+        Ok(KillVerify {
+            disk_verified: 0,
+            soon_verified: 0,
+            silent_loss: None,
+        })
+    });
+    let elapsed = start.elapsed();
+    let Ok(report) = res else {
+        panic!("expected Ok kill report, got {res:?}");
+    };
+    assert_eq!(report.iterations_run, 4, "{report:?}");
+    assert_eq!(report.worker_crashes, 0, "{report:?}");
+    assert_eq!(report.early_exits, 0, "{report:?}");
+    assert_eq!(report.panics, 0, "{report:?}");
+    assert!(
+        elapsed >= Duration::from_millis(350) && elapsed < Duration::from_secs(4),
+        "expected total delay in 350ms..4s across 4 iters, got {elapsed:?}"
+    );
 }
 
 // ---------------------------------------------------------------------------
