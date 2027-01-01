@@ -124,12 +124,25 @@ fn id_new_uniqueness_v7_bits_and_monotonic_order() {
     let mut ids = Vec::with_capacity(count);
     let mut hash_set = HashSet::with_capacity(count);
     let mut btree_set = BTreeSet::new();
+    let mut rand_set: HashSet<[u8; 8]> = HashSet::with_capacity(200);
 
-    for _ in 0..count {
+    for i in 0..count {
         let id = Id::<CircularA>::new();
         let bytes = id.as_bytes();
         assert_eq!(bytes[6] >> 4, 7, "UUID version nibble must be 7");
         assert_eq!(bytes[8] >> 6, 2, "UUID variant top bits must be 10");
+        if i < 200 {
+            let rand_bytes = [
+                bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14],
+                bytes[15],
+            ];
+            let tail_bytes = [
+                bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15],
+            ];
+            assert_ne!(tail_bytes, [0_u8; 7], "random bytes must not be all 0");
+            assert_ne!(tail_bytes, [1_u8; 7], "random bytes must not be all 1");
+            rand_set.insert(rand_bytes);
+        }
         ids.push(id);
         assert!(hash_set.insert(id), "Id::new produced duplicate in HashSet");
         assert!(
@@ -138,6 +151,7 @@ fn id_new_uniqueness_v7_bits_and_monotonic_order() {
         );
     }
 
+    assert_eq!(rand_set.len(), 200);
     assert_eq!(hash_set.len(), count);
     assert_eq!(btree_set.len(), count);
     for pair in ids.windows(2) {
@@ -320,7 +334,13 @@ fn id_and_link_bytes_display_debug_and_ord() {
     assert!(Link::from(first_lo) < Link::from(first_hi));
     assert!(Link::from(last_lo) < Link::from(last_hi));
     assert_eq!(hash_of(&id), hash_of(&copied));
+    assert_ne!(hash_of(&first_lo), hash_of(&first_hi));
+    assert_ne!(Link::from(first_lo), Link::from(first_hi));
     assert_eq!(hash_of(&link), hash_of(&link_copy));
+    assert_ne!(
+        hash_of(&Link::from(first_lo)),
+        hash_of(&Link::from(first_hi))
+    );
 
     let mut btree = BTreeSet::new();
     btree.insert(Link::from(first_hi));
@@ -793,6 +813,12 @@ fn unrounded_decimal_checked_mul_boundaries_and_overflow() {
         .times(dec::<0>(TEN_POW_37))
         .checked_mul(dec::<0>(100));
     assert_eq!(exact_10_pow_76, Err(SchemaError::Overflow));
+    assert_eq!(
+        dec::<0>(TEN_POW_37)
+            .times(dec::<0>(21_359_870_359_209_100_823_951))
+            .checked_mul(dec::<0>(TEN_POW_37)),
+        Err(SchemaError::Overflow)
+    );
 
     let ok_99_pow_74 = must_ok(
         dec::<0>(TEN_POW_37)
@@ -988,6 +1014,7 @@ fn date_bounds_leap_years_const_display_and_from_str() {
         (1970, 1, 1, 0, "1970-01-01"),
         (2000, 2, 29, 11_016, "2000-02-29"),
         (2024, 2, 29, 19_782, "2024-02-29"),
+        (2027, 2, 28, 20_877, "2027-02-28"),
         (2400, 2, 29, 157_113, "2400-02-29"),
         (9999, 12, 31, MAX_DATE_DAYS, "9999-12-31"),
     ] {
@@ -1025,6 +1052,8 @@ fn date_bounds_leap_years_const_display_and_from_str() {
         "2027-01-8",
         "2027-02-29",
         "2027/01/01",
+        "2027-01/15",
+        "2027/01-15",
         "10000-01-01",
         "-001-01-01",
         "2027-01-15 ",
@@ -1208,6 +1237,7 @@ fn time_display_parse_and_round_trip() {
         (10_000, "1970-01-01T00:00:00.01Z"),
         (123_456, "1970-01-01T00:00:00.123456Z"),
         (-1, "1969-12-31T23:59:59.999999Z"),
+        (-62_135_647_200_000_001, "0000-12-31T09:59:59.999999Z"),
         (1, "1970-01-01T00:00:00.000001Z"),
         (past_9999_micros, "10000-01-01T11:59:59.999999Z"),
         (i64::MIN, "-290308-12-21T19:59:05.224192Z"),
@@ -1532,6 +1562,7 @@ fn zone_supported_names_aliases_version_and_unknowns() {
         assert_eq!(must_ok(Zone::parse(canonical), canonical).name(), canonical);
     }
 
+    assert_eq!(Zone::data_version(), "2026f-core");
     assert_ne!(Zone::data_version().trim(), "");
 
     for bad in [
