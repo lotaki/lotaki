@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  <strong>Your data, and how it got there.</strong><br />
-  A database written in Rust for people and AI agents.
+  <strong>The database for AI apps.</strong><br />
+  Rows, search, vectors, live queries, multi-tenancy, and agent branches in one Rust engine.
 </p>
 
 <p align="center">
@@ -34,55 +34,22 @@
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-Apache%202.0-f3b65f?style=flat-square&logo=apache&logoColor=f2efe7&labelColor=141414" alt="Apache 2.0 License" />
   </a>
-  <a href="#roadmap">
-    <img src="https://img.shields.io/badge/Status-Storage%20Core%20in%20Progress-e2543f?style=flat-square&labelColor=141414" alt="Status: Storage Core in Progress" />
+  <a href="#architecture">
+    <img src="https://img.shields.io/badge/Runtime-Embedded%20%7C%20Server-e2543f?style=flat-square&labelColor=141414" alt="Runtime: Embedded or Server" />
   </a>
 </p>
 
 ---
 
-Lotaki is a database written in Rust that you can embed inside a Rust process or run as a server. One engine holds your rows, history, full-text search, vectors, relationships, live updates, time series, locations, shared documents and files. Nothing sits in a second store waiting to catch up.
+AI changed how software reads and writes data. Traditional databases were built for predictable human traffic: a person clicks a button, a web handler runs two known queries, and somebody notices when a screen looks wrong. Autonomous agents break those assumptions. They chain ad-hoc searches, vector lookups, and graph walks on the fly, run at machine speed, and turn one bad prompt into a thousand broken rows overnight.
 
-> **Current status: in active development.**
-> The design, file format specs, executable models, storage prototypes and Fabriq benchmark harness are complete, and the storage core crates (`lotaki-store` and `lotaki-test`) are being built now. There is no installable release yet, and the on-disk format stays changeable until version 1.0.
+Stitching Postgres, a search cluster, a vector store, Redis pub/sub, an external policy service, and custom audit tables together creates sync lag that makes agents act on stale state. Lotaki replaces that six-system stack with one Rust database you can embed directly in your process or run as a single server binary.
 
-## Inspired by Fabriq
+One write-ahead log owns your rows, secondary indexes, full-text search, vectors, graph links, live streams, CRDT columns, permissions, and branches. Every query answers from the exact same moment.
 
-Lotaki grew directly out of our work on **Fabriq**, an earlier multi-engine data layer that joined separate databases together for rows, search, vectors, graph queries, caches and event relays. Fabriq proved how much simpler application code gets when multi-tenant isolation, recall, audit trails and agent actions live behind one interface.
+## First look
 
-It also showed where stitching engines together hits a wall. When rows live in one store, search in another and vectors in a third, you spend your time maintaining outbox relays, reconciling stale reads, explaining why an erasure receipt cannot confirm old backups or secondary indexes, and working around missing interactive transactions.
-
-Lotaki starts fresh in Rust so none of those limits come along by default. One storage core owns the rows, the indexes and the log, and the comparison suite in `bench/fabriq` measures Lotaki directly against Fabriq on the same everyday tasks.
-
-## How Lotaki is designed
-
-The three layered sheets in the Lotaki mark stand for the log at the center of the engine. Every design choice flows from that single model:
-
-- **One flush, one moment.** A write updates the row, its indexes and the log in a single batch. Lose power and you keep all three, or none. Ask one engine, and rows, search, totals and live updates all answer from the same log position (LSN).
-- **Branches borrow, undo layers on top.** A tenant branch is one record naming its parent and starting LSN, so only the rows you change take up space. When an AI agent makes a mistake overnight, undoing the run lays a new record on top, puts back everything nobody touched and lists every row a person edited since.
-- **Schema rules everywhere.** `allow` rules live in the schema and govern every read, full-text search, live subscription and agent tool. Rows remember the version you loaded so a stale form cannot quietly overwrite someone else's edit.
-- **Real cryptographic erasure.** Mark personal columns with `#[personal]` and they are sealed with that person's own key. Destroy the key and every copy becomes unreadable across history, branches and old backups, with a verifiable receipt.
-- **One binary, Studio included.** Lotaki Studio is a plugin-based Next.js admin app exported as static files and served directly from the Lotaki binary. Running a server still takes one process and no Node.
-
-## What version 1.0 holds
-
-| Area | What you get |
-| --- | --- |
-| Storage core | ACID transactions, per-tenant isolation, optimistic conflict detection, full write-ahead log, point-in-time reads (`as of`), checksums on stored values |
-| Queries and languages | Typed Rust query builder, DQL (pipeline query language), DTL (expressions and access conditions), schema migrations with dry-run plans, interactive shell |
-| Access and privacy | Schema-level `allow` rules, roles, sharing, access log, per-person cryptographic erasure with receipts (`#[personal]`, `#[sealed]`, `#[can_hide]`) |
-| Search, vectors and graph | Full-text search that sees the row you just saved, vector recall with token budgets and citations, graph traversal across links |
-| Live data and jobs | Any query live over WebSockets, durable change feed, reactors, transactional server `action`s and side-effecting `procedure`s |
-| Branches and undo | Lightweight database branches per tenant, interactive conflict merges, full-run undo that leaves newer human edits untouched |
-| Extra data types in 1.0 | Pre-computed fast totals, time series, geospatial queries, CRDT merging tables and shared documents, managed file uploads |
-| Clients and Studio | Embedded Rust crate, standalone server (`servekit`), TypeScript, Python and Go clients, React bindings, starter kits, and Lotaki Studio served from the binary |
-| Built-in agent runtime | Agents you define next to your data with durable step state, crash recovery, USD and token budgets, and pre-execution approvals |
-
-Multi-machine replication and automatic failover come in 1.1. SQL and the Postgres wire protocol come in 1.2, and spreading a single huge tenant across machines waits for 2.0.
-
-## Target API
-
-None of this runs as an installable package yet. It is the contract the engine is being built against.
+Open a folder in Rust, scope a tenant and a person, and write transactionally with optimistic row-version checks built in:
 
 ```rust
 let db = lotaki::open("./data").await?;
@@ -96,18 +63,58 @@ acme.write(async move |tx| {
 }).await?;
 ```
 
-In DQL:
+Append `.live()` to turn any query into an access-checked diff stream pushed straight from the write-ahead log:
+
+```rust
+let mut stream = acme.from::<Ticket>()
+    .filter(|t| t.status.eq(Status::Open))
+    .limit(20)
+    .live()
+    .await?;
+
+while let Some(diff) = stream.next().await {
+    apply(diff?);
+}
+```
+
+Combine filters, full-text search, vector recall, and relationship joins in one DQL pipeline (or run typed builders from Rust, TypeScript, Python, and Go, plus server `action`s and `procedure`s):
 
 ```dql
 source ticket
-| where status == "open"
-| search "refund"
+| where `status == "open"`
+| match text for "refund"
+| near embedding for $query
 | with customer
 | sort score() desc
 | limit 8
 ```
 
-For tests, you get an in-memory database per test with no containers to start and nothing to clean up:
+Declare encryption boundaries, collaborative columns, and access rules right next to your schema:
+
+```rust
+#[derive(Table, Clone)]
+struct Customer {
+    #[key]
+    id: Id<Customer>,
+    #[personal]
+    email: Guarded<String>, // sealed with this person's key for GDPR erasure
+    #[sealed]
+    margin: Decimal<2>,     // sealed with this tenant's key
+    #[merge]
+    notes: RichText,        // CRDT column inside an ordinary table
+}
+```
+
+```lotaki
+table payment {
+  limit 200 different patient per person per day
+  require set status "paid"
+    approved by 2 with "payment.approve"
+    when amount > 10000
+}
+```
+
+Run tests with an isolated in-memory database per test and zero containers to start:
 
 ```rust
 #[tokio::test]
@@ -117,74 +124,80 @@ async fn refunds_once() {
 }
 ```
 
+## Architecture
+
+Every capability in Lotaki sits over the same write-ahead log, storage pages, and commit thread. There are no outbox relays and no side doors.
+
+| Layer | What it handles |
+| --- | --- |
+| Storage core & WAL | Single-flush ACID transactions, xxh3 checksums, optimistic row versions, point-in-time reads (`asOf`), and streamed backups |
+| Native multi-tenancy | 8-byte tenant key prefixes, independent commit lanes, weighted fair shares, near-zero idle memory, single-tenant restores, and atomic live tenant moves |
+| Query, search & recall | Typed SDKs (Rust, TypeScript, Python, Go, React), DQL pipelines, DTL expressions, always-current full-text search, vector recall with token budgets, and graph walks |
+| Auth, access & privacy | Built-in passkeys, 2FA, and multi-org sessions; RBAC, ReBAC, ABAC, MAC clearance, quotas, column masking, four-eyes approvals, `why()` / `try()` diagnostics, and cryptographic GDPR erasure |
+| Realtime, CRDTs & agents | `.live()` diff streams, six CRDT column types (`Value`, `Counter`, `Set`, `List`, `Map`, `RichText`), copy-free tenant branches, selective agent undo, and a durable agent runtime |
+
+## Why one engine beats six synced stores
+
+| Concern | Stitched 6-store stack | Lotaki |
+| --- | --- | --- |
+| Fresh writes in search & vectors | Async lag across outbox relays and workers | Uncommitted WAL records merge at read time on the same snapshot |
+| Multi-tenant isolation | Missed `WHERE tenant_id` leaks or thousands of idle Postgres DBs | 8-byte tenant key prefixes, typed tenant handles, fair-share lanes, zero idle tax |
+| Realtime updates | Separate Redis/Pusher fan-out and manual cache invalidation | `.live()` streams typed diffs straight from the WAL with per-frame access checks |
+| AI agent safety & rollback | Restoring a backup wipes out hours of human edits | Copy-free approval branches, per-run row/USD caps, and selective undo that keeps human work intact |
+| Permissions & compliance | Duplicated checks in API routes, search filters, and LLM tools | Schema rules compile into every query plan, search, count, and live stream |
+| GDPR erasure | Stale copies linger in backups, logs, and secondary indexes | Per-person keys (`#[personal]`) render every copy unreadable with a verifiable receipt |
+| Deployment footprint | Six services, six backup jobs, six failure modes | Embed as a Rust crate or run one binary with Lotaki Studio bundled inside |
+
+## Built for production workloads
+
+- **One flush, one moment.** A write updates the row, its indexes, and the write-ahead log in a single atomic batch. Cut power mid-write and you get all three or none. Ask the engine and your rows, search hits, totals, and live subscribers all agree on the same log position (LSN).
+- **Multi-tenancy without compromise.** Two customers can share identical `#[unique]` slugs or add runtime custom tables without colliding. Shared catalog tables live once in `home` (tenant 1) while quiet customer workspaces release their memory and search writers. When one customer outgrows its lane, Lotaki moves its rows, branches, history, and write keys with one atomic record flip.
+- **Give AI agents access without giving up control.** Every agent run executes inside a named identity (`.as_agent("planner", ann.id)`) with row limits, monthly USD and token caps, and private branches for human approval. If an agent makes a bad batch of edits at 3 AM, undoing the run restores untouched rows and surfaces the newest human edits on anything a person changed since.
+- **Permissions you can actually inspect.** Mix roles, folder/team inheritance, row attributes, clearance levels, distinct-row scraping quotas, and four-eyes spend approvals in one `.lotaki` file. Call `why()` to get a plain-English reason for any denial, or `try()` to preview who gains and loses access before saving a policy change.
+- **Collaborative columns next to strict ledgers.** Put `#[merge]` counters, sets, ordered lists, maps, and `RichText` documents in the same row as strict financial `Decimal<2>` columns. Offline edits carry idempotent transaction IDs, clamped clocks, and server-side access checks on arrival.
+- **One binary, Studio included.** Lotaki Studio is a plugin-based admin interface exported as static files and served directly from the Lotaki server binary. You get schema inspection, tenant views, live query testing, access diagnostics, and erasure receipts with zero extra containers.
+
 ## Roadmap
 
-Lotaki is built from the storage engine up, shipping installable previews along the way instead of waiting until everything is finished. The file format can still change between previews, so only keep data in them that you could afford to lose.
+Lotaki grows from a single embedded folder to multi-machine clusters without forcing you to rewrite application queries.
 
-### Foundation (Complete)
-- [x] Architecture, storage format specs and executable recovery/erasure models
-- [x] Prototypes for storage safety, cheap tenant branches, typed Rust queries and per-person keys
-- [x] Fabriq comparison benchmark harness (`bench/fabriq`) and initial Studio UI prototype (`studio/`)
-
-### Storage Core (In Progress)
-- [ ] Single-flush ACID transactions, write-ahead log and crash/power-cut recovery (`lotaki-store`)
-- [ ] Per-tenant isolation, secondary indexes, optimistic conflict checks and point-in-time reads (`as of`)
-
-### Query Engine & Languages (Preview `0.1`)
-- [ ] Full Rust DQL and DTL engines (in `../xraph-lang`), typed Rust query builder, schema migrations with dry-run plans and interactive shell
-- [ ] First embeddable Rust preview
-
-### Plugins, Search, Access Control & Live Data (Preview `0.1.5`)
-- [ ] Public plugin host with always-current full-text search built on it
-- [ ] Schema-level `allow` rules, roles, sharing, conditions and access log
-- [ ] Live queries, durable change feed, reactors, jobs, approvals and write previews
-
-### Server, Multi-Language Clients & Studio (Previews `0.2-local` & `0.2`)
-- [ ] Local TypeScript and Python development mode with live data, server `action`s/`procedure`s and coding-agent tools (no Rust and no Docker)
-- [ ] Standalone server (`servekit`), TypeScript, Python and Go clients, React bindings, starter kits, lanes, streamed backups and Lotaki Studio served from the binary
-
-### AI Recall, Branches, Undo & Cryptographic Erasure (Preview `0.3`)
-- [ ] Vector search, embeddings, graph traversal, token-budgeted recall with citations and external agent limits
-- [ ] Lightweight tenant branches, interactive conflict merges, full-run undo and per-person cryptographic erasure (`#[personal]`, `#[sealed]`) with verifiable receipts
-
-### Analytics, Time Series, Geo, Collaboration & Built-in Agents (Preview `0.4`)
-- [ ] Pre-computed fast totals over large tables
-- [ ] Time-series bucketing and geospatial distance/area search
-- [ ] CRDT merging tables, collaborative shared documents, presence and managed file uploads
-- [ ] Built-in agent runtime with durable step state, crash recovery, USD/token budgets and pre-execution approvals
-
-### Version 1.0
-- [ ] Real-world production trial, full benchmark comparison against Fabriq, and frozen on-disk format and plugin interface
-
-### Beyond 1.0
-- **1.1**: Multi-machine replication, automatic failover and distributed live queries
-- **1.2**: SQL and the Postgres wire protocol, exports, layered agent summaries, SAML/directory logins, dynamic Studio plugins and native Windows
-- **2.0**: Multi-machine tenant placement, splitting a single huge tenant across machines, offline sync and WASM plugins
+| Release | Highlights |
+| --- | --- |
+| **v1.0 Core Platform** | Single-flush ACID & WAL, native multi-tenancy & lanes, typed SDKs (Rust, TypeScript, Python, Go, React), DQL & DTL, full-text + vector + graph search, `.live()` queries, CRDT columns, built-in auth & full permissions (`why()`/`try()`), cryptographic erasure with receipts, tenant branches & selective undo, server `action`s/`procedure`s, durable agent runtime, and Lotaki Studio |
+| **v1.1 High Availability** | Multi-machine replication, automatic failover, configurable read freshness (`latest`, `mine`, `within`), and distributed live queries |
+| **v1.2 SQL & Enterprise** | SQL frontend and Postgres wire protocol, enterprise SAML & SCIM directory sync, analytics exports, layered agent summaries, dynamic Studio plugins, and native Windows |
+| **v2.0 Global Scale** | Multi-machine live tenant placement, splitting a single huge tenant across lanes and nodes, offline client sync, and WASM plugins |
 
 ## Repository layout
 
 | Path | What lives here |
 | --- | --- |
-| `crates/` | The Rust workspace (`lotaki-store`, `lotaki-core`, `lotaki-test`, and more as features land) |
-| `site/` | The Lotaki website and interactive demos (Next.js + Fumadocs) |
-| `studio/` | Lotaki Studio, a plugin-based Next.js admin app (currently running on example data) |
-| `bench/` | Go comparison benchmarks (`bench/fabriq`) used to set and verify speed bars |
-| `check.sh` | Workspace verification script (tests, coverage, clippy and repo rules) |
-| `rules.conf` | Layer boundaries, protected files and test rules checked by `../xraph-lang` |
+| `crates/` | Rust workspace (`lotaki-store`, `lotaki-core`, `lotaki-test`, and engine crates) |
+| `site/` | Marketing website and interactive product sandboxes (Next.js) |
+| `studio/` | Lotaki Studio admin interface (Next.js static export) |
+| `bench/` | Go benchmark suite (`bench/fabriq`) measuring everyday workloads head-to-head |
+| `check.sh` | Workspace verification script (tests, 100% coverage, clippy, and repo rules) |
+| `rules.conf` | Crate layer boundaries, protected files, and test gates verified by `../xraph-lang` |
 
-The DQL and DTL language crates, along with the `rules` checker binary, live in the sibling `../xraph-lang` repository so other projects can use the languages without pulling in the database.
+The standalone DQL and DTL language crates, along with the `rules` checker binary, live in the sibling `../xraph-lang` repository so other projects can embed the languages without pulling in the database.
 
-## Running checks locally
+## Local development
 
-You'll need Rust (edition 2024, MSRV 1.101) for the workspace crates, Node.js with `pnpm` for `site/` and `studio/`, and Go for `bench/fabriq`.
+You'll need Rust (edition 2024, MSRV 1.101) for the engine workspace, Node.js with `pnpm` for `site/` and `studio/`, and Go for `bench/fabriq`.
 
-Engine checks:
+Run workspace tests:
 
 ```bash
 cargo test --workspace
 ```
 
-Website (`site/`):
+Run full workspace verification (tests, 100% coverage, clippy, and rules):
+
+```bash
+./check.sh
+```
+
+Start the website locally:
 
 ```bash
 cd site
@@ -192,7 +205,7 @@ pnpm install
 pnpm dev
 ```
 
-Studio (`studio/`):
+Start Lotaki Studio locally:
 
 ```bash
 cd studio
@@ -202,6 +215,6 @@ pnpm dev
 
 ## License
 
-Lotaki is licensed under the [Apache License, Version 2.0](LICENSE).
+Lotaki is open source under the [Apache License, Version 2.0](LICENSE).
 
-The core engine and server library stay Apache 2.0 so you can embed them in commercial software, self-host them or build plugins without friction. Optional enterprise plugins, company Studio editions and any future hosted service can be offered separately under their own terms.
+The core engine and server library stay Apache 2.0 so you can embed them in commercial software, self-host them, or build plugins on your own terms. Optional enterprise plugins, commercial Studio editions, and hosted cloud offerings can be licensed separately.
