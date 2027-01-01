@@ -1109,6 +1109,24 @@ fn oversized_version_file_rejected_before_reading_and_keeps_orphans() {
 }
 
 #[test]
+fn accepts_version_file_above_1_mib_and_below_64_mib() {
+    let tmp = TempDir::new("ver-2mib-ok");
+    fs::create_dir_all(tmp.path().join("tables")).expect("create tables dir");
+    let tables = build_tables_section(&[&[][..]]);
+    let padding = vec![0u8; 2 * 1024 * 1024];
+    write_version_and_current(tmp.path(), 2, &[("tables", &tables), ("other", &padding)]);
+
+    assert_eq!(
+        check_and_clean_tree_dir(tmp.path(), "row"),
+        Ok(CheckedTableDir {
+            version_id: 2,
+            table_ids: vec![],
+            removed_orphans: 0,
+        })
+    );
+}
+
+#[test]
 fn orphan_non_active_version_dir_and_symlink_rejected() {
     let tmp_dir = TempDir::new("orphan-v99-dir");
     let _ = write_healthy_tree(tmp_dir.path(), 1, &[&[][..]]);
