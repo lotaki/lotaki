@@ -1,0 +1,15 @@
+[package]
+name = "lotaki-schema"
+description = "Typed schema wrappers, decimals, dates, zones, and table traits."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+lotaki-store = { path = "../lotaki-store" }
+lotaki-core = { path = "../lotaki-core" }
+
+[lints]
+workspace = true
