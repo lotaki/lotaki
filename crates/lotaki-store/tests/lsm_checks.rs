@@ -7,7 +7,7 @@ use lotaki_store::{StoreError, xxh3};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -905,5 +905,172 @@ fn verify_all_before_delete_keeps_orphans_on_every_defect() {
         assert!(root_tmp.exists(), "{tag}: a.tmp must remain");
         assert!(orphan_tbl.exists(), "{tag}: tables/99 must remain");
         assert!(tbl_tmp.exists(), "{tag}: tables/b.tmp must remain");
+    }
+}
+
+struct RestoreMode {
+    path: PathBuf,
+    mode: u32,
+}
+
+impl RestoreMode {
+    fn set(path: &Path, new_mode: u32, restore_mode: u32) -> Self {
+        fs::set_permissions(path, fs::Permissions::from_mode(new_mode)).expect("set permissions");
+        Self {
+            path: path.to_path_buf(),
+            mode: restore_mode,
+        }
+    }
+}
+
+impl Drop for RestoreMode {
+    fn drop(&mut self) {
+        let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(self.mode));
+    }
+}
+
+#[test]
+fn orphan_non_active_version_dir_and_symlink_rejected() {
+    let tmp_dir = TempDir::new("orphan-v99-dir");
+    let _ = write_healthy_tree(tmp_dir.path(), 1, &[]);
+    let v99_dir = tmp_dir.path().join("v99");
+    fs::create_dir(&v99_dir).expect("mkdir v99");
+    assert_damaged_only_table(
+        check_and_clean_tree_dir(tmp_dir.path(), "row"),
+        "row",
+        &["v99", &tmp_dir.path().to_string_lossy()],
+    );
+    assert!(v99_dir.is_dir());
+    assert!(tmp_dir.path().join("current").exists());
+    assert!(tmp_dir.path().join("v1").exists());
+
+    let tmp_link = TempDir::new("orphan-v99-symlink");
+    let _ = write_healthy_tree(tmp_link.path(), 1, &[]);
+    let v99_link = tmp_link.path().join("v99");
+    symlink(tmp_link.path().join("current"), &v99_link).expect("symlink v99");
+    assert_damaged_only_table(
+        check_and_clean_tree_dir(tmp_link.path(), "row"),
+        "row",
+        &["v99", &tmp_link.path().to_string_lossy()],
+    );
+    assert!(
+        fs::symlink_metadata(&v99_link)
+            .expect("lstat v99")
+            .file_type()
+            .is_symlink()
+    );
+    assert!(tmp_link.path().join("current").exists());
+    assert!(tmp_link.path().join("v1").exists());
+}
+
+// covers: Damaged file
+#[test]
+fn check_sfa_file_rejects_short_second_toc_entry_after_valid_first() {
+    let tmp = TempDir::new("sfa-short-entry2");
+    let tmp_str = tmp.path().to_string_lossy().into_owned();
+
+    // count = 2, rest = 18 (entry 1 hdr) + 20 (entry 1 name) + 16 (short entry 2) = 54 bytes.
+    // 2 * 18 == 36 <= 54 passes the pre-check, entry 1 parses cleanly, then 16 < 18 bytes remain.
+    let mut toc = Vec::with_capacity(8 + 54);
+    toc.extend_from_slice(b"TOC!");
+    toc.extend_from_slice(&2u32.to_le_bytes());
+    toc.extend_from_slice(&0u64.to_le_bytes());
+    toc.extend_from_slice(&0u64.to_le_bytes());
+    toc.extend_from_slice(&20u16.to_le_bytes());
+    toc.extend_from_slice(&[b'a'; 20]);
+    toc.extend_from_slice(&[0u8; 16]);
+    assert_eq!(toc.len(), 62);
+
+    let p = tmp.path().join("short_entry2.sfa");
+    fs::write(&p, build_sfa_with_raw_toc(b"", &toc)).expect("write short entry 2");
+    assert_damaged_only_table(
+        check_sfa_file(&p, "row", DEFAULT_MAX_TOC_BYTES),
+        "row",
+        &[&tmp_str, "aaaaaaaaaaaaaaaaaaaa", "short_entry2.sfa"],
+    );
+}
+
+#[test]
+fn permission_errors_return_damaged_without_leaking_paths_or_bytes() {
+    // read_dir error on tables/ (0o000: stat succeeds, read_dir fails with EACCES).
+    {
+        let tmp = TempDir::new("perm-readdir");
+        let _ = write_healthy_tree(tmp.path(), 1, &[]);
+        let tables_dir = tmp.path().join("tables");
+        let secret_file = tables_dir.join(format!("{SECRET_NAME}.bin"));
+        fs::write(&secret_file, SECRET_DATA).expect("write secret");
+        let _guard = RestoreMode::set(&tables_dir, 0o000, 0o755);
+        assert_damaged_only_table(
+            check_and_clean_tree_dir(tmp.path(), "row"),
+            "row",
+            &[
+                SECRET_NAME,
+                "SECRET_FILE_BYTES",
+                &tmp.path().to_string_lossy(),
+            ],
+        );
+    }
+
+    // symlink_metadata error in scan_dir (0o400: read_dir succeeds, child lstat fails with EACCES).
+    {
+        let tmp = TempDir::new("perm-lstat");
+        let _ = write_healthy_tree(tmp.path(), 1, &[]);
+        let tables_dir = tmp.path().join("tables");
+        fs::write(tables_dir.join("99"), SECRET_DATA).expect("write orphan 99");
+        let _guard = RestoreMode::set(&tables_dir, 0o400, 0o755);
+        assert_damaged_only_table(
+            check_and_clean_tree_dir(tmp.path(), "row"),
+            "row",
+            &["99", "SECRET_FILE_BYTES", &tmp.path().to_string_lossy()],
+        );
+    }
+
+    // File::open error on current (0o000: lstat succeeds with len 25, open fails with EACCES).
+    {
+        let tmp = TempDir::new("perm-open-current");
+        let _ = write_healthy_tree(tmp.path(), 1, &[]);
+        let current_path = tmp.path().join("current");
+        let _guard = RestoreMode::set(&current_path, 0o000, 0o644);
+        assert_damaged_only_table(
+            check_and_clean_tree_dir(tmp.path(), "row"),
+            "row",
+            &[&tmp.path().to_string_lossy()],
+        );
+    }
+
+    // File::open error on sfa file (0o000: lstat succeeds with len >= 38, open fails with EACCES).
+    {
+        let tmp = TempDir::new("perm-open-sfa");
+        let sfa_path = tmp.path().join("unreadable.sfa");
+        fs::write(&sfa_path, build_sfa(&[("data", SECRET_DATA)])).expect("write sfa");
+        let _guard = RestoreMode::set(&sfa_path, 0o000, 0o644);
+        assert_damaged_only_table(
+            check_sfa_file(&sfa_path, "row", DEFAULT_MAX_TOC_BYTES),
+            "row",
+            &[
+                "unreadable.sfa",
+                "SECRET_FILE_BYTES",
+                &tmp.path().to_string_lossy(),
+            ],
+        );
+    }
+
+    // fs::remove_file error on orphan table file (0o555: verification passes, unlink fails with EACCES).
+    {
+        let tmp = TempDir::new("perm-remove-orphan");
+        let _ = write_healthy_tree(tmp.path(), 1, &[]);
+        let tables_dir = tmp.path().join("tables");
+        let orphan_tbl = tables_dir.join("99");
+        fs::write(&orphan_tbl, SECRET_DATA).expect("write orphan 99");
+        let _guard = RestoreMode::set(&tables_dir, 0o555, 0o755);
+        assert_damaged_only_table(
+            check_and_clean_tree_dir(tmp.path(), "row"),
+            "row",
+            &["99", "SECRET_FILE_BYTES", &tmp.path().to_string_lossy()],
+        );
+        assert!(
+            orphan_tbl.exists(),
+            "orphan 99 must remain after failed unlink"
+        );
     }
 }
