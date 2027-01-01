@@ -24,6 +24,7 @@ struct FlatSpace {
     parent: Option<(SpaceId, Lsn)>,
     depth: usize,
     oldest_kept: Option<Lsn>,
+    floor: Lsn,
     current: VisibleMap,
     snaps: BTreeMap<Lsn, VisibleMap>,
     last_change: BTreeMap<Vec<u8>, Lsn>,
@@ -221,6 +222,7 @@ impl HistoryTarget for FlatCopyTarget {
                 parent: None,
                 depth: 0,
                 oldest_kept: None,
+                floor: Lsn(0),
                 current: empty,
                 snaps,
                 last_change: BTreeMap::new(),
@@ -245,13 +247,15 @@ impl HistoryTarget for FlatCopyTarget {
             if reach > self.lsn {
                 return Err(HistoryError::MomentNotKept);
             }
-            if let Some(prev) = space.oldest_kept
-                && reach < prev
-            {
+            if reach < space.floor {
                 return Err(HistoryError::BackwardsReach);
             }
+            space.oldest_kept = Some(reach);
+            space.floor = reach;
+        } else {
+            space.oldest_kept = None;
+            space.floor = self.lsn;
         }
-        space.oldest_kept = oldest_kept;
         Ok(())
     }
 
@@ -318,6 +322,7 @@ impl HistoryTarget for FlatCopyTarget {
                 parent: Some((parent, start)),
                 depth: parent_depth + 1,
                 oldest_kept: None,
+                floor: Lsn(0),
                 current: base,
                 snaps,
                 last_change: BTreeMap::new(),
@@ -1358,13 +1363,16 @@ fn ids_and_tenant_history_window_rules() {
         assert_eq!(p.oracle.lsn(), Lsn(2));
         assert_eq!(p.get_at(t1, Lsn(0), b"k"), Err(HistoryError::MomentNotKept));
 
-        // Some -> None turns history off; None -> Some(r) is allowed for any r <= current_lsn.
+        // Some -> None turns history off and raises the retention floor to current_lsn.
         p.set_history_reach(t1, None).unwrap();
         assert_eq!(p.kept_moments(t1).unwrap(), vec![Lsn(2)]);
         assert_eq!(p.get_at(t1, Lsn(1), b"k"), Err(HistoryError::MomentNotKept));
-        p.set_history_reach(t1, Some(Lsn(0))).unwrap();
-        assert_eq!(p.kept_moments(t1).unwrap(), vec![Lsn(0), Lsn(1), Lsn(2)]);
-        assert_eq!(p.get_at(t1, Lsn(0), b"k").unwrap(), None);
+        assert_eq!(
+            p.set_history_reach(t1, Some(Lsn(1))),
+            Err(HistoryError::BackwardsReach)
+        );
+        p.set_history_reach(t1, Some(Lsn(2))).unwrap();
+        assert_eq!(p.kept_moments(t1).unwrap(), vec![Lsn(2)]);
         assert_eq!(p.get_at(t1, Lsn(2), b"k").unwrap(), Some(b"v".to_vec()));
 
         // Unknown space checks on put/delete/kept_moments/get_at/scan_at/drop_branch.
