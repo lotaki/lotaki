@@ -321,6 +321,9 @@ fn parse_rfc3339_year(bytes: &[u8]) -> Result<(i64, &[u8]), SchemaError> {
     } else {
         year_abs
     };
+    if !(-290_309..=294_248).contains(&year) {
+        return Err(SchemaError::Overflow);
+    }
     Ok((year, after_year))
 }
 
@@ -430,9 +433,6 @@ impl FromStr for Time {
         };
         let (frac_micros, tail) = parse_rfc3339_frac(dt.tail)?;
         let offset_micros = parse_rfc3339_offset(tail)?;
-        if !(-290_309..=294_248).contains(&year) {
-            return Err(SchemaError::Overflow);
-        }
         let days = i128::from(days_from_civil(year, dt.month, dt.day));
         let tod = i128::from(dt.hour)
             .wrapping_mul(i128::from(MICROS_PER_HOUR))

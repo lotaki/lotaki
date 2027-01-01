@@ -9,14 +9,13 @@ use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::marker::PhantomData;
 use std::str::FromStr;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const ENTROPY_POOL_BYTES: usize = 512;
 
-static ID_LAST_MS: AtomicU64 = AtomicU64::new(0);
-static ID_SEQ: OnceLock<AtomicU64> = OnceLock::new();
+static ID_STATE: AtomicU64 = AtomicU64::new(0);
+static NEXT_POOL_ID: AtomicU64 = AtomicU64::new(1);
 
 struct EntropyPool {
     buf: [u8; ENTROPY_POOL_BYTES],
@@ -32,6 +31,9 @@ impl EntropyPool {
         self.refills = self.refills.wrapping_add(1);
         let mut state = current_unix_nanos()
             ^ u64::from(std::process::id()).rotate_left(32)
+            ^ NEXT_POOL_ID
+                .fetch_add(1, AtomicOrdering::Relaxed)
+                .rotate_left(17)
             ^ self.refills.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let (chunks, _) = self.buf.as_chunks_mut::<8>();
         for chunk in chunks {
@@ -118,22 +120,31 @@ pub struct Id<T> {
 impl<T> Id<T> {
     /// Generates a new RFC 9562 UUID v7 identifier with version `7` and variant `10` bits.
     ///
-    /// The timestamp prefix reads live Unix milliseconds via an atomic `fetch_max` watermark so
-    /// the prefix advances with the clock and never moves backward. A process-wide atomic sequence
-    /// counter seeded from buffered entropy masked to `0x07FF` increments on each call so
-    /// sequential identifiers strictly increase even beyond 4,096 identifiers per millisecond.
-    /// Random bytes come from a thread-local 512-byte `/dev/urandom` pool (refilled once per 64
-    /// identifiers per thread) mixed by XOR with `SplitMix64` output seeded from Unix nanoseconds, process
-    /// ID, and a per-thread refill counter.
+    /// The timestamp prefix and sub-millisecond sequence share a single packed `AtomicU64`
+    /// `(ms << 12) | seq` updated via `try_update`. Whenever live Unix milliseconds exceed the
+    /// stored millisecond (`prev >> 12`), the state resets to `(now_ms << 12) | seq_seed` using a
+    /// random value in `0..=2047` drawn separately from the payload random bytes. Otherwise the
+    /// packed value increments by 1 so sequential identifiers strictly increase even beyond 4,096
+    /// identifiers per millisecond and never move backward. Random bytes come from a thread-local
+    /// 512-byte `/dev/urandom` pool (refilled once per 64 identifiers per thread) mixed by XOR
+    /// with `SplitMix64` output seeded from Unix nanoseconds, process ID, a process-wide pool ID,
+    /// and a per-thread refill counter.
     #[must_use]
     pub fn new() -> Self {
         let now_ms = current_unix_ms();
-        let prev_ms = ID_LAST_MS.fetch_max(now_ms, AtomicOrdering::AcqRel);
-        let base_ms = prev_ms.max(now_ms);
-        let seq = ID_SEQ
-            .get_or_init(|| AtomicU64::new(u64::from_le_bytes(next_random_bytes()) & 0x07FF))
-            .fetch_add(1, AtomicOrdering::Relaxed);
-        let tick = (base_ms << 12).wrapping_add(seq);
+        let seq_seed = u64::from_le_bytes(next_random_bytes()) & 0x07FF;
+        let mut tick = 0_u64;
+        let _updated = ID_STATE
+            .try_update(AtomicOrdering::AcqRel, AtomicOrdering::Acquire, |prev| {
+                let next = if now_ms > (prev >> 12) {
+                    (now_ms << 12) | seq_seed
+                } else {
+                    prev.wrapping_add(1)
+                };
+                tick = next;
+                Some(next)
+            })
+            .is_ok();
         let [_, _, t0, t1, t2, t3, t4, t5] = (tick >> 12).to_be_bytes();
         let [_, _, _, _, _, _, s_hi, s_lo] = tick.to_be_bytes();
         let [r0, r1, r2, r3, r4, r5, r6, r7] = next_random_bytes();
