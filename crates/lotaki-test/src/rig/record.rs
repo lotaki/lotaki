@@ -1470,11 +1470,14 @@ pub(crate) fn replay_phase1(
                 if let Some(data) = state.inodes.get_mut(inode) {
                     data.sync_non_poisoned();
                     let frozen = data.poison_len_frozen;
-                    let poisoned = &data.poisoned_ranges;
+                    let mut unpromoted = data.poisoned_ranges.clone();
+                    if frozen {
+                        unpromoted.push((data.synced.len() as u64, u64::MAX));
+                    }
                     if let Some(list) = pending_file.get_mut(inode) {
                         let mut kept = Vec::new();
                         for mut p in list.drain(..) {
-                            let next_ranges = intersect_ranges(&p.ranges, poisoned);
+                            let next_ranges = intersect_ranges(&p.ranges, &unpromoted);
                             if (p.touches_len && frozen) || !next_ranges.is_empty() {
                                 if !next_ranges.is_empty() {
                                     p.ranges = next_ranges;
