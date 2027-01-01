@@ -18,6 +18,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, ErrorKind};
 use std::panic::catch_unwind;
 use std::str::FromStr;
+use std::thread;
+use std::time::Duration;
 
 const TEN_POW_38_MINUS_1: i128 = 99_999_999_999_999_999_999_999_999_999_999_999_999;
 const TEN_POW_38: i128 = 100_000_000_000_000_000_000_000_000_000_000_000_000;
@@ -148,6 +150,64 @@ fn id_new_uniqueness_v7_bits_and_monotonic_order() {
             "sequential Id::new values must strictly increase"
         );
     }
+}
+
+fn unix_ms_from_id<T>(id: Id<T>) -> u64 {
+    let bytes = id.as_bytes();
+    u64::from_be_bytes([
+        0, 0, bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5],
+    ])
+}
+
+#[test]
+fn id_new_advances_timestamp_after_sleep() {
+    let id1 = Id::<CircularA>::new();
+    thread::sleep(Duration::from_millis(60));
+    let id2 = Id::<CircularA>::new();
+
+    for id in [id1, id2] {
+        let bytes = id.as_bytes();
+        assert_eq!(bytes[6] >> 4, 7, "UUID version nibble must be 7");
+        assert_eq!(bytes[8] >> 6, 2, "UUID variant top bits must be 10");
+    }
+
+    let ms1 = unix_ms_from_id(id1);
+    let ms2 = unix_ms_from_id(id2);
+    assert!(
+        ms2 >= ms1 + 40,
+        "expected ms2 ({ms2}) >= ms1 + 40 ({})",
+        ms1 + 40
+    );
+    assert!(id1 < id2, "later Id::new value must sort after earlier one");
+}
+
+#[test]
+fn id_new_multithread_uniqueness() {
+    let threads = 8_usize;
+    let per_thread = 500_usize;
+    let mut handles = Vec::with_capacity(threads);
+
+    for _ in 0..threads {
+        handles.push(thread::spawn(move || {
+            let mut batch = Vec::with_capacity(per_thread);
+            for _ in 0..per_thread {
+                batch.push(Id::<CircularA>::new());
+            }
+            batch
+        }));
+    }
+
+    let mut seen = HashSet::with_capacity(threads * per_thread);
+    for handle in handles {
+        let batch = must_ok(handle.join(), "join id generator thread");
+        for id in batch {
+            let bytes = id.as_bytes();
+            assert_eq!(bytes[6] >> 4, 7, "UUID version nibble must be 7");
+            assert_eq!(bytes[8] >> 6, 2, "UUID variant top bits must be 10");
+            assert!(seen.insert(id), "concurrent Id::new produced duplicate");
+        }
+    }
+    assert_eq!(seen.len(), threads * per_thread);
 }
 
 #[test]
@@ -765,6 +825,20 @@ fn unrounded_decimal_rounding_modes_and_overflow() {
         Ok(dec::<2>(-1))
     );
 
+    let exact_scale = dec::<1>(15).times(dec::<1>(20));
+    assert_eq!(exact_scale.round_half_up::<2>(), Ok(dec::<2>(300)));
+    assert_eq!(
+        exact_scale.round_half_away_from_zero::<2>(),
+        Ok(dec::<2>(300))
+    );
+
+    let neg_one_and_half = dec::<3>(-1005).times(dec::<0>(1));
+    assert_eq!(neg_one_and_half.round_half_up::<2>(), Ok(dec::<2>(-100)));
+    assert_eq!(
+        neg_one_and_half.round_half_away_from_zero::<2>(),
+        Ok(dec::<2>(-101))
+    );
+
     let up_scale = dec::<1>(15).times(dec::<0>(1));
     assert_eq!(up_scale.round_half_up::<3>(), Ok(dec::<3>(1500)));
     assert_eq!(
@@ -945,7 +1019,13 @@ const END_OF_DAY_CASES: &[(&str, (i32, u8, u8), &str)] = &[
         "2027-01-15T18:29:59.999999Z",
     ),
     ("Etc/GMT+12", (9999, 12, 31), "10000-01-01T11:59:59.999999Z"),
+    (
+        "America/New_York",
+        (9999, 12, 31),
+        "10000-01-01T04:59:59.999999Z",
+    ),
     ("Etc/GMT-14", (1, 1, 1), "0001-01-01T09:59:59.999999Z"),
+    ("Australia/Sydney", (1, 1, 1), "0001-01-01T12:59:59.999999Z"),
     (
         "America/New_York",
         (2027, 3, 13),
@@ -1146,6 +1226,7 @@ fn time_display_parse_and_round_trip() {
         "-970-01-01T00:00:00Z",
         "+2027-01-01T00:00:00Z",
         "02027-01-01T00:00:00Z",
+        "-0000-01-01T00:00:00Z",
         "1970-01-01T00:00:00",
         "",
     ] {
@@ -1162,6 +1243,38 @@ fn time_display_parse_and_round_trip() {
     );
     assert_eq!(
         Time::from_str("-290308-12-21T19:59:05.224191Z"),
+        Err(SchemaError::Overflow)
+    );
+}
+
+#[test]
+fn time_parse_overflow_and_offset_bounds() {
+    for over in [
+        "50505469855533200-01-01T00:00:00Z",
+        "50505469855532800-01-01T00:00:00Z",
+        "-50505469855533200-01-01T00:00:00Z",
+        "-50505469855532800-01-01T00:00:00Z",
+        "294248-01-01T00:00:00Z",
+        "-290309-01-01T00:00:00Z",
+        "9223372036854775807-01-01T00:00:00Z",
+    ] {
+        assert_eq!(Time::from_str(over), Err(SchemaError::Overflow), "{over:?}");
+    }
+
+    assert_eq!(
+        Time::from_str("294247-01-10T05:00:54.775807+01:00"),
+        Ok(Time::from_unix_micros(i64::MAX))
+    );
+    assert_eq!(
+        Time::from_str("294247-01-10T04:00:54.775807-00:01"),
+        Err(SchemaError::Overflow)
+    );
+    assert_eq!(
+        Time::from_str("-290308-12-21T18:59:05.224192-01:00"),
+        Ok(Time::from_unix_micros(i64::MIN))
+    );
+    assert_eq!(
+        Time::from_str("-290308-12-21T19:59:05.224192+00:01"),
         Err(SchemaError::Overflow)
     );
 }
@@ -1315,6 +1428,19 @@ fn zone_supported_names_aliases_version_and_unknowns() {
     assert_eq!(utc, etc_utc);
     assert_eq!(utc.name(), etc_utc.name());
     assert_eq!(hash_of(&utc), hash_of(&etc_utc));
+
+    let sample_date = must_ok(Date::from_ymd(2027, 1, 15), "2027-01-15");
+    for gmt_alias in ["Etc/GMT", "Etc/GMT0", "Etc/GMT+0", "Etc/GMT-0"] {
+        let z = must_ok(Zone::parse(gmt_alias), gmt_alias);
+        assert_eq!(z, utc, "{gmt_alias} equality with UTC");
+        assert_eq!(z.name(), utc.name(), "{gmt_alias} canonical name");
+        assert_eq!(hash_of(&z), hash_of(&utc), "{gmt_alias} hash");
+        assert_eq!(
+            must_ok(sample_date.end_of_day(z), gmt_alias).to_string(),
+            "2027-01-15T23:59:59.999999Z",
+            "{gmt_alias} end_of_day"
+        );
+    }
 
     let kolkata = must_ok(Zone::parse("Asia/Kolkata"), "Asia/Kolkata");
     let calcutta = must_ok(Zone::parse("Asia/Calcutta"), "Asia/Calcutta");
@@ -1481,6 +1607,9 @@ fn traits_column_handle_and_protection() {
     assert_eq!(cloned.name, "secret");
     assert!(format!("{SECRET:?}").contains("Column"));
     assert!(format!("{SECRET:?}").contains("secret"));
+
+    let runtime_col: Column<NonCopyTable, Guarded<String>> = Column::new("runtime_secret");
+    assert_eq!(runtime_col.name, "runtime_secret");
 
     require_no_people(std::marker::PhantomData::<S1>);
     require_one_people(std::marker::PhantomData::<S2>);
