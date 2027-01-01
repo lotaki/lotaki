@@ -90,6 +90,24 @@ fn validate_kill_config(worker_exe: &Path, cfg: KillConfig) -> Result<(), RigErr
             "kill_wait_timeout must be > 0".to_owned(),
         ));
     }
+    let now = Instant::now();
+    let margin = Duration::from_secs(3600);
+    if now
+        .checked_add(cfg.max_delay.saturating_add(margin))
+        .is_none()
+    {
+        return Err(RigError::InvalidConfig(
+            "max_delay overflows Instant".to_owned(),
+        ));
+    }
+    if now
+        .checked_add(cfg.kill_wait_timeout.saturating_add(margin))
+        .is_none()
+    {
+        return Err(RigError::InvalidConfig(
+            "kill_wait_timeout overflows Instant".to_owned(),
+        ));
+    }
     let meta = fs::metadata(worker_exe)
         .map_err(|e| RigError::InvalidConfig(format!("worker_exe inaccessible: {e}")))?;
     if !meta.is_file() {
@@ -175,7 +193,9 @@ fn wait_or_kill_child(
     kill_wait_timeout: Duration,
     report: &mut KillReport,
 ) -> Result<(), RigError> {
-    let deadline = Instant::now() + delay;
+    let deadline = Instant::now()
+        .checked_add(delay)
+        .expect("validated delay fits Instant");
     let mut early_status = None;
     while Instant::now() < deadline {
         if let Some(status) = child.try_wait().expect("try_wait worker") {
@@ -203,7 +223,9 @@ fn wait_or_kill_child(
         }
         None => {
             let _ = child.kill();
-            let kill_deadline = Instant::now() + kill_wait_timeout;
+            let kill_deadline = Instant::now()
+                .checked_add(kill_wait_timeout)
+                .expect("validated kill_wait_timeout fits Instant");
             loop {
                 if child.try_wait().expect("try_wait worker").is_some() {
                     break;
@@ -237,8 +259,10 @@ fn record_verify_result(
         }
         Ok(Err(err)) => return Err(err),
         Ok(Ok(kv)) => {
-            report.disk_saves_verified += kv.disk_verified;
-            report.soon_saves_verified += kv.soon_verified;
+            report.disk_saves_verified =
+                report.disk_saves_verified.saturating_add(kv.disk_verified);
+            report.soon_saves_verified =
+                report.soon_saves_verified.saturating_add(kv.soon_verified);
             if let Some(msg) = kv.silent_loss {
                 report.silent_losses += 1;
                 record_first(&mut report.first_failure, format!("iter {iter}: {msg}"));
@@ -331,6 +355,9 @@ fn run_kill_loop_unix(
 }
 
 /// Runs `worker_exe` repeatedly, kills it with `SIGKILL` after seeded delays, and verifies acks.
+///
+/// Each call writes into a fresh `run_*` subdirectory under `work_dir` and retains it for
+/// inspection.
 pub fn run_kill_loop(
     worker_exe: &Path,
     work_dir: &Path,

@@ -74,18 +74,26 @@ case "$fs" in
 esac
 
 case "$image_mb" in
-    ''|*[!0-9]*|0)
-        echo "error: --image-mb must be a positive integer" >&2
+    ''|*[!0-9]*|0*)
+        echo "error: --image-mb must be a positive integer without leading zeros" >&2
         exit 2
         ;;
 esac
+if [ "${#image_mb}" -gt 7 ] || [ "$image_mb" -gt 1048576 ]; then
+    echo "error: --image-mb must be <= 1048576" >&2
+    exit 2
+fi
+if [ "$fs" = "xfs" ] && [ "$image_mb" -lt 300 ]; then
+    echo "error: xfs requires --image-mb >= 300 (xfsprogs >= 5.17 requires at least 300 MB)" >&2
+    exit 2
+fi
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "error: dm-flakey power-cut harness requires root" >&2
     exit 2
 fi
 
-for tool in dmsetup losetup mount umount; do
+for tool in dd dmsetup losetup mount umount; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         echo "error: missing required Linux tool: $tool" >&2
         exit 2
@@ -102,10 +110,16 @@ if ! command -v "$mkfs_tool" >/dev/null 2>&1; then
     exit 2
 fi
 
-mkdir -p "$work_dir"
+setup_fail() {
+    echo "error: $1" >&2
+    exit 2
+}
+
+mkdir -p "$work_dir" || setup_fail "failed to create work dir: $work_dir"
+work_dir=$(CDPATH='' cd -- "$work_dir" && pwd) || setup_fail "failed to canonicalize work dir: $work_dir"
 img="$work_dir/disk.img"
 mnt="$work_dir/mnt"
-mkdir -p "$mnt"
+mkdir -p "$mnt" || setup_fail "failed to create mount dir: $mnt"
 
 loopdev=''
 dm_name="lotaki_flakey_$$"
@@ -114,33 +128,45 @@ dm_active=0
 mounted=0
 
 cleanup() {
+    rc=$?
+    trap - EXIT HUP INT TERM
     set +e
     if [ "$mounted" -eq 1 ]; then
-        umount "$mnt" >/dev/null 2>&1
+        if ! umount "$mnt" >/dev/null 2>&1; then
+            echo "warning: failed to unmount $mnt" >&2
+        fi
     fi
     if [ "$dm_active" -eq 1 ]; then
-        dmsetup remove "$dm_name" >/dev/null 2>&1
+        if ! dmsetup remove --retry "$dm_name" >/dev/null 2>&1; then
+            echo "warning: failed to remove dm device $dm_name" >&2
+        fi
     fi
     if [ -n "$loopdev" ]; then
-        losetup -d "$loopdev" >/dev/null 2>&1
+        if ! losetup -d "$loopdev" >/dev/null 2>&1; then
+            echo "warning: failed to detach loop device $loopdev" >&2
+        fi
     fi
+    exit "$rc"
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-dd if=/dev/zero of="$img" bs=1M count="$image_mb" >/dev/null 2>&1
-loopdev=$(losetup --find --show "$img")
+dd if=/dev/zero of="$img" bs=1M count="$image_mb" >/dev/null 2>&1 || setup_fail "dd failed for $img"
+loopdev=$(losetup --find --show "$img") || setup_fail "losetup failed for $img"
 sectors=$((image_mb * 2048))
 
 if [ "$fs" = "ext4" ]; then
-    mkfs.ext4 -F -q "$loopdev"
+    mkfs.ext4 -F -q "$loopdev" || setup_fail "mkfs.ext4 failed for $loopdev"
 else
-    mkfs.xfs -f -q "$loopdev"
+    mkfs.xfs -f -q "$loopdev" || setup_fail "mkfs.xfs failed for $loopdev"
 fi
 
 # Start with writes passing through normally, then switch to drop_writes to cut power.
-dmsetup create "$dm_name" --table "0 $sectors flakey $loopdev 0 3600 0"
+dmsetup create "$dm_name" --table "0 $sectors flakey $loopdev 0 3600 0" || setup_fail "dmsetup create failed for $dm_name"
 dm_active=1
-mount "$dm_dev" "$mnt"
+mount "$dm_dev" "$mnt" || setup_fail "mount failed for $dm_dev on $mnt"
 mounted=1
 
 export LOTAKI_POWER_CUT_MOUNT="$mnt"
@@ -150,17 +176,17 @@ if ! sh -c "$workload"; then
 fi
 
 # Simulate sudden power loss by dropping subsequent unflushed writebacks.
-dmsetup suspend --nolockfs "$dm_name"
-dmsetup load "$dm_name" --table "0 $sectors flakey $loopdev 0 0 3600 1 drop_writes"
-dmsetup resume "$dm_name"
-umount "$mnt"
+dmsetup suspend --nolockfs --noflush "$dm_name" || setup_fail "dmsetup suspend failed for $dm_name"
+dmsetup load "$dm_name" --table "0 $sectors flakey $loopdev 0 0 3600 1 drop_writes" || setup_fail "dmsetup load drop_writes failed for $dm_name"
+dmsetup resume "$dm_name" || setup_fail "dmsetup resume drop_writes failed for $dm_name"
+umount "$mnt" || setup_fail "umount failed for $mnt"
 mounted=0
 
 # Restore linear pass-through and remount so the filesystem replays its journal.
-dmsetup suspend "$dm_name"
-dmsetup load "$dm_name" --table "0 $sectors linear $loopdev 0"
-dmsetup resume "$dm_name"
-mount "$dm_dev" "$mnt"
+dmsetup suspend "$dm_name" || setup_fail "dmsetup suspend failed for restore on $dm_name"
+dmsetup load "$dm_name" --table "0 $sectors linear $loopdev 0" || setup_fail "dmsetup load linear failed for $dm_name"
+dmsetup resume "$dm_name" || setup_fail "dmsetup resume linear failed for $dm_name"
+mount "$dm_dev" "$mnt" || setup_fail "remount failed for $dm_dev on $mnt"
 mounted=1
 
 if ! sh -c "$verify"; then
