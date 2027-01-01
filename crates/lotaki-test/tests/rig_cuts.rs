@@ -5502,6 +5502,39 @@ fn mutant_killers_cuts() {
         "expected torn length in {{512, 1024, 1536}}, got {lens:?}"
     );
 
+    // cuts.rs:317 ((bytes.len() - 1) / unit must not produce tear_len == 1024).
+    let d1024 = RecordingDisk::new(304);
+    d1024.create_dir_all(root).unwrap();
+    d1024.sync_dir(Path::new(".")).unwrap();
+    let f1024 = d1024
+        .open_file(&root.join("w"), OpenMode::CreateNew)
+        .unwrap();
+    f1024.sync_data().unwrap();
+    d1024.sync_dir(root).unwrap();
+    f1024.write_all_at(0, &vec![8u8; 1024]).unwrap();
+    let t1024 = d1024.trace();
+    for seed in 0..8 {
+        assert!(
+            run_power_cuts(
+                &t1024,
+                root,
+                &expected_empty(),
+                PowerCutConfig {
+                    seed,
+                    order: DiskOrder::OrderedWrites,
+                    tear: TearGranularity::Sector512,
+                    stride: 100,
+                    random_subsets: 0,
+                    second_cut: false,
+                },
+                &ok_open,
+                &ok_fu,
+            )
+            .is_ok(),
+            "seed {seed} should not produce out-of-range tear_len"
+        );
+    }
+
     // 7. cuts.rs:471 (second_cut: false skips Cut 2a even when recovery_trace is non-empty).
     let r_no_d2 = run_power_cuts(
         &base_trace,
@@ -5627,6 +5660,28 @@ fn mutant_killers_record() {
     std::fs::write(&reg, b"x").unwrap();
     assert!(matches!(
         d11.materialize_to(&reg.join("child"), MaterializeState::SyncedOnly),
+        Err(RigError::Io(_))
+    ));
+    let absent_dir_trace = RecordedTrace {
+        ops: vec![DiskOp::CreateDirAll {
+            path: PathBuf::from("lane.new"),
+        }],
+        poison_events: vec![],
+    };
+    assert!(matches!(
+        RecordingDisk::materialize_cut(
+            &absent_dir_trace,
+            root,
+            &CutSpec {
+                cut_index: 0,
+                order: DiskOrder::StrictFlushedOnly,
+                tear: TearGranularity::WholeOp,
+                surviving_unflushed: vec![],
+                tear_len: None,
+                seed: 1,
+            },
+            &reg.join("child"),
+        ),
         Err(RigError::Io(_))
     ));
 
@@ -5982,6 +6037,31 @@ fn mutant_killers_record() {
         ),
         Err(RigError::InvalidConfig(_))
     ));
+    // Extending WriteAllAt (end > prev_len) with FileRange(0, 0, true) stays unflushed.
+    let mut ext_wr = inside_wr;
+    ext_wr.ops[6] = DiskOp::WriteAllAt {
+        handle: 1,
+        inode: 1,
+        path: root.join("w"),
+        offset: 0,
+        bytes: b"BBBBBB".to_vec(),
+    };
+    assert!(
+        RecordingDisk::materialize_cut(
+            &ext_wr,
+            root,
+            &CutSpec {
+                cut_index: 7,
+                order: DiskOrder::OrderedWrites,
+                tear: TearGranularity::WholeOp,
+                surviving_unflushed: vec![6],
+                tear_len: None,
+                seed: 1,
+            },
+            &tmp.path().join("m16_ext"),
+        )
+        .is_ok()
+    );
 
     // 17. record.rs:1431 (SetLen extending vs no-op same length).
     let setlen_trace = |new_len: u64, plen: u64| RecordedTrace {
@@ -6090,9 +6170,30 @@ fn mutant_killers_record() {
         ],
         poison_events: vec![(3, PoisonMark::FileDirty { inode: 999 })],
     };
-    assert!(matches!(
+    let m18_err = RecordingDisk::materialize_cut(
+        &post_poison,
+        root,
+        &CutSpec {
+            cut_index: 2,
+            order: DiskOrder::StrictFlushedOnly,
+            tear: TearGranularity::WholeOp,
+            surviving_unflushed: vec![],
+            tear_len: None,
+            seed: 1,
+        },
+        &tmp.path().join("m18"),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(m18_err, RigError::InvalidConfig(ref msg) if msg.contains("before op 3")),
+        "unexpected error: {m18_err:?}"
+    );
+    // record.rs:1072 (at_op_count == trace.ops.len() with valid inode is accepted).
+    let mut at_len_poison = post_poison;
+    at_len_poison.poison_events = vec![(3, PoisonMark::FileDirty { inode: 1 })];
+    assert!(
         RecordingDisk::materialize_cut(
-            &post_poison,
+            &at_len_poison,
             root,
             &CutSpec {
                 cut_index: 2,
@@ -6102,10 +6203,10 @@ fn mutant_killers_record() {
                 tear_len: None,
                 seed: 1,
             },
-            &tmp.path().join("m18"),
-        ),
-        Err(RigError::InvalidConfig(_))
-    ));
+            &tmp.path().join("m14_at_len"),
+        )
+        .is_ok()
+    );
 
     // 19. record.rs:1604, 1605, 1624 (reject sync, flushed, and dir-entry ops in surviving_unflushed).
     let reject_trace = RecordedTrace {
