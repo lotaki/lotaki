@@ -1695,6 +1695,7 @@ fn invalid_stats_cases() -> Vec<(&'static str, SampleStats)> {
     base.rounds = 4;
     let mut zero_samples = full_valid_run().stats;
     zero_samples.sample_count = 0;
+    let zero_samples_no_p99_9 = make_stats((10, 20, 30), (100, 200, 300), None, 0);
     let mut p50_lo = full_valid_run().stats;
     p50_lo.p50_min_ns = 25;
     let mut p50_hi = full_valid_run().stats;
@@ -1719,6 +1720,7 @@ fn invalid_stats_cases() -> Vec<(&'static str, SampleStats)> {
     vec![
         ("rounds < 5", base),
         ("sample_count == 0", zero_samples),
+        ("sample_count == 0 without p99_9", zero_samples_no_p99_9),
         ("p50_min > p50_median", p50_lo),
         ("p50_median > p50_max", p50_hi),
         ("p99_min > p99_median", p99_lo),
@@ -1763,6 +1765,13 @@ fn encode_run_json_validates_invariants_and_escaped_string_limits() {
             );
         }
     }
+
+    let zero_without_p99_9 = CANONICAL_FULL_JSON
+        .replace(r#""sample_count":10000"#, r#""sample_count":0"#)
+        .replace(r#""p99_9_max_ns":3000"#, r#""p99_9_max_ns":null"#)
+        .replace(r#""p99_9_median_ns":2000"#, r#""p99_9_median_ns":null"#)
+        .replace(r#""p99_9_min_ns":1000"#, r#""p99_9_min_ns":null"#);
+    assert_malformed(&zero_without_p99_9, "sample_count == 0 without p99_9");
 }
 
 #[test]
