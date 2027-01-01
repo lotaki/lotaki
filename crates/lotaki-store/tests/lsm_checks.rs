@@ -7,7 +7,7 @@ use lotaki_store::{StoreError, xxh3};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{FileExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -106,6 +106,7 @@ fn build_tables_section(levels: &[&[&[u64]]]) -> Vec<u8> {
             for &id in *ids {
                 let mut entry = [0xAAu8; 33];
                 entry[..8].copy_from_slice(&id.to_le_bytes());
+                entry[8] = 0x00;
                 out.extend_from_slice(&entry);
             }
         }
@@ -113,17 +114,17 @@ fn build_tables_section(levels: &[&[&[u64]]]) -> Vec<u8> {
     out
 }
 
+fn write_version_and_current(dir: &Path, version_id: u64, sections: &[(&str, &[u8])]) {
+    let bytes = build_sfa(sections);
+    fs::write(dir.join(format!("v{version_id}")), &bytes).expect("write version");
+    fs::write(dir.join("current"), build_current(version_id, &bytes)).expect("write current");
+}
+
 fn write_healthy_tree(dir: &Path, version_id: u64, levels: &[&[&[u64]]]) -> Vec<u64> {
     let tables_dir = dir.join("tables");
     fs::create_dir_all(&tables_dir).expect("create tables dir");
     let tables_bytes = build_tables_section(levels);
-    let version_bytes = build_sfa(&[("tables", &tables_bytes)]);
-    fs::write(dir.join(format!("v{version_id}")), &version_bytes).expect("write version");
-    fs::write(
-        dir.join("current"),
-        build_current(version_id, &version_bytes),
-    )
-    .expect("write current");
+    write_version_and_current(dir, version_id, &[("tables", &tables_bytes)]);
 
     let mut ids = Vec::new();
     for runs in levels {
@@ -425,9 +426,22 @@ fn check_sfa_file_rejects_malformed_toc_entries_and_non_regular_paths() {
 #[test]
 fn healthy_tree_accepts_v0_v42_and_table_shapes() {
     for (tag, version_id, levels, expected_ids) in [
-        ("v0-empty", 0u64, &[][..], vec![]),
+        ("v0-l1r0", 0u64, &[&[][..]][..], vec![]),
         ("v42-l1r0", 42, &[&[][..]][..], vec![]),
-        ("v1-l1r1c0", 1, &[&[&[][..]][..]][..], vec![]),
+        (
+            "v7-empty-levels",
+            1,
+            &[
+                &[][..],
+                &[][..],
+                &[][..],
+                &[][..],
+                &[][..],
+                &[][..],
+                &[][..],
+            ][..],
+            vec![],
+        ),
         (
             "v42-multi",
             42,
@@ -459,7 +473,7 @@ fn current_file_validation_rejects_corruption_and_non_regular_files() {
     // Wrong lengths: 0, 24, 26.
     for len in [0usize, 24, 26] {
         let tmp = TempDir::new(&format!("cur-len-{len}"));
-        let _ = write_healthy_tree(tmp.path(), 1, &[]);
+        let _ = write_healthy_tree(tmp.path(), 1, &[&[][..]]);
         let mut cur = fs::read(tmp.path().join("current")).expect("read current");
         cur.resize(len, 0);
         fs::write(tmp.path().join("current"), cur).expect("write current");
@@ -473,7 +487,15 @@ fn current_file_validation_rejects_corruption_and_non_regular_files() {
     // Trailing byte != 0x00, bad checksum, flipped version_id.
     for (tag, off) in [("cur-tail", 24usize), ("cur-sum", 8), ("cur-ver", 0)] {
         let tmp = TempDir::new(tag);
-        let _ = write_healthy_tree(tmp.path(), 1, &[]);
+        let _ = write_healthy_tree(tmp.path(), 1, &[&[][..]]);
+        if tag == "cur-ver" {
+            // Write a valid v0 file with different bytes so the check hits hash mismatch, not missing v0.
+            let v0_bytes = build_sfa(&[
+                ("tables", &build_tables_section(&[&[][..]])),
+                ("other", b"diff"),
+            ]);
+            fs::write(tmp.path().join("v0"), v0_bytes).expect("write v0");
+        }
         let mut cur = fs::read(tmp.path().join("current")).expect("read current");
         cur[off] ^= 0x01;
         fs::write(tmp.path().join("current"), cur).expect("write current");
@@ -486,7 +508,7 @@ fn current_file_validation_rejects_corruption_and_non_regular_files() {
 
     // Missing current, directory current, symlink current (valid target and dangling).
     let tmp_miss = TempDir::new("cur-missing");
-    let _ = write_healthy_tree(tmp_miss.path(), 1, &[]);
+    let _ = write_healthy_tree(tmp_miss.path(), 1, &[&[][..]]);
     fs::remove_file(tmp_miss.path().join("current")).expect("remove current");
     assert_damaged_only_table(
         check_and_clean_tree_dir(tmp_miss.path(), "row"),
@@ -495,7 +517,7 @@ fn current_file_validation_rejects_corruption_and_non_regular_files() {
     );
 
     let tmp_dir = TempDir::new("cur-dir");
-    let _ = write_healthy_tree(tmp_dir.path(), 1, &[]);
+    let _ = write_healthy_tree(tmp_dir.path(), 1, &[&[][..]]);
     fs::remove_file(tmp_dir.path().join("current")).expect("remove current");
     fs::create_dir(tmp_dir.path().join("current")).expect("dir current");
     assert_damaged_only_table(
@@ -505,7 +527,7 @@ fn current_file_validation_rejects_corruption_and_non_regular_files() {
     );
 
     let tmp_link = TempDir::new("cur-symlink");
-    let _ = write_healthy_tree(tmp_link.path(), 1, &[]);
+    let _ = write_healthy_tree(tmp_link.path(), 1, &[&[][..]]);
     let real_cur = tmp_link.path().join("real.tmp");
     fs::rename(tmp_link.path().join("current"), &real_cur).expect("rename");
     symlink(&real_cur, tmp_link.path().join("current")).expect("symlink current");
@@ -520,7 +542,7 @@ fn current_file_validation_rejects_corruption_and_non_regular_files() {
     );
 
     let tmp_dangle = TempDir::new("cur-dangle");
-    let _ = write_healthy_tree(tmp_dangle.path(), 1, &[]);
+    let _ = write_healthy_tree(tmp_dangle.path(), 1, &[&[][..]]);
     fs::remove_file(tmp_dangle.path().join("current")).expect("remove");
     symlink(
         tmp_dangle.path().join("nowhere"),
@@ -539,7 +561,7 @@ fn current_file_validation_rejects_corruption_and_non_regular_files() {
 fn version_file_and_tables_section_validation() {
     // Missing v<N>, directory v<N>, symlink v<N>.
     let tmp_miss = TempDir::new("ver-missing");
-    let _ = write_healthy_tree(tmp_miss.path(), 2, &[]);
+    let _ = write_healthy_tree(tmp_miss.path(), 2, &[&[][..]]);
     fs::remove_file(tmp_miss.path().join("v2")).expect("rm v2");
     assert_damaged_only_table(
         check_and_clean_tree_dir(tmp_miss.path(), "row"),
@@ -548,7 +570,7 @@ fn version_file_and_tables_section_validation() {
     );
 
     let tmp_dir = TempDir::new("ver-dir");
-    let _ = write_healthy_tree(tmp_dir.path(), 2, &[]);
+    let _ = write_healthy_tree(tmp_dir.path(), 2, &[&[][..]]);
     fs::remove_file(tmp_dir.path().join("v2")).expect("rm v2");
     fs::create_dir(tmp_dir.path().join("v2")).expect("dir v2");
     assert_damaged_only_table(
@@ -558,7 +580,7 @@ fn version_file_and_tables_section_validation() {
     );
 
     let tmp_link = TempDir::new("ver-symlink");
-    let _ = write_healthy_tree(tmp_link.path(), 2, &[]);
+    let _ = write_healthy_tree(tmp_link.path(), 2, &[&[][..]]);
     let moved = tmp_link.path().join("saved.tmp");
     fs::rename(tmp_link.path().join("v2"), &moved).expect("move v2");
     symlink(&moved, tmp_link.path().join("v2")).expect("symlink v2");
@@ -574,7 +596,7 @@ fn version_file_and_tables_section_validation() {
 
     // Damaged sfa trailer in v<N>, missing "tables" section.
     let tmp_sfa = TempDir::new("ver-bad-sfa");
-    let _ = write_healthy_tree(tmp_sfa.path(), 2, &[]);
+    let _ = write_healthy_tree(tmp_sfa.path(), 2, &[&[][..]]);
     fs::write(tmp_sfa.path().join("v2"), SECRET_DATA).expect("corrupt v2");
     assert_damaged_only_table(
         check_and_clean_tree_dir(tmp_sfa.path(), "row"),
@@ -583,14 +605,8 @@ fn version_file_and_tables_section_validation() {
     );
 
     let tmp_notbl = TempDir::new("ver-no-tables");
-    let _ = write_healthy_tree(tmp_notbl.path(), 2, &[]);
-    let no_tbl_v2 = build_sfa(&[("other", b"x")]);
-    fs::write(tmp_notbl.path().join("v2"), &no_tbl_v2).expect("write v2");
-    fs::write(
-        tmp_notbl.path().join("current"),
-        build_current(2, &no_tbl_v2),
-    )
-    .expect("write current");
+    let _ = write_healthy_tree(tmp_notbl.path(), 2, &[&[][..]]);
+    write_version_and_current(tmp_notbl.path(), 2, &[("other", b"x")]);
     assert_damaged_only_table(
         check_and_clean_tree_dir(tmp_notbl.path(), "row"),
         "row",
@@ -605,22 +621,27 @@ fn version_file_and_tables_section_validation() {
     let mut huge_count = vec![1u8, 1u8];
     huge_count.extend_from_slice(&u32::MAX.to_le_bytes());
 
+    let mut bad_checksum_type = build_tables_section(&[&[&[1u64]]]);
+    assert_eq!(bad_checksum_type[14], 0);
+    bad_checksum_type[14] = 1;
+
     let mut trailing = build_tables_section(&[&[&[1u64]]]);
     trailing.push(0x99);
 
     for (tag, payload) in [
         ("empty", &[][..]),
+        ("zero_levels", &[0x00][..]),
+        ("empty_run", &[0x01, 0x01, 0x00, 0x00, 0x00, 0x00][..]),
         ("trunc_runs", &[1u8][..]),
         ("trunc_count", &[1u8, 1u8, 0, 0][..]),
         ("huge_count", &huge_count[..]),
         ("trunc_entry", &trunc_entry[..]),
+        ("bad_checksum_type", &bad_checksum_type[..]),
         ("trailing", &trailing[..]),
     ] {
         let tmp = TempDir::new(&format!("tbl-{tag}"));
         let _ = write_healthy_tree(tmp.path(), 2, &[&[&[1u64]]]);
-        let bad_v2 = build_sfa(&[("tables", payload)]);
-        fs::write(tmp.path().join("v2"), &bad_v2).expect("write bad v2");
-        fs::write(tmp.path().join("current"), build_current(2, &bad_v2)).expect("write current");
+        write_version_and_current(tmp.path(), 2, &[("tables", payload)]);
         assert_damaged_only_table(
             check_and_clean_tree_dir(tmp.path(), "row"),
             "row",
@@ -651,7 +672,7 @@ fn directory_structure_and_non_canonical_names_rejected() {
         &["SECRET_FILE_BYTES", &base.path().to_string_lossy()],
     );
     let real_tree = base.path().join("real_tree");
-    let _ = write_healthy_tree(&real_tree, 1, &[]);
+    let _ = write_healthy_tree(&real_tree, 1, &[&[][..]]);
     let link_tree = base.path().join("link_tree");
     symlink(&real_tree, &link_tree).expect("symlink tree_dir");
     assert_damaged_only_table(
@@ -659,10 +680,16 @@ fn directory_structure_and_non_canonical_names_rejected() {
         "row",
         &[&base.path().to_string_lossy()],
     );
+    let link_tree_slash = PathBuf::from(format!("{}/", link_tree.display()));
+    assert_damaged_only_table(
+        check_and_clean_tree_dir(&link_tree_slash, "row"),
+        "row",
+        &[&base.path().to_string_lossy()],
+    );
 
     // Missing tables/, tables/ is a file, tables/ is a symlink.
     let t_miss = TempDir::new("tables-missing");
-    let _ = write_healthy_tree(t_miss.path(), 1, &[]);
+    let _ = write_healthy_tree(t_miss.path(), 1, &[&[][..]]);
     fs::remove_dir(t_miss.path().join("tables")).expect("rm tables");
     assert_damaged_only_table(
         check_and_clean_tree_dir(t_miss.path(), "row"),
@@ -671,7 +698,7 @@ fn directory_structure_and_non_canonical_names_rejected() {
     );
 
     let t_file = TempDir::new("tables-file");
-    let _ = write_healthy_tree(t_file.path(), 1, &[]);
+    let _ = write_healthy_tree(t_file.path(), 1, &[&[][..]]);
     fs::remove_dir(t_file.path().join("tables")).expect("rm tables");
     fs::write(t_file.path().join("tables"), SECRET_DATA).expect("file tables");
     assert_damaged_only_table(
@@ -681,7 +708,7 @@ fn directory_structure_and_non_canonical_names_rejected() {
     );
 
     let t_link = TempDir::new("tables-link");
-    let _ = write_healthy_tree(t_link.path(), 1, &[]);
+    let _ = write_healthy_tree(t_link.path(), 1, &[&[][..]]);
     let moved_tables = t_link.path().join("real_tables");
     fs::rename(t_link.path().join("tables"), &moved_tables).expect("mv tables");
     symlink(&moved_tables, t_link.path().join("tables")).expect("symlink tables");
@@ -694,7 +721,7 @@ fn directory_structure_and_non_canonical_names_rejected() {
     // Non-canonical names in tree_dir and tables/.
     for bad_ver in ["v01", "v00", "v+1", "v"] {
         let tmp = TempDir::new("noncanon-ver");
-        let _ = write_healthy_tree(tmp.path(), 1, &[]);
+        let _ = write_healthy_tree(tmp.path(), 1, &[&[][..]]);
         fs::write(tmp.path().join(bad_ver), build_sfa(&[])).expect("write bad ver");
         assert_damaged_only_table(
             check_and_clean_tree_dir(tmp.path(), "row"),
@@ -704,7 +731,7 @@ fn directory_structure_and_non_canonical_names_rejected() {
     }
     for bad_tbl in ["001", "00", "01"] {
         let tmp = TempDir::new("noncanon-tbl");
-        let _ = write_healthy_tree(tmp.path(), 1, &[]);
+        let _ = write_healthy_tree(tmp.path(), 1, &[&[][..]]);
         fs::write(tmp.path().join("tables").join(bad_tbl), build_sfa(&[])).expect("write bad tbl");
         assert_damaged_only_table(
             check_and_clean_tree_dir(tmp.path(), "row"),
@@ -721,7 +748,7 @@ fn symlinks_subdirs_foreign_files_and_non_utf8_rejected_in_both_dirs() {
 
         // Foreign file with secret marker name.
         let tmp_foreign = TempDir::new(&format!("foreign-{sub_tag}"));
-        let _ = write_healthy_tree(tmp_foreign.path(), 1, &[]);
+        let _ = write_healthy_tree(tmp_foreign.path(), 1, &[&[][..]]);
         let target_dir = if in_tables {
             tmp_foreign.path().join("tables")
         } else {
@@ -741,7 +768,7 @@ fn symlinks_subdirs_foreign_files_and_non_utf8_rejected_in_both_dirs() {
 
         // Plain foreign notes.txt.
         let tmp_notes = TempDir::new(&format!("notes-{sub_tag}"));
-        let _ = write_healthy_tree(tmp_notes.path(), 1, &[]);
+        let _ = write_healthy_tree(tmp_notes.path(), 1, &[&[][..]]);
         let td = if in_tables {
             tmp_notes.path().join("tables")
         } else {
@@ -756,7 +783,7 @@ fn symlinks_subdirs_foreign_files_and_non_utf8_rejected_in_both_dirs() {
 
         // Unexpected subdirectory named foo.tmp.
         let tmp_sub = TempDir::new(&format!("subdir-{sub_tag}"));
-        let _ = write_healthy_tree(tmp_sub.path(), 1, &[]);
+        let _ = write_healthy_tree(tmp_sub.path(), 1, &[&[][..]]);
         let td = if in_tables {
             tmp_sub.path().join("tables")
         } else {
@@ -771,7 +798,7 @@ fn symlinks_subdirs_foreign_files_and_non_utf8_rejected_in_both_dirs() {
 
         // Symlink named foo.tmp to a valid file.
         let tmp_sym = TempDir::new(&format!("symtmp-{sub_tag}"));
-        let _ = write_healthy_tree(tmp_sym.path(), 1, &[]);
+        let _ = write_healthy_tree(tmp_sym.path(), 1, &[&[][..]]);
         let td = if in_tables {
             tmp_sym.path().join("tables")
         } else {
@@ -786,7 +813,7 @@ fn symlinks_subdirs_foreign_files_and_non_utf8_rejected_in_both_dirs() {
 
         // Non-UTF-8 Unix filename ending in .tmp.
         let tmp_utf8 = TempDir::new(&format!("nonutf8-{sub_tag}"));
-        let _ = write_healthy_tree(tmp_utf8.path(), 1, &[]);
+        let _ = write_healthy_tree(tmp_utf8.path(), 1, &[&[][..]]);
         let td = if in_tables {
             tmp_utf8.path().join("tables")
         } else {
@@ -805,18 +832,72 @@ fn symlinks_subdirs_foreign_files_and_non_utf8_rejected_in_both_dirs() {
 }
 
 #[test]
+fn named_tempfile_pattern_and_type_rejected_in_both_dirs() {
+    for in_tables in [false, true] {
+        let sub_tag = if in_tables { "tables" } else { "root" };
+        let target = |root: &Path| {
+            if in_tables {
+                root.join("tables")
+            } else {
+                root.to_path_buf()
+            }
+        };
+
+        // Directory and symlink matching tempfile::NamedTempFile pattern (.tmpXXXXXX).
+        let tmp_named_dir = TempDir::new(&format!("nameddir-{sub_tag}"));
+        let _ = write_healthy_tree(tmp_named_dir.path(), 1, &[&[][..]]);
+        fs::create_dir(target(tmp_named_dir.path()).join(".tmpAbCdEf")).expect("mkdir .tmpAbCdEf");
+        assert_damaged_only_table(
+            check_and_clean_tree_dir(tmp_named_dir.path(), "row"),
+            "row",
+            &[".tmpAbCdEf", &tmp_named_dir.path().to_string_lossy()],
+        );
+
+        let tmp_named_sym = TempDir::new(&format!("namedsym-{sub_tag}"));
+        let _ = write_healthy_tree(tmp_named_sym.path(), 1, &[&[][..]]);
+        symlink(
+            tmp_named_sym.path().join("current"),
+            target(tmp_named_sym.path()).join(".tmpAbCdEf"),
+        )
+        .expect("symlink .tmpAbCdEf");
+        assert_damaged_only_table(
+            check_and_clean_tree_dir(tmp_named_sym.path(), "row"),
+            "row",
+            &[".tmpAbCdEf", &tmp_named_sym.path().to_string_lossy()],
+        );
+
+        // Invalid near-misses for tempfile::NamedTempFile pattern (.tmp + 6 ASCII alphanumeric).
+        for bad_tmp in [".tmp", ".tmp12345", ".tmp1234567", ".tmp12_456"] {
+            let tmp_near = TempDir::new(&format!("neartmp-{sub_tag}"));
+            let _ = write_healthy_tree(tmp_near.path(), 1, &[&[][..]]);
+            fs::write(target(tmp_near.path()).join(bad_tmp), b"partial")
+                .expect("write near-miss tmp");
+            assert_damaged_only_table(
+                check_and_clean_tree_dir(tmp_near.path(), "row"),
+                "row",
+                &[bad_tmp, &tmp_near.path().to_string_lossy()],
+            );
+        }
+    }
+}
+
+#[test]
 fn healthy_cleanup_removes_only_orphans_and_temps() {
     let tmp = TempDir::new("cleanup");
     let _ = write_healthy_tree(tmp.path(), 2, &[&[&[0u64, 1]]]);
 
     let orphan_v = tmp.path().join("v99");
     let root_tmp = tmp.path().join("a.tmp");
+    let root_named_tmp = tmp.path().join(".tmpAbCdEf");
     let orphan_tbl = tmp.path().join("tables").join("99");
     let tbl_tmp = tmp.path().join("tables").join("b.tmp");
+    let tbl_named_tmp = tmp.path().join("tables").join(".tmp123XYZ");
     fs::write(&orphan_v, SECRET_DATA).expect("orphan v99");
     fs::write(&root_tmp, b"partial").expect("root tmp");
+    fs::write(&root_named_tmp, b"partial").expect("root named tmp");
     fs::write(&orphan_tbl, SECRET_DATA).expect("orphan tbl 99");
     fs::write(&tbl_tmp, b"partial").expect("tbl tmp");
+    fs::write(&tbl_named_tmp, b"partial").expect("tbl named tmp");
 
     let got = check_and_clean_tree_dir(tmp.path(), "row");
     assert_eq!(
@@ -824,14 +905,16 @@ fn healthy_cleanup_removes_only_orphans_and_temps() {
         Ok(CheckedTableDir {
             version_id: 2,
             table_ids: vec![0, 1],
-            removed_orphans: 4,
+            removed_orphans: 6,
         })
     );
 
     assert!(!orphan_v.exists());
     assert!(!root_tmp.exists());
+    assert!(!root_named_tmp.exists());
     assert!(!orphan_tbl.exists());
     assert!(!tbl_tmp.exists());
+    assert!(!tbl_named_tmp.exists());
     assert!(tmp.path().join("current").exists());
     assert!(tmp.path().join("v2").exists());
     assert!(tmp.path().join("tables").join("0").exists());
@@ -842,6 +925,11 @@ fn healthy_cleanup_removes_only_orphans_and_temps() {
 #[test]
 fn verify_all_before_delete_keeps_orphans_on_every_defect() {
     enum Defect {
+        CurrentHashMismatch,
+        MissingTablesSection,
+        ZeroLevels,
+        EmptyRun,
+        BadChecksumType,
         CorruptTable,
         MissingTable,
         DirTable,
@@ -851,6 +939,11 @@ fn verify_all_before_delete_keeps_orphans_on_every_defect() {
     }
 
     for (tag, defect) in [
+        ("cur-hash-mismatch", Defect::CurrentHashMismatch),
+        ("missing-tables-sec", Defect::MissingTablesSection),
+        ("zero-levels", Defect::ZeroLevels),
+        ("empty-run", Defect::EmptyRun),
+        ("bad-checksum-type", Defect::BadChecksumType),
         ("corrupt-tbl", Defect::CorruptTable),
         ("missing-tbl", Defect::MissingTable),
         ("dir-tbl", Defect::DirTable),
@@ -872,6 +965,30 @@ fn verify_all_before_delete_keeps_orphans_on_every_defect() {
 
         let tbl1 = tmp.path().join("tables").join("1");
         match defect {
+            Defect::CurrentHashMismatch => {
+                let mut cur = fs::read(tmp.path().join("current")).expect("read current");
+                cur[8] ^= 0x01;
+                fs::write(tmp.path().join("current"), cur).expect("write current");
+            }
+            Defect::MissingTablesSection => {
+                write_version_and_current(tmp.path(), 2, &[("other", b"x")]);
+            }
+            Defect::ZeroLevels => {
+                write_version_and_current(tmp.path(), 2, &[("tables", &[0x00])]);
+            }
+            Defect::EmptyRun => {
+                write_version_and_current(
+                    tmp.path(),
+                    2,
+                    &[("tables", &[0x01, 0x01, 0x00, 0x00, 0x00, 0x00])],
+                );
+            }
+            Defect::BadChecksumType => {
+                let mut tbl = build_tables_section(&[&[&[1u64]]]);
+                assert_eq!(tbl[14], 0);
+                tbl[14] = 1;
+                write_version_and_current(tmp.path(), 2, &[("tables", &tbl)]);
+            }
             Defect::CorruptTable => fs::write(&tbl1, SECRET_DATA).expect("corrupt tbl1"),
             Defect::MissingTable => fs::remove_file(&tbl1).expect("rm tbl1"),
             Defect::DirTable => {
@@ -929,10 +1046,72 @@ impl Drop for RestoreMode {
     }
 }
 
+// covers: Damaged file
+#[test]
+fn oversized_version_file_rejected_before_reading_and_keeps_orphans() {
+    const MAX_VERSION_FILE_BYTES: u64 = 64 * 1024 * 1024;
+    let tmp = TempDir::new("ver-oversized");
+    let _ = write_healthy_tree(tmp.path(), 2, &[&[&[1u64]]]);
+
+    let orphan_v = tmp.path().join("v99");
+    let root_tmp = tmp.path().join("a.tmp");
+    let orphan_tbl = tmp.path().join("tables").join("99");
+    let tbl_tmp = tmp.path().join("tables").join("b.tmp");
+    fs::write(&orphan_v, b"old").expect("orphan v99");
+    fs::write(&root_tmp, b"tmp").expect("root tmp");
+    fs::write(&orphan_tbl, b"old").expect("orphan 99");
+    fs::write(&tbl_tmp, b"tmp").expect("tbl tmp");
+
+    let file_len = MAX_VERSION_FILE_BYTES + 1;
+    let toc = build_toc(&[(b"tables", 0, 1)]);
+    let toc_len = u64::try_from(toc.len()).expect("u64 toc len");
+    let toc_offset = file_len - 38 - toc_len;
+    let toc_hash = xxh3::hash128(&toc);
+    let mut tail = toc;
+    tail.extend_from_slice(b"SFA!\x01\x00");
+    tail.extend_from_slice(&toc_hash.to_le_bytes());
+    tail.extend_from_slice(&toc_offset.to_le_bytes());
+    tail.extend_from_slice(&toc_len.to_le_bytes());
+
+    let v2_path = tmp.path().join("v2");
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .open(&v2_path)
+        .expect("create sparse v2");
+    file.write_all_at(&tail, toc_offset)
+        .expect("write sparse tail");
+    drop(file);
+    assert_eq!(
+        fs::metadata(&v2_path).expect("stat sparse v2").len(),
+        file_len
+    );
+
+    // Dummy hash avoids computing xxh3 over 64 MiB; the size bound must fire before reading v2.
+    fs::write(tmp.path().join("current"), build_current(2, b"ignored")).expect("write current");
+
+    let res = check_and_clean_tree_dir(tmp.path(), "row");
+    let display = match &res {
+        Err(StoreError::Damaged(msg)) => msg.clone(),
+        other => panic!("expected Err(StoreError::Damaged), got {other:?}"),
+    };
+    assert_damaged_only_table(res, "row", &[&tmp.path().to_string_lossy()]);
+    assert!(
+        !display.contains("checksum"),
+        "expected version size rejection before reading/hashing v2, got `{display}`"
+    );
+
+    assert!(orphan_v.exists(), "v99 must remain");
+    assert!(root_tmp.exists(), "a.tmp must remain");
+    assert!(orphan_tbl.exists(), "tables/99 must remain");
+    assert!(tbl_tmp.exists(), "tables/b.tmp must remain");
+}
+
 #[test]
 fn orphan_non_active_version_dir_and_symlink_rejected() {
     let tmp_dir = TempDir::new("orphan-v99-dir");
-    let _ = write_healthy_tree(tmp_dir.path(), 1, &[]);
+    let _ = write_healthy_tree(tmp_dir.path(), 1, &[&[][..]]);
     let v99_dir = tmp_dir.path().join("v99");
     fs::create_dir(&v99_dir).expect("mkdir v99");
     assert_damaged_only_table(
@@ -945,7 +1124,7 @@ fn orphan_non_active_version_dir_and_symlink_rejected() {
     assert!(tmp_dir.path().join("v1").exists());
 
     let tmp_link = TempDir::new("orphan-v99-symlink");
-    let _ = write_healthy_tree(tmp_link.path(), 1, &[]);
+    let _ = write_healthy_tree(tmp_link.path(), 1, &[&[][..]]);
     let v99_link = tmp_link.path().join("v99");
     symlink(tmp_link.path().join("current"), &v99_link).expect("symlink v99");
     assert_damaged_only_table(
@@ -995,7 +1174,7 @@ fn permission_errors_return_damaged_without_leaking_paths_or_bytes() {
     // read_dir error on tables/ (0o000: stat succeeds, read_dir fails with EACCES).
     {
         let tmp = TempDir::new("perm-readdir");
-        let _ = write_healthy_tree(tmp.path(), 1, &[]);
+        let _ = write_healthy_tree(tmp.path(), 1, &[&[][..]]);
         let tables_dir = tmp.path().join("tables");
         let secret_file = tables_dir.join(format!("{SECRET_NAME}.bin"));
         fs::write(&secret_file, SECRET_DATA).expect("write secret");
@@ -1014,7 +1193,7 @@ fn permission_errors_return_damaged_without_leaking_paths_or_bytes() {
     // symlink_metadata error in scan_dir (0o400: read_dir succeeds, child lstat fails with EACCES).
     {
         let tmp = TempDir::new("perm-lstat");
-        let _ = write_healthy_tree(tmp.path(), 1, &[]);
+        let _ = write_healthy_tree(tmp.path(), 1, &[&[][..]]);
         let tables_dir = tmp.path().join("tables");
         fs::write(tables_dir.join("99"), SECRET_DATA).expect("write orphan 99");
         let _guard = RestoreMode::set(&tables_dir, 0o400, 0o755);
@@ -1028,7 +1207,7 @@ fn permission_errors_return_damaged_without_leaking_paths_or_bytes() {
     // File::open error on current (0o000: lstat succeeds with len 25, open fails with EACCES).
     {
         let tmp = TempDir::new("perm-open-current");
-        let _ = write_healthy_tree(tmp.path(), 1, &[]);
+        let _ = write_healthy_tree(tmp.path(), 1, &[&[][..]]);
         let current_path = tmp.path().join("current");
         let _guard = RestoreMode::set(&current_path, 0o000, 0o644);
         assert_damaged_only_table(
@@ -1058,7 +1237,7 @@ fn permission_errors_return_damaged_without_leaking_paths_or_bytes() {
     // fs::remove_file error on orphan table file (0o555: verification passes, unlink fails with EACCES).
     {
         let tmp = TempDir::new("perm-remove-orphan");
-        let _ = write_healthy_tree(tmp.path(), 1, &[]);
+        let _ = write_healthy_tree(tmp.path(), 1, &[&[][..]]);
         let tables_dir = tmp.path().join("tables");
         let orphan_tbl = tables_dir.join("99");
         fs::write(&orphan_tbl, SECRET_DATA).expect("write orphan 99");
