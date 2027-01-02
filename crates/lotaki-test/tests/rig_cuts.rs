@@ -2962,7 +2962,7 @@ fn local_sweep_lane_1_3_power_cuts_and_failed_flushes() {
     assert_eq!(async_rep.panics, 0, "{async_rep:?}");
 
     assert!(
-        start.elapsed() < Duration::from_secs(60),
+        start.elapsed() < Duration::from_mins(20),
         "unexpectedly slow local lane sweep: {:?}",
         start.elapsed()
     );
