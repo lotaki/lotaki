@@ -3513,3 +3513,73 @@ fn extract_rejects_single_segment_unresolved_reexport_alias() {
         "single-segment unresolved reexport alias must fail: {res:?}"
     );
 }
+
+#[test]
+fn extract_lexes_hex_and_unicode_char_escapes() {
+    let code = "fn f() { let _a = '\\x41'; let _b = '\\u{41}'; }\n#[derive(Table)] pub struct T { #[key] pub id: Id<T> }\napp! { A { tables: [T] } }\n";
+    let extracted = extract_schema_from_sources(&[src("src/lib.rs", code)], None)
+        .expect("hex and unicode char escapes");
+    assert_eq!(extracted.tables.len(), 1);
+    assert_eq!(extracted.tables[0].name, "t");
+}
+
+#[test]
+fn extract_rejects_remaining_duplicate_table_and_field_attributes() {
+    assert_extract_invalid_cases(&[
+        (
+            "duplicate people attr",
+            "#[derive(Table)] #[table(people, people)] pub struct P { #[key] pub id: Id<P> } app! { A { tables: [P] } }",
+            &[],
+        ),
+        (
+            "duplicate ttl attr",
+            "#[derive(Table)] #[table(ttl = \"1h\", ttl = \"2h\")] pub struct T { #[key] pub id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "duplicate key attr",
+            "#[derive(Table)] pub struct T { #[key] #[key] pub id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "duplicate unique attr",
+            "#[derive(Table)] pub struct T { #[key] pub id: Id<T>, #[unique] #[unique] pub name: String } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "duplicate sealed attr",
+            "#[derive(Table)] pub struct T { #[key] pub id: Id<T>, #[sealed] #[sealed] pub secret: String } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "duplicate can_hide attr",
+            "#[derive(Table)] pub struct T { #[key] pub id: Id<T>, #[can_hide] #[can_hide] pub secret: Guarded<String> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "duplicate never_log attr",
+            "#[derive(Table)] pub struct T { #[key] pub id: Id<T>, #[never_log] #[never_log] pub secret: String } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "duplicate link attr",
+            "#[derive(Table)] pub struct P { #[key] pub id: Id<P> }\n#[derive(Table)] pub struct T { #[key] pub id: Id<T>, #[link] #[link(delete_with)] pub p: Link<P> }\napp! { A { tables: [P, T] } }",
+            &[],
+        ),
+    ]);
+}
+
+#[test]
+fn write_schema_file_propagates_error_from_inline_mod_child() {
+    let crate_dir = TempDir::new("lotaki-wsf-inline-err");
+    crate_dir.write(
+        "src/lib.rs",
+        "mod domain { pub mod missing; }\napp! { App { tables: [domain::missing::Item] } }\n",
+    );
+    let out_dir = TempDir::new("lotaki-wsf-inline-err-out");
+    let res = write_schema_file(&crate_dir.path, None, &out_dir.path.join("schema.json"));
+    assert!(
+        matches!(res, Err(SchemaError::Io { .. })),
+        "missing external child inside inline mod must fail: {res:?}"
+    );
+}

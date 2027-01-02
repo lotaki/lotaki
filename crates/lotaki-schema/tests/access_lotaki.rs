@@ -682,3 +682,38 @@ fn guards_comment_stripping_duration_units_and_line81_level_boundaries() {
         "and level with four tokens continues condition",
     );
 }
+
+#[test]
+fn covers_round1_require_set_multiline_trailing_and_escaped_plugin_header() {
+    let bad_require_set = [
+        (
+            "table asset {\n  require set delta - when a > 1\n}\n",
+            "dangling minus in require set",
+        ),
+        (
+            "table asset {\n  require set price 19. when a > 1\n}\n",
+            "trailing dot after integer in require set",
+        ),
+        (
+            "table asset {\n  require set status Status. when a > 1\n}\n",
+            "trailing dot before when in require set",
+        ),
+        (
+            "table asset {\n  require set status Status. 1 when a > 1\n}\n",
+            "non-word segment after dot in require set",
+        ),
+    ];
+    for (src, label) in bad_require_set {
+        assert_drift(src, label);
+    }
+
+    assert_drift(
+        "table asset {\n  allow read when member\n} email: string\n",
+        "trailing tokens after closing brace on continuation line",
+    );
+
+    assert_ok(
+        "agent \"a\\\\\\\"{b}\":\n  model = \"x\"\n",
+        "escaped backslash and quote before brace in plugin header",
+    );
+}
