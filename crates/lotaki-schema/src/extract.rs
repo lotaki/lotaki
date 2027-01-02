@@ -16,6 +16,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
 
@@ -1460,8 +1461,22 @@ pub fn extract_schema_from_sources(
     Ok(schema)
 }
 
+struct TempGuard(Option<PathBuf>);
+
+impl Drop for TempGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            drop(fs::remove_file(path));
+        }
+    }
+}
+
+fn io_res<T>(path: &Path, res: std::io::Result<T>) -> Result<T, SchemaError> {
+    res.map_err(|e| SchemaError::io(path.to_string_lossy(), e))
+}
+
 fn check_inside_root(full: &Path, canon_root: &Path) -> Result<PathBuf, SchemaError> {
-    let canon = fs::canonicalize(full).map_err(|e| SchemaError::io(full.to_string_lossy(), e))?;
+    let canon = io_res(full, fs::canonicalize(full))?;
     if !canon.starts_with(canon_root) {
         return Err(invalid_schema("path escapes crate root via symlink"));
     }
@@ -1476,7 +1491,7 @@ fn read_source_checked(
     let norm = normalize_path_str(rel)?;
     let full = crate_root.join(&norm);
     let canon = check_inside_root(&full, canon_root)?;
-    fs::read_to_string(&canon).map_err(|e| SchemaError::io(norm, e))
+    io_res(Path::new(&norm), fs::read_to_string(&canon))
 }
 
 fn collect_disk_sources(
@@ -1554,36 +1569,32 @@ fn atomic_write(out_path: &Path, bytes: &[u8]) -> Result<(), SchemaError> {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
     };
-    fs::create_dir_all(parent).map_err(|e| SchemaError::io(parent.to_string_lossy(), e))?;
-    let (tmp_path, mut tmp_file) = loop {
-        let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".lotaki-schema-{}-{seq}.tmp", std::process::id()));
-        match OpenOptions::new()
+    io_res(parent, fs::create_dir_all(parent))?;
+    let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| Duration::as_nanos(&d));
+    let tmp_path = parent.join(format!(
+        ".lotaki-schema-{}-{nanos}-{seq}.tmp",
+        std::process::id()
+    ));
+    let mut tmp_file = io_res(
+        &tmp_path,
+        OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&candidate)
-        {
-            Ok(f) => break (candidate, f),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(SchemaError::io(candidate.to_string_lossy(), e)),
-        }
-    };
-    let write_res = tmp_file
-        .write_all(bytes)
-        .and_then(|()| tmp_file.sync_all())
-        .map_err(|e| SchemaError::io(tmp_path.to_string_lossy(), e));
+            .open(&tmp_path),
+    )?;
+    let mut guard = TempGuard(Some(tmp_path.clone()));
+    io_res(
+        &tmp_path,
+        tmp_file.write_all(bytes).and_then(|()| tmp_file.sync_all()),
+    )?;
     drop(tmp_file);
-    if let Err(err) = write_res {
-        drop(fs::remove_file(&tmp_path));
-        return Err(err);
-    }
-    if let Err(e) = fs::rename(&tmp_path, out_path) {
-        drop(fs::remove_file(&tmp_path));
-        return Err(SchemaError::io(out_path.to_string_lossy(), e));
-    }
-    let dir = File::open(parent).map_err(|e| SchemaError::io(parent.to_string_lossy(), e))?;
-    dir.sync_all()
-        .map_err(|e| SchemaError::io(parent.to_string_lossy(), e))
+    io_res(out_path, fs::rename(&tmp_path, out_path))?;
+    guard.0 = None;
+    let dir = io_res(parent, File::open(parent))?;
+    io_res(parent, dir.sync_all())
 }
 
 /// Extracts an `AppSchema` from `crate_root` and atomically writes canonical bytes to `out_path`.
@@ -1592,8 +1603,7 @@ pub fn write_schema_file(
     app_name: Option<&str>,
     out_path: &Path,
 ) -> Result<AppSchema, SchemaError> {
-    let canon_root = fs::canonicalize(crate_root)
-        .map_err(|e| SchemaError::io(crate_root.to_string_lossy(), e))?;
+    let canon_root = io_res(crate_root, fs::canonicalize(crate_root))?;
     let entry = if crate_root.join("src/lib.rs").exists()
         || fs::symlink_metadata(crate_root.join("src/lib.rs")).is_ok()
     {
