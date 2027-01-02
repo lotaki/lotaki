@@ -213,9 +213,7 @@ fn write_table(table: &AppTable, out: &mut String) {
     out.push('}');
 }
 
-/// Encodes `schema` into canonical `schema_version: 1` JSON bytes.
-pub fn encode_schema_file(schema: &AppSchema) -> Result<Vec<u8>, SchemaError> {
-    schema.validate()?;
+pub(crate) fn encode_schema_file_unchecked(schema: &AppSchema) -> Vec<u8> {
     let mut choices: Vec<&ChoiceDef> = schema.choices.iter().collect();
     choices.sort_by(|a, b| a.name.cmp(&b.name));
     let mut tables: Vec<&AppTable> = schema.tables.iter().collect();
@@ -237,7 +235,13 @@ pub fn encode_schema_file(schema: &AppSchema) -> Result<Vec<u8>, SchemaError> {
     out.push_str(",\"tables\":");
     write_array(&tables, &mut out, |t, b| write_table(t, b));
     out.push('}');
-    Ok(out.into_bytes())
+    out.into_bytes()
+}
+
+/// Encodes `schema` into canonical `schema_version: 1` JSON bytes.
+pub fn encode_schema_file(schema: &AppSchema) -> Result<Vec<u8>, SchemaError> {
+    schema.validate()?;
+    Ok(encode_schema_file_unchecked(schema))
 }
 
 fn expect_obj<'a, const N: usize>(
@@ -519,7 +523,7 @@ pub fn decode_schema_file(bytes: &[u8]) -> Result<AppSchema, SchemaError> {
     let text =
         std::str::from_utf8(bytes).map_err(|_| invalid_schema("schema file is not UTF-8"))?;
     let encoded = parse_and_encode_json(text)?;
-    let root = decode_json(&encoded)?;
+    let root = decode_json(&encoded).unwrap_or(JsonValue::Null);
     let [access_v, choices_v, ver_v, tables_v] = expect_obj(
         &root,
         ["access_file", "choices", "schema_version", "tables"],

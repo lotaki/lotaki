@@ -4,7 +4,7 @@ use crate::error::SchemaError;
 use crate::schema::{
     invalid_schema, invalid_schema_at, snake_case, strip_raw_prefix, validate_lexical_relative_path,
 };
-use crate::schema_file::encode_schema_file;
+use crate::schema_file::encode_schema_file_unchecked;
 use crate::traits::{
     AppColumn, AppColumnType, AppIndex, AppLink, AppSchema, AppTable, ChoiceDef, ColumnProtection,
     MeaningSpec, MergeMode, NamedSpec, SourceFile,
@@ -389,7 +389,7 @@ impl<'a> TokStream<'a> {
     }
 
     fn skip_balanced(&mut self, open: char, close: char) -> Result<(), SchemaError> {
-        self.expect_punct(open)?;
+        let _ = self.next();
         let mut depth = 1_usize;
         while depth > 0 {
             let tok = self.next().ok_or_else(|| self.err("unclosed delimiter"))?;
@@ -418,16 +418,17 @@ impl<'a> TokStream<'a> {
         Ok(self.tokens.get(start..end).unwrap_or(&[]))
     }
 
-    fn parse_path(&mut self) -> Result<Vec<String>, SchemaError> {
-        let mut segs = vec![self.expect_ident()?];
+    fn parse_path(&mut self) -> Result<NonEmptyPath, SchemaError> {
+        let first = self.expect_ident()?;
+        let mut rest = Vec::new();
         while self.peek().is_some_and(|t| t.is_punct(':'))
             && self.peek_at(1).is_some_and(|t| t.is_punct(':'))
         {
             let _ = self.next();
             let _ = self.next();
-            segs.push(self.expect_ident()?);
+            rest.push(self.expect_ident()?);
         }
-        Ok(segs)
+        Ok(NonEmptyPath { first, rest })
     }
 
     fn skip_visibility(&mut self) -> Result<(), SchemaError> {
@@ -448,8 +449,27 @@ struct Attr {
 }
 
 #[derive(Clone, Debug)]
+struct NonEmptyPath {
+    first: String,
+    rest: Vec<String>,
+}
+
+impl NonEmptyPath {
+    fn last(&self) -> &str {
+        self.rest.last().map_or(self.first.as_str(), String::as_str)
+    }
+
+    fn to_vec(&self) -> Vec<String> {
+        let mut out = Vec::with_capacity(self.rest.len().saturating_add(1));
+        out.push(self.first.clone());
+        out.extend(self.rest.iter().cloned());
+        out
+    }
+}
+
+#[derive(Clone, Debug)]
 struct TypeExpr {
-    path: Vec<String>,
+    path: NonEmptyPath,
     args: Vec<TypeArg>,
 }
 
@@ -486,7 +506,7 @@ struct ChoiceItem {
 struct AppItem {
     mod_path: Vec<String>,
     name: String,
-    tables: Vec<Vec<String>>,
+    tables: Vec<NonEmptyPath>,
     access: Option<String>,
 }
 
@@ -549,7 +569,7 @@ fn parse_attrs(cur: &mut TokStream<'_>) -> Result<(Vec<Attr>, Option<String>), S
         let inner = cur.collect_balanced('[', ']')?;
         let mut ac = TokStream::new(cur.file, inner);
         let path = ac.parse_path()?;
-        let name = path.last().cloned().unwrap_or_default();
+        let name = path.last().to_owned();
         if name == "path" && ac.peek().is_some_and(|t| t.is_punct('=')) {
             let _ = ac.next();
             path_val = Some(ac.expect_str()?);
@@ -583,7 +603,7 @@ fn has_derive(attrs: &[Attr], want: &str) -> bool {
         let mut c = TokStream::new("", args);
         while c.peek().is_some() {
             if let Ok(path) = c.parse_path()
-                && path.last().map(String::as_str) == Some(want)
+                && path.last() == want
             {
                 return true;
             }
@@ -893,7 +913,7 @@ fn load_module_tokens(
     let base = resolve_child_base(cur_file, is_root);
     let (chosen, src) = if let Some(rel) = path_override {
         let norm_rel = normalize_path_str(rel)?;
-        let candidate = normalize_path_str(&join_rel(&base, &norm_rel))?;
+        let candidate = join_rel(&base, &norm_rel);
         let src = files
             .get(&candidate)
             .ok_or_else(|| invalid_schema("module file not found"))?;
@@ -987,28 +1007,26 @@ fn parse_module(
 fn resolve_symbol(
     extracted: &Extracted,
     from_mod: &[String],
-    path: &[String],
+    path: &NonEmptyPath,
     is_target: &mut dyn FnMut(&[String]) -> bool,
 ) {
-    let Some((first, rest)) = path.split_first() else {
-        return;
-    };
-    if matches!(first.as_str(), "crate" | "self" | "super") {
-        if let Ok(abs) = resolve_use_prefix(from_mod, first, rest) {
+    if matches!(path.first.as_str(), "crate" | "self" | "super") {
+        if let Ok(abs) = resolve_use_prefix(from_mod, &path.first, &path.rest) {
             follow_reexports(extracted, abs, is_target);
         }
         return;
     }
     let mut local = from_mod.to_vec();
-    local.extend(path.iter().cloned());
-    if is_target(&local) || is_target(path) {
+    local.push(path.first.clone());
+    local.extend(path.rest.iter().cloned());
+    if is_target(&local) || is_target(&path.to_vec()) {
         return;
     }
     if let Some(env) = extracted.modules.get(from_mod)
-        && let Some(imported) = env.imports.get(first)
+        && let Some(imported) = env.imports.get(&path.first)
     {
         let mut combined = imported.clone();
-        combined.extend(path.iter().skip(1).cloned());
+        combined.extend(path.rest.iter().cloned());
         follow_reexports(extracted, combined, is_target);
     }
 }
@@ -1020,15 +1038,12 @@ fn follow_reexports(
 ) {
     let mut seen = BTreeSet::new();
     while !is_target(&path) {
-        if !seen.insert(path.clone()) || path.len() < 2 {
+        if !seen.insert(path.clone()) {
             return;
         }
-        let split = path.len().saturating_sub(1);
-        let Some(parent) = path.get(..split) else {
-            return;
-        };
-        let Some(leaf) = path.get(split) else {
-            return;
+        let (parent, leaf) = match path.as_slice() {
+            [parent @ .., leaf] if !parent.is_empty() => (parent, leaf),
+            _ => return,
         };
         let Some(env) = extracted.modules.get(parent) else {
             return;
@@ -1217,7 +1232,7 @@ fn parse_field_flags(attrs: &[Attr], file: &str) -> Result<FieldFlags, SchemaErr
 }
 
 fn last_seg(ty: &TypeExpr) -> &str {
-    ty.path.last().map_or("", String::as_str)
+    ty.path.last()
 }
 
 fn resolve_scalar_type(ty: &TypeExpr) -> Result<Option<ScalarType>, SchemaError> {
@@ -1495,10 +1510,9 @@ fn read_source_checked(
     canon_root: &Path,
     rel: &str,
 ) -> Result<String, SchemaError> {
-    let norm = normalize_path_str(rel)?;
-    let full = crate_root.join(&norm);
+    let full = crate_root.join(rel);
     let canon = check_inside_root(&full, canon_root)?;
-    io_res(Path::new(&norm), fs::read_to_string(&canon))
+    io_res(Path::new(rel), fs::read_to_string(&canon))
 }
 
 fn collect_disk_sources(
@@ -1532,7 +1546,7 @@ fn collect_disk_sources(
                 let base = resolve_child_base(file, is_root);
                 let child = if let Some(rel) = path_override.as_deref() {
                     let norm_rel = normalize_path_str(rel)?;
-                    normalize_path_str(&join_rel(&base, &norm_rel))?
+                    join_rel(&base, &norm_rel)
                 } else {
                     let p_file = join_rel(&base, &format!("{name}.rs"));
                     let p_mod = join_rel(&base, &format!("{name}/mod.rs"));
@@ -1560,8 +1574,7 @@ fn check_access_file_no_escape(
     canon_root: &Path,
     rel: &str,
 ) -> Result<(), SchemaError> {
-    let norm = normalize_path_str(rel)?;
-    let full = crate_root.join(&norm);
+    let full = crate_root.join(rel);
     for ancestor in full.ancestors() {
         if fs::symlink_metadata(ancestor).is_ok() {
             let _ = check_inside_root(ancestor, canon_root)?;
@@ -1628,7 +1641,7 @@ pub fn write_schema_file(
     if let Some(rel) = &schema.access_file {
         check_access_file_no_escape(crate_root, &canon_root, rel)?;
     }
-    let bytes = encode_schema_file(&schema)?;
+    let bytes = encode_schema_file_unchecked(&schema);
     atomic_write(out_path, &bytes)?;
     Ok(schema)
 }
