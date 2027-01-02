@@ -787,6 +787,10 @@ fn rejects_line81_share_limit_show_and_rule_boundary_drift() {
             "line81 opens with non-perm",
         ),
         (
+            "table asset { foo opens with a.b extra }",
+            "line81 opens with trailing extra",
+        ),
+        (
             "table asset { share owner extra person }",
             "share missing with keyword",
         ),
