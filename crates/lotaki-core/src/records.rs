@@ -206,6 +206,15 @@ struct TxCtx<'a> {
 
 type Seen = BTreeMap<(u8, Vec<u8>), bool>;
 
+fn valid_ctx(lsn: Lsn, tenants: &[u64]) -> TxCtx<'_> {
+    TxCtx {
+        lsn,
+        tenants,
+        depth: 0,
+        opener: None,
+    }
+}
+
 fn bad(why: &'static str) -> StoreError {
     StoreError::Damaged(why.to_owned())
 }
@@ -315,13 +324,11 @@ fn check_ids(ids: &[[u8; 16]]) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn put_ids(ids: &[[u8; 16]], out: &mut Vec<u8>) -> Result<(), StoreError> {
-    check_ids(ids)?;
+fn put_ids(ids: &[[u8; 16]], out: &mut Vec<u8>) {
     put_var_u64(ids.len() as u64, out);
     for id in ids {
         out.extend_from_slice(id);
     }
-    Ok(())
 }
 
 fn take_ids(input: &mut &[u8]) -> Result<Vec<[u8; 16]>, StoreError> {
@@ -414,24 +421,11 @@ fn take_origin(input: &mut &[u8]) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn place_key(place: &Place) -> Result<Vec<u8>, StoreError> {
-    check_tenant(place.tenant)?;
-    check_row_key(&place.row_key)?;
-    let mut key = Vec::with_capacity(place.row_key.len().saturating_add(13));
-    key.extend_from_slice(&place.tenant.to_be_bytes());
-    key.extend_from_slice(&place.table.to_be_bytes());
-    key.extend_from_slice(&place.row_key);
-    key.push(place.part);
-    Ok(key)
-}
-
-fn put_place(place: &Place, out: &mut Vec<u8>) -> Result<Vec<u8>, StoreError> {
-    let key = place_key(place)?;
+fn put_place(place: &Place, out: &mut Vec<u8>) {
     put_var_u64(place.tenant, out);
     put_var_u64(u64::from(place.table), out);
     put_bytes(&place.row_key, out);
     out.push(place.part);
-    Ok(key)
 }
 
 fn take_place(input: &mut &[u8], with_origin: bool) -> Result<(Vec<u8>, u8), StoreError> {
@@ -451,9 +445,9 @@ fn take_place(input: &mut &[u8], with_origin: bool) -> Result<(Vec<u8>, u8), Sto
     Ok((key, part))
 }
 
-fn put_now(now: NowSpec, allowed: &[u8], tx_lsn: Lsn, out: &mut Vec<u8>) -> Result<(), StoreError> {
+fn put_now(now: NowSpec, tx_lsn: Lsn, out: &mut Vec<u8>) -> Result<(), StoreError> {
     check_lsn(tx_lsn)?;
-    ensure(allowed.contains(&now.kind), "now kind not allowed")?;
+    ensure(now.kind < 64, "invalid now kind")?;
     if now.kind == 0 {
         ensure(
             now.lsn == tx_lsn && now.note.is_none(),
@@ -462,10 +456,7 @@ fn put_now(now: NowSpec, allowed: &[u8], tx_lsn: Lsn, out: &mut Vec<u8>) -> Resu
         out.push(0);
         return Ok(());
     }
-    ensure(now.lsn.0 > 0 && now.lsn <= tx_lsn, "now lsn out of range")?;
-    if let Some(note) = now.note {
-        ensure(note.0 > 0 && note <= tx_lsn, "now note out of range")?;
-    }
+    ensure(now.lsn <= tx_lsn, "now lsn out of range")?;
     let explicit_lsn = now.lsn < tx_lsn;
     let mut b = now.kind;
     if explicit_lsn {
@@ -556,26 +547,10 @@ fn check_kept_fields(
     Ok(())
 }
 
-fn put_kept(
-    kept: &[KeptEntry],
-    tx_lsn: Lsn,
-    allowed: &[u8],
-    of: u8,
-    part: u8,
-    out: &mut Vec<u8>,
-) -> Result<(), StoreError> {
+fn put_kept(kept: &[KeptEntry], tx_lsn: Lsn, of: u8, out: &mut Vec<u8>) -> Result<(), StoreError> {
     put_var_u64(kept.len() as u64, out);
-    let mut prev_at: Option<Lsn> = None;
     for entry in kept {
-        check_kept_fields(
-            entry.at,
-            entry.kind,
-            entry.carried,
-            entry.note,
-            tx_lsn,
-            allowed,
-            prev_at,
-        )?;
+        ensure(entry.kind < 64 && entry.at <= tx_lsn, "bad kept entry")?;
         let explicit_at = entry.at < tx_lsn;
         let mut b = entry.kind;
         if explicit_at {
@@ -593,12 +568,10 @@ fn put_kept(
             put_var_u64(note.0, out);
         }
         if kept_has_body(entry.kind, of) {
-            check_tree_contents(of, part, &entry.contents, &[], tx_lsn, 0)?;
             put_bytes(&entry.contents, out);
         } else {
             ensure(entry.contents.is_empty(), "unexpected kept contents")?;
         }
-        prev_at = Some(entry.at);
     }
     Ok(())
 }
@@ -760,8 +733,6 @@ fn decode_commit_payload(payload: &[u8]) -> Result<CommitHeader, StoreError> {
 /// Encodes a canonical `Record 1` commit header.
 pub fn encode_commit(header: &CommitHeader) -> Result<Vec<u8>, StoreError> {
     as_bad_records((|| {
-        check_tenants(&header.tenants)?;
-        ensure(!header.who.is_empty(), "empty actor list")?;
         let mut p = Vec::new();
         put_var_i64(header.time_us, &mut p);
         put_var_u64(header.tenants.len() as u64, &mut p);
@@ -770,7 +741,6 @@ pub fn encode_commit(header: &CommitHeader) -> Result<Vec<u8>, StoreError> {
         }
         put_var_u64(header.who.len() as u64, &mut p);
         for actor in &header.who {
-            check_row_key(actor)?;
             put_bytes(actor, &mut p);
         }
         put_bytes(&header.task, &mut p);
@@ -779,6 +749,7 @@ pub fn encode_commit(header: &CommitHeader) -> Result<Vec<u8>, StoreError> {
         put_var_u64(header.home_lsn.0, &mut p);
         put_var_u64(header.schema_version, &mut p);
         put_var_u64(header.record_count, &mut p);
+        let _ = decode_commit_payload(&p)?;
         Ok(frame_record(1, &p))
     })())
 }
@@ -855,7 +826,7 @@ fn parse_row_change<'t>(
     kind: u8,
     payload: &[u8],
     ctx: &TxCtx<'_>,
-    seen: &mut Seen,
+    seen: Option<&mut Seen>,
     tables: Option<&mut (dyn Tables + 't)>,
 ) -> Result<(), StoreError> {
     let mut rest = payload;
@@ -900,7 +871,9 @@ fn parse_row_change<'t>(
     check_fits(now, &kept)?;
     check_kept_sealed(part, &kept, check_part.as_ref())?;
     check_delta_kept_base(is_delta, &kept)?;
-    seen_record(seen, 2, &key, now, &kept, ctx.lsn)?;
+    if let Some(seen) = seen {
+        seen_record(seen, 2, &key, now, &kept, ctx.lsn)?;
+    }
     if let Some(tables) = tables {
         if tables.needs(Table::Row) {
             let contents = if is_delta {
@@ -942,7 +915,7 @@ fn check_delete_old(
 fn parse_row_delete<'t>(
     payload: &[u8],
     ctx: &TxCtx<'_>,
-    seen: &mut Seen,
+    seen: Option<&mut Seen>,
     tables: Option<&mut (dyn Tables + 't)>,
 ) -> Result<(), StoreError> {
     let mut rest = payload;
@@ -952,7 +925,9 @@ fn parse_row_delete<'t>(
     let old_contents = take_bytes_s(&mut rest)?;
     ensure(rest.is_empty(), "trailing bytes in delete record")?;
     check_delete_old(part, now, &kept, old_contents)?;
-    seen_record(seen, 2, &key, now, &kept, ctx.lsn)?;
+    if let Some(seen) = seen {
+        seen_record(seen, 2, &key, now, &kept, ctx.lsn)?;
+    }
     if let Some(tables) = tables {
         write_target(Table::Row, &key, now, Vec::new(), tables)?;
         write_kept(Table::Row, &key, &kept, tables)?;
@@ -972,13 +947,11 @@ pub fn encode_insert(
     as_bad_records((|| {
         let mut p = Vec::new();
         put_origin(origin, &mut p)?;
-        let _key = put_place(place, &mut p)?;
-        put_now(now, &[1], tx_lsn, &mut p)?;
-        let new_part = read_part(place.part, contents)?;
+        put_place(place, &mut p);
+        put_now(now, tx_lsn, &mut p)?;
         put_bytes(contents, &mut p);
-        put_kept(kept, tx_lsn, &[1, 2, 3], 2, place.part, &mut p)?;
-        check_fits(now, kept)?;
-        check_kept_sealed(place.part, kept, new_part.as_ref())?;
+        put_kept(kept, tx_lsn, 2, &mut p)?;
+        parse_record(2, &p, &valid_ctx(tx_lsn, &[place.tenant]), None, None)?;
         Ok(frame_record(2, &p))
     })())
 }
@@ -1000,19 +973,17 @@ pub fn encode_update(
     tx_lsn: Lsn,
 ) -> Result<Vec<u8>, StoreError> {
     as_bad_records((|| {
+        let kind = if computed { 23 } else { 3 };
         let mut p = Vec::new();
         put_origin(origin, &mut p)?;
-        let _key = put_place(place, &mut p)?;
-        put_now(now, &[1], tx_lsn, &mut p)?;
+        put_place(place, &mut p);
+        put_now(now, tx_lsn, &mut p)?;
         p.push(u8::from(is_delta));
-        let checked_new = check_update_parts(place.part, is_delta, old_cols, new_part)?;
         put_bytes(old_cols, &mut p);
         put_bytes(new_part, &mut p);
-        put_kept(kept, tx_lsn, &[1, 2, 3], 2, place.part, &mut p)?;
-        check_fits(now, kept)?;
-        check_kept_sealed(place.part, kept, checked_new.as_ref())?;
-        check_delta_kept_base(is_delta, kept)?;
-        Ok(frame_record(if computed { 23 } else { 3 }, &p))
+        put_kept(kept, tx_lsn, 2, &mut p)?;
+        parse_record(kind, &p, &valid_ctx(tx_lsn, &[place.tenant]), None, None)?;
+        Ok(frame_record(kind, &p))
     })())
 }
 
@@ -1028,11 +999,11 @@ pub fn encode_delete(
     as_bad_records((|| {
         let mut p = Vec::new();
         put_origin(origin, &mut p)?;
-        let _key = put_place(place, &mut p)?;
-        put_now(now, &[0, 2], tx_lsn, &mut p)?;
-        put_kept(kept, tx_lsn, &[1, 2, 3], 2, place.part, &mut p)?;
-        check_delete_old(place.part, now, kept, old_contents)?;
+        put_place(place, &mut p);
+        put_now(now, tx_lsn, &mut p)?;
+        put_kept(kept, tx_lsn, 2, &mut p)?;
         put_bytes(old_contents, &mut p);
+        parse_record(4, &p, &valid_ctx(tx_lsn, &[place.tenant]), None, None)?;
         Ok(frame_record(4, &p))
     })())
 }
@@ -1054,31 +1025,22 @@ pub fn encode_combine(
     tx_lsn: Lsn,
 ) -> Result<Vec<u8>, StoreError> {
     as_bad_records((|| {
-        ensure((1..=4).contains(&op), "invalid combine op")?;
         let mut p = Vec::new();
         put_origin(origin, &mut p)?;
-        let _key = put_place(place, &mut p)?;
-        put_now(now, &[1], tx_lsn, &mut p)?;
+        put_place(place, &mut p);
+        put_now(now, tx_lsn, &mut p)?;
         p.push(op);
-        let col_part = check_combine_cols(given, result)?;
         put_bytes(given, &mut p);
         put_bytes(result, &mut p);
-        let check_part = match whole_part {
-            None => {
-                p.push(0);
-                Some(col_part)
-            }
+        match whole_part {
+            None => p.push(0),
             Some(whole) => {
                 p.push(1);
-                let parsed = read_part(place.part, whole)?;
                 put_bytes(whole, &mut p);
-                parsed
             }
-        };
-        put_kept(kept, tx_lsn, &[1, 2, 3], 2, place.part, &mut p)?;
-        check_fits(now, kept)?;
-        check_kept_sealed(place.part, kept, check_part.as_ref())?;
-        check_delta_kept_base(whole_part.is_none(), kept)?;
+        }
+        put_kept(kept, tx_lsn, 2, &mut p)?;
+        parse_record(5, &p, &valid_ctx(tx_lsn, &[place.tenant]), None, None)?;
         Ok(frame_record(5, &p))
     })())
 }
@@ -1136,15 +1098,10 @@ fn parse_once<'t>(
 /// Encodes a canonical `Record 9` write-key or transaction-identity record.
 pub fn encode_once(once_key_suffix: &[u8], contents: &[u8]) -> Result<Vec<u8>, StoreError> {
     as_bad_records((|| {
-        let mut key = Vec::with_capacity(once_key_suffix.len().saturating_add(8));
-        key.extend_from_slice(&0_u64.to_be_bytes());
-        key.extend_from_slice(once_key_suffix);
-        let _ = check_tree_key(Table::Once, &key, Lsn(1), false)
-            .map_err(|_| bad("invalid once key"))?;
-        check_once_contents(contents)?;
         let mut p = Vec::new();
         put_bytes(once_key_suffix, &mut p);
         put_bytes(contents, &mut p);
+        parse_once(&p, &valid_ctx(Lsn(1), &[0]), None)?;
         Ok(frame_record(9, &p))
     })())
 }
@@ -1185,23 +1142,27 @@ pub fn encode_range_drop(
     to: &[u8],
 ) -> Result<Vec<u8>, StoreError> {
     as_bad_records((|| {
-        let _ = resolve_range_table(tenant, tree, from, to)?;
         let mut p = Vec::new();
         put_var_u64(tenant, &mut p);
         p.push(tree);
         put_bytes(from, &mut p);
         put_bytes(to, &mut p);
+        parse_range_drop(&p, &valid_ctx(Lsn(1), &[0]), None)?;
         Ok(frame_record(22, &p))
     })())
 }
 
-fn other_spec(tree: u8) -> Result<(&'static [u8], &'static [u8]), StoreError> {
+fn other_spec(tree: u8) -> Result<(Table, &'static [u8], &'static [u8]), StoreError> {
     match tree {
-        1 | 11 => Ok((&[0, 1], &[])),
-        2 => Ok((&[0, 1, 2], &[1, 2, 3])),
-        3..=6 => Ok((&[0, 1, 2], &[1, 2])),
-        8 => Ok((&[0, 1, 2, 3], &[])),
-        9 => Ok((&[0, 1, 4], &[])),
+        1 => Ok((Table::Meta, &[0, 1], &[])),
+        2 => Ok((Table::Row, &[0, 1, 2], &[1, 2, 3])),
+        3 => Ok((Table::Unique, &[0, 1, 2], &[1, 2])),
+        4 => Ok((Table::Index, &[0, 1, 2], &[1, 2])),
+        5 => Ok((Table::Link, &[0, 1, 2], &[1, 2])),
+        6 => Ok((Table::Plugin, &[0, 1, 2], &[1, 2])),
+        8 => Ok((Table::Past, &[0, 1, 2, 3], &[])),
+        9 => Ok((Table::PastOrder, &[0, 1, 4], &[])),
+        11 => Ok((Table::Brought, &[0, 1], &[])),
         _ => Err(bad("tree not allowed in record 26")),
     }
 }
@@ -1262,11 +1223,10 @@ fn check_tree_contents(
         4 | 5 => ensure(body.is_empty(), "index or link cannot hold contents")?,
         11 => {
             ensure(depth < MAX_BROUGHT_DEPTH, "brought nesting too deep")?;
-            let ([ten_b, lsn_b], []) = key.as_chunks::<8>() else {
-                return Err(bad("bad brought key"));
-            };
-            let brought_tenant = u64::from_be_bytes(*ten_b);
-            let brought_lsn = Lsn(u64::from_be_bytes(*lsn_b));
+            let ten_b = key.first_chunk::<8>().copied().unwrap_or([0; 8]);
+            let lsn_b = key.last_chunk::<8>().copied().unwrap_or([0; 8]);
+            let brought_tenant = u64::from_be_bytes(ten_b);
+            let brought_lsn = Lsn(u64::from_be_bytes(lsn_b));
             let (consumed, inner_tenants) =
                 parse_tx_with_depth(body, brought_lsn, depth.wrapping_add(1), None, None)?;
             ensure(consumed == body.len(), "brought must hold one transaction")?;
@@ -1281,8 +1241,10 @@ fn check_tree_contents(
 }
 
 fn check_past_now(tree: u8, of: u8, filed_at: Option<Lsn>, now: NowSpec) -> Result<(), StoreError> {
-    if tree == 8 && now.kind != 0 {
-        let at = filed_at.ok_or_else(|| bad("missing past filed lsn"))?;
+    if tree == 8
+        && now.kind != 0
+        && let Some(at) = filed_at
+    {
         ensure(
             now.lsn <= at && now.note.is_none_or(|n| n <= now.lsn),
             "past value lsn out of range",
@@ -1300,11 +1262,10 @@ fn parse_other_line_payload<'t>(
     owner: Option<u64>,
     is_entry: bool,
     ctx: &TxCtx<'_>,
-    seen: &mut Seen,
+    seen: Option<&mut Seen>,
     tables: Option<&mut (dyn Tables + 't)>,
 ) -> Result<(), StoreError> {
-    let (now_kinds, kept_kinds) = other_spec(tree)?;
-    let table = table_from_number(tree).ok_or_else(|| bad("unknown tree"))?;
+    let (table, now_kinds, kept_kinds) = other_spec(tree)?;
     let key = take_bytes_s(rest)?;
     check_owner_and_key_tenant(owner, key, ctx.tenants)?;
     let checked =
@@ -1312,7 +1273,7 @@ fn parse_other_line_payload<'t>(
     let of = table_number(checked.content_table);
     let part = checked.row_part.unwrap_or(0);
     let now = take_now(rest, now_kinds, ctx.lsn)?;
-    let full = now.kind == 1 || (now.kind == 2 && of == 3);
+    let full = kept_has_body(now.kind, of);
     let contents = if full { take_bytes_s(rest)? } else { &[] };
     let kept = take_kept(rest, ctx.lsn, kept_kinds, of, part)?;
     check_fits(now, &kept)?;
@@ -1324,7 +1285,9 @@ fn parse_other_line_payload<'t>(
             check_tree_contents(of, part, contents, key, ctx.lsn, ctx.depth)?;
         }
     }
-    seen_record(seen, tree, key, now, &kept, ctx.lsn)?;
+    if let Some(seen) = seen {
+        seen_record(seen, tree, key, now, &kept, ctx.lsn)?;
+    }
     if let Some(tables) = tables {
         write_target(table, key, now, contents.to_vec(), tables)?;
         write_kept(table, key, &kept, tables)?;
@@ -1335,7 +1298,7 @@ fn parse_other_line_payload<'t>(
 fn parse_others<'t>(
     payload: &[u8],
     ctx: &TxCtx<'_>,
-    seen: &mut Seen,
+    mut seen: Option<&mut Seen>,
     mut tables: Option<&mut (dyn Tables + 't)>,
 ) -> Result<(), StoreError> {
     let mut rest = payload;
@@ -1371,7 +1334,7 @@ fn parse_others<'t>(
         let _ = other_spec(tree)?;
         if let Some(s) = set_index {
             ensure(!matches!(tree, 1 | 2 | 11), "tree cannot be sealed")?;
-            let idx = usize::try_from(s).map_err(|_| bad("set index overflow"))?;
+            let idx = usize::try_from(s).unwrap_or(usize::MAX);
             let (Some(key_ids), Some(slot)) = (sets.get(idx), used.get_mut(idx)) else {
                 return Err(bad("set index out of range"));
             };
@@ -1397,7 +1360,7 @@ fn parse_others<'t>(
                     owner,
                     false,
                     ctx,
-                    seen,
+                    seen.as_deref_mut(),
                     Some(tables),
                 )?;
                 ensure(plain_rest.is_empty(), "trailing bytes in opened line")?;
@@ -1409,7 +1372,7 @@ fn parse_others<'t>(
                 owner,
                 flag & 4 != 0,
                 ctx,
-                seen,
+                seen.as_deref_mut(),
                 tables.as_deref_mut(),
             )?;
         }
@@ -1428,31 +1391,21 @@ pub fn encode_others(
     as_bad_records((|| {
         check_lsn(tx_lsn)?;
         check_tenants(tenants)?;
-        ensure(!lines.is_empty(), "empty record 26")?;
         let mut p = Vec::new();
         put_var_u64(sets.len() as u64, &mut p);
-        let mut distinct = BTreeSet::new();
         for set in sets {
-            put_ids(set, &mut p)?;
-            ensure(distinct.insert(set.as_slice()), "duplicate key id set")?;
+            put_ids(set, &mut p);
         }
         put_var_u64(lines.len() as u64, &mut p);
-        let mut used = vec![false; sets.len()];
         for line in lines {
-            encode_other_line(line, tenants, tx_lsn, &mut used, &mut p)?;
+            encode_other_line(line, tx_lsn, &mut p)?;
         }
-        ensure(used.into_iter().all(|u| u), "unused key id set")?;
+        parse_others(&p, &valid_ctx(tx_lsn, tenants), None, None)?;
         Ok(frame_record(26, &p))
     })())
 }
 
-fn encode_other_line(
-    line: &OtherLine,
-    tenants: &[u64],
-    tx_lsn: Lsn,
-    used: &mut [bool],
-    out: &mut Vec<u8>,
-) -> Result<(), StoreError> {
+fn encode_other_line(line: &OtherLine, tx_lsn: Lsn, out: &mut Vec<u8>) -> Result<(), StoreError> {
     match line {
         OtherLine::Sealed {
             set_index,
@@ -1460,33 +1413,9 @@ fn encode_other_line(
             tree,
             sealed,
         } => {
-            ensure(
-                owner.is_some() == (tenants.len() > 1),
-                "owner flag mismatch",
-            )?;
-            let _ = other_spec(*tree)?;
-            ensure(!matches!(tree, 1 | 2 | 11), "tree cannot be sealed")?;
-            let idx = usize::try_from(*set_index).map_err(|_| bad("set index overflow"))?;
-            let slot = used
-                .get_mut(idx)
-                .ok_or_else(|| bad("set index out of range"))?;
-            *slot = true;
-            ensure(
-                sealed.len() >= MIN_SEALED_LINE_BYTES,
-                "sealed line too short",
-            )?;
-            let mut flag = 1_u8;
-            if owner.is_some() {
-                flag |= 2;
-            }
-            out.push(flag);
+            out.push(if owner.is_some() { 3 } else { 1 });
             put_var_u64(*set_index, out);
             if let Some(ow) = *owner {
-                check_tenant(ow)?;
-                ensure(
-                    tenants.binary_search(&ow).is_ok(),
-                    "owner not in commit tenants",
-                )?;
                 put_var_u64(ow, out);
             }
             out.push(*tree);
@@ -1501,17 +1430,12 @@ fn encode_other_line(
             contents,
             kept,
         } => {
-            ensure(
-                owner.is_some() == (tenants.len() > 1),
-                "owner flag mismatch",
-            )?;
-            let (now_kinds, kept_kinds) = other_spec(*tree)?;
-            let table = table_from_number(*tree).ok_or_else(|| bad("unknown tree"))?;
-            check_owner_and_key_tenant(*owner, key, tenants)?;
-            let checked = check_tree_key(table, key, tx_lsn, *is_entry)
-                .map_err(|_| bad("invalid tree key"))?;
-            let of = table_number(checked.content_table);
-            let part = checked.row_part.unwrap_or(0);
+            let _ = other_spec(*tree)?;
+            let of = match *tree {
+                8 => key.get(8).copied().unwrap_or(0),
+                9 => key.get(16).copied().unwrap_or(0),
+                t => t,
+            };
             let mut flag = 0_u8;
             if owner.is_some() {
                 flag |= 2;
@@ -1521,26 +1445,17 @@ fn encode_other_line(
             }
             out.push(flag);
             if let Some(ow) = *owner {
-                check_tenant(ow)?;
                 put_var_u64(ow, out);
             }
             out.push(*tree);
             put_bytes(key, out);
-            put_now(*now, now_kinds, tx_lsn, out)?;
-            let full = now.kind == 1 || (now.kind == 2 && of == 3);
-            if full {
-                if *tree == 9 {
-                    ensure(contents.is_empty(), "past_order cannot hold contents")?;
-                } else {
-                    check_tree_contents(of, part, contents, key, tx_lsn, 0)?;
-                }
+            put_now(*now, tx_lsn, out)?;
+            if kept_has_body(now.kind, of) {
                 put_bytes(contents, out);
             } else {
                 ensure(contents.is_empty(), "unexpected line contents")?;
             }
-            put_kept(kept, tx_lsn, kept_kinds, of, part, out)?;
-            check_fits(*now, kept)?;
-            check_past_now(*tree, of, checked.filed_at, *now)?;
+            put_kept(kept, tx_lsn, of, out)?;
         }
     }
     Ok(())
@@ -1574,7 +1489,7 @@ fn parse_control(kind: u8, payload: &[u8], ctx: &TxCtx<'_>) -> Result<(), StoreE
             let _lane_id = take_u32_le(&mut rest)?;
             let (_, consumed) =
                 take_meta_timelines(rest, ctx.lsn).map_err(|_| bad("bad timelines"))?;
-            rest = rest.get(consumed..).ok_or_else(|| bad("truncated"))?;
+            rest = rest.get(consumed..).unwrap_or_default();
             let _brought_count = take_var_u64_s(&mut rest)?;
         }
         18 => {
@@ -1623,7 +1538,7 @@ fn parse_record<'t>(
     kind: u8,
     payload: &[u8],
     ctx: &TxCtx<'_>,
-    seen: &mut Seen,
+    seen: Option<&mut Seen>,
     tables: Option<&mut (dyn Tables + 't)>,
 ) -> Result<(), StoreError> {
     match kind {
@@ -1663,7 +1578,13 @@ fn parse_tx_with_depth<'t>(
         ensure(kind != 1, "unexpected commit inside transaction")?;
         cursor = after_kind;
         let rec_payload = take_bytes_s(&mut cursor)?;
-        parse_record(kind, rec_payload, &ctx, &mut seen, tables.as_deref_mut())?;
+        parse_record(
+            kind,
+            rec_payload,
+            &ctx,
+            Some(&mut seen),
+            tables.as_deref_mut(),
+        )?;
     }
     Ok((bytes.len().wrapping_sub(cursor.len()), header.tenants))
 }
@@ -1677,11 +1598,11 @@ pub fn encode_lane_opened(
 ) -> Result<Vec<u8>, StoreError> {
     as_bad_records((|| {
         check_lsn(tx_lsn)?;
-        ensure(prev_last_lsn < tx_lsn, "prev_last_lsn not earlier")?;
         let mut p = Vec::new();
         p.extend_from_slice(&new_timeline.to_le_bytes());
         p.extend_from_slice(&prev_timeline.to_le_bytes());
         put_var_u64(prev_last_lsn.0, &mut p);
+        parse_control(28, &p, &valid_ctx(tx_lsn, &[]))?;
         Ok(frame_record(28, &p))
     })())
 }
@@ -1697,16 +1618,13 @@ pub fn encode_branch_started(
 ) -> Result<Vec<u8>, StoreError> {
     as_bad_records((|| {
         check_lsn(tx_lsn)?;
-        check_tenant(branch)?;
-        check_tenant(parent)?;
-        ensure(branch != parent, "branch of itself")?;
-        check_earlier(start_lsn, tx_lsn)?;
         let mut p = Vec::new();
         put_var_u64(branch, &mut p);
         put_var_u64(parent, &mut p);
         put_var_u64(start_lsn.0, &mut p);
         p.extend_from_slice(&home_timeline.to_le_bytes());
         put_var_u64(home_lsn.0, &mut p);
+        parse_control(10, &p, &valid_ctx(tx_lsn, &[]))?;
         Ok(frame_record(10, &p))
     })())
 }
@@ -1714,14 +1632,14 @@ pub fn encode_branch_started(
 /// Encodes a canonical layer or branch event (`kind` in `11..=16`).
 pub fn encode_layer_event(kind: u8, layer: u64, extra: Option<u8>) -> Result<Vec<u8>, StoreError> {
     as_bad_records((|| {
-        check_tenant(layer)?;
         let mut p = Vec::new();
         put_var_u64(layer, &mut p);
         match (kind, extra) {
             (11 | 12 | 14 | 16, None) => {}
-            (13, Some(v @ 1..=4)) | (15, Some(v @ 0..=1)) => p.push(v),
+            (13 | 15, Some(v)) => p.push(v),
             _ => return Err(bad("invalid layer event")),
         }
+        parse_control(kind, &p, &valid_ctx(Lsn(1), &[]))?;
         Ok(frame_record(kind, &p))
     })())
 }
@@ -1737,7 +1655,6 @@ pub fn encode_tenant_arrived(
 ) -> Result<Vec<u8>, StoreError> {
     as_bad_records((|| {
         check_lsn(tx_lsn)?;
-        check_tenant(tenant)?;
         let tl_bytes =
             encode_meta_timelines(timelines, tx_lsn).map_err(|_| bad("bad timelines"))?;
         let mut p = Vec::new();
@@ -1746,6 +1663,7 @@ pub fn encode_tenant_arrived(
         p.extend_from_slice(&lane_id.to_le_bytes());
         p.extend_from_slice(&tl_bytes);
         put_var_u64(brought_count, &mut p);
+        parse_control(17, &p, &valid_ctx(tx_lsn, &[]))?;
         Ok(frame_record(17, &p))
     })())
 }
@@ -1753,10 +1671,10 @@ pub fn encode_tenant_arrived(
 /// Encodes a canonical `Record 18` tenant-left record.
 pub fn encode_tenant_left(tenant: u64, new_lane: u32) -> Result<Vec<u8>, StoreError> {
     as_bad_records((|| {
-        check_tenant(tenant)?;
         let mut p = Vec::new();
         put_var_u64(tenant, &mut p);
         p.extend_from_slice(&new_lane.to_le_bytes());
+        parse_control(18, &p, &valid_ctx(Lsn(1), &[]))?;
         Ok(frame_record(18, &p))
     })())
 }
@@ -1766,27 +1684,31 @@ pub fn encode_schema_event(
     version: u64,
     step_and_lane: Option<(u64, u32)>,
 ) -> Result<Vec<u8>, StoreError> {
-    let mut p = Vec::new();
-    put_var_u64(version, &mut p);
-    let kind = if let Some((step, lane)) = step_and_lane {
-        put_var_u64(step, &mut p);
-        p.extend_from_slice(&lane.to_le_bytes());
-        20
-    } else {
-        19
-    };
-    Ok(frame_record(kind, &p))
+    as_bad_records((|| {
+        let mut p = Vec::new();
+        put_var_u64(version, &mut p);
+        let kind = if let Some((step, lane)) = step_and_lane {
+            put_var_u64(step, &mut p);
+            p.extend_from_slice(&lane.to_le_bytes());
+            20
+        } else {
+            19
+        };
+        parse_control(kind, &p, &valid_ctx(Lsn(1), &[]))?;
+        Ok(frame_record(kind, &p))
+    })())
 }
 
 /// Encodes a canonical `Record 21` erasure record.
 pub fn encode_erasure(key_ids: &[[u8; 16]], places: &[Place]) -> Result<Vec<u8>, StoreError> {
     as_bad_records((|| {
         let mut p = Vec::new();
-        put_ids(key_ids, &mut p)?;
+        put_ids(key_ids, &mut p);
         put_var_u64(places.len() as u64, &mut p);
         for place in places {
-            let _key = put_place(place, &mut p)?;
+            put_place(place, &mut p);
         }
+        parse_control(21, &p, &valid_ctx(Lsn(1), &[]))?;
         Ok(frame_record(21, &p))
     })())
 }
@@ -1795,10 +1717,10 @@ pub fn encode_erasure(key_ids: &[[u8; 16]], places: &[Place]) -> Result<Vec<u8>,
 pub fn encode_undo(timeline: u64, target_lsn: Lsn, tx_lsn: Lsn) -> Result<Vec<u8>, StoreError> {
     as_bad_records((|| {
         check_lsn(tx_lsn)?;
-        check_earlier(target_lsn, tx_lsn)?;
         let mut p = Vec::new();
         p.extend_from_slice(&timeline.to_le_bytes());
         put_var_u64(target_lsn.0, &mut p);
+        parse_control(24, &p, &valid_ctx(tx_lsn, &[]))?;
         Ok(frame_record(24, &p))
     })())
 }
@@ -1806,10 +1728,10 @@ pub fn encode_undo(timeline: u64, target_lsn: Lsn, tx_lsn: Lsn) -> Result<Vec<u8
 /// Encodes a canonical `Record 25` clock record.
 pub fn encode_clock(mode: u8, time_us: i64) -> Result<Vec<u8>, StoreError> {
     as_bad_records((|| {
-        ensure(matches!(mode, 1 | 2), "invalid clock mode")?;
         let mut p = Vec::new();
         p.push(mode);
         put_var_i64(time_us, &mut p);
+        parse_control(25, &p, &valid_ctx(Lsn(1), &[]))?;
         Ok(frame_record(25, &p))
     })())
 }
@@ -1817,10 +1739,10 @@ pub fn encode_clock(mode: u8, time_us: i64) -> Result<Vec<u8>, StoreError> {
 /// Encodes a canonical `Record 29` restore-mark removal record.
 pub fn encode_restore_mark(tenant: u64, mark_id: [u8; 8]) -> Result<Vec<u8>, StoreError> {
     as_bad_records((|| {
-        check_tenant(tenant)?;
         let mut p = Vec::new();
         put_var_u64(tenant, &mut p);
         p.extend_from_slice(&mark_id);
+        parse_control(29, &p, &valid_ctx(Lsn(1), &[tenant]))?;
         Ok(frame_record(29, &p))
     })())
 }
