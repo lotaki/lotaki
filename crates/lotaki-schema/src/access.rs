@@ -91,7 +91,7 @@ fn strip_comments_and_lines(source: &str) -> Result<Vec<Line>, SchemaError> {
             }
         }
         let text = out.trim().to_owned();
-        if !text.is_empty() {
+        if !text.is_empty() || has_tab_indent {
             let col = u32::try_from(indent.saturating_add(1)).unwrap_or(u32::MAX);
             lines.push(Line {
                 row: line_no,
@@ -336,7 +336,7 @@ fn validate_allow(toks: &[Tok]) -> bool {
     let mut pos = 1;
     let mut actions = Vec::new();
     while let Some(w) = toks.get(pos).and_then(Tok::word) {
-        if !is_action(w) {
+        if !is_action(w) || actions.contains(&w) {
             return false;
         }
         actions.push(w);
@@ -363,7 +363,7 @@ fn validate_allow(toks: &[Tok]) -> bool {
         return false;
     }
     pos = pos.saturating_add(1);
-    pos < toks.len()
+    check_condition_tokens(toks.get(pos..).unwrap_or(&[]))
 }
 
 fn has_bare_assign(toks: &[Tok]) -> bool {
@@ -375,18 +375,73 @@ fn has_bare_assign(toks: &[Tok]) -> bool {
             .checked_sub(1)
             .and_then(|p| toks.get(p))
             .is_some_and(|t| t.is_sym('=') || t.is_sym('!') || t.is_sym('<') || t.is_sym('>'));
-        let next_eq = toks
+        let next_op = toks
             .get(idx.saturating_add(1))
-            .is_some_and(|t| t.is_sym('='));
-        if !prev_op && !next_eq {
+            .is_some_and(|t| t.is_sym('=') || t.is_sym('>'));
+        if !prev_op && !next_op {
             return true;
         }
     }
     false
 }
 
+fn check_condition_tokens(toks: &[Tok]) -> bool {
+    !toks.is_empty()
+        && !has_bare_assign(toks)
+        && !toks.iter().any(|t| t.is_sym(':') || t.is_sym(';'))
+}
+
+fn check_cond_with_optional_except(toks: &[Tok]) -> bool {
+    if let Some(except_pos) = toks.iter().position(|t| t.is_word("except")) {
+        let mut ep = except_pos;
+        return except_pos > 0
+            && parse_except(toks, &mut ep)
+            && ep == toks.len()
+            && check_condition_tokens(toks.get(..except_pos).unwrap_or(&[]));
+    }
+    check_condition_tokens(toks)
+}
+
+fn parse_num_lit(toks: &[Tok], pos: &mut usize) -> bool {
+    if toks.get(*pos).is_some_and(|t| t.is_sym('-')) {
+        *pos = pos.saturating_add(1);
+    }
+    if !matches!(toks.get(*pos), Some(Tok::Int)) {
+        return false;
+    }
+    *pos = pos.saturating_add(1);
+    if toks.get(*pos).is_some_and(|t| t.is_sym('.'))
+        && matches!(toks.get(pos.saturating_add(1)), Some(Tok::Int))
+    {
+        *pos = pos.saturating_add(2);
+    }
+    true
+}
+
+fn parse_set_value(toks: &[Tok], pos: &mut usize) -> bool {
+    match toks.get(*pos) {
+        Some(Tok::Str) => {
+            *pos = pos.saturating_add(1);
+            true
+        }
+        Some(Tok::Word(_)) => {
+            *pos = pos.saturating_add(1);
+            while toks.get(*pos).is_some_and(|t| t.is_sym('.')) {
+                *pos = pos.saturating_add(1);
+                if !matches!(toks.get(*pos), Some(Tok::Word(_))) {
+                    return false;
+                }
+                *pos = pos.saturating_add(1);
+            }
+            true
+        }
+        Some(Tok::Sym('-') | Tok::Int) => parse_num_lit(toks, pos),
+        _ => false,
+    }
+}
+
 fn validate_require(toks: &[Tok]) -> bool {
-    if toks.len() < 2 || has_bare_assign(toks) {
+    if toks.len() < 2 {
         return false;
     }
     if toks.get(1).is_some_and(|t| t.is_word("set")) {
@@ -397,8 +452,9 @@ fn validate_require(toks: &[Tok]) -> bool {
         if let Some(t) = toks.get(pos)
             && !t.is_word("when")
             && !t.is_word("approved")
+            && !parse_set_value(toks, &mut pos)
         {
-            pos = pos.saturating_add(1);
+            return false;
         }
         let mut has_approved = false;
         if toks.get(pos).is_some_and(|t| t.is_word("approved")) {
@@ -428,10 +484,7 @@ fn validate_require(toks: &[Tok]) -> bool {
         }
         if toks.get(pos).is_some_and(|t| t.is_word("when")) {
             pos = pos.saturating_add(1);
-            if pos >= toks.len() {
-                return false;
-            }
-            return true;
+            return check_cond_with_optional_except(toks.get(pos..).unwrap_or(&[]));
         }
         return has_approved && parse_except(toks, &mut pos) && pos == toks.len();
     }
@@ -439,7 +492,7 @@ fn validate_require(toks: &[Tok]) -> bool {
     {
         return false;
     }
-    !toks.get(1).is_some_and(|t| t.is_word("except"))
+    check_cond_with_optional_except(toks.get(1..).unwrap_or(&[]))
 }
 
 fn validate_limit(toks: &[Tok]) -> bool {
@@ -521,7 +574,7 @@ fn validate_show(toks: &[Tok]) -> bool {
     {
         return false;
     }
-    pos.saturating_add(1) < toks.len()
+    check_condition_tokens(toks.get(pos.saturating_add(1)..).unwrap_or(&[]))
 }
 
 fn validate_table_rule(rule: &str, line: u32, col: u32) -> Result<(), SchemaError> {
@@ -538,17 +591,14 @@ fn validate_table_rule(rule: &str, line: u32, col: u32) -> Result<(), SchemaErro
         "show" => validate_show(&toks),
         "never" => toks.len() == 2 && toks.get(1).is_some_and(|t| t.is_word("limit")),
         "level" => {
-            (toks.len() == 2 && toks.get(1).and_then(Tok::word).is_some())
+            (toks.len() == 2 && toks.get(1).and_then(Tok::word).is_some_and(|w| w != "from"))
                 || (toks.len() == 3
                     && toks.get(1).is_some_and(|t| t.is_word("from"))
                     && toks.get(2).and_then(Tok::word).is_some())
         }
         "label" => {
-            if toks.len() == 3
-                && toks.get(1).is_some_and(|t| t.is_word("from"))
-                && toks.get(2).and_then(Tok::word).is_some()
-            {
-                true
+            if toks.get(1).is_some_and(|t| t.is_word("from")) {
+                toks.len() == 3 && toks.get(2).and_then(Tok::word).is_some()
             } else {
                 let mut pos = 1;
                 parse_name_list(&toks, &mut pos) && pos == toks.len()
@@ -585,91 +635,97 @@ fn collect_brace_body(
     first_rest: &str,
     header_line: u32,
     header_col: u32,
-) -> Result<Vec<(u32, u32, String)>, SchemaError> {
+) -> Result<Vec<(u32, u32, String, bool)>, SchemaError> {
     let mut segments = Vec::new();
     let mut depth = 1_usize;
+    let mut bdepth = 0_usize;
     let mut cur_line = header_line;
     let mut cur_col = header_col;
     let mut buf = String::new();
-    let mut feed =
-        |text: &str, lno: u32, cno: u32, segs: &mut Vec<(u32, u32, String)>| -> Option<bool> {
-            let mut in_str = false;
-            let mut esc = false;
-            let mut bdepth = 0_usize;
-            cur_line = lno;
-            cur_col = cno;
-            for ch in text.chars() {
-                if in_str {
-                    buf.push(ch);
-                    if esc {
-                        esc = false;
-                    } else if ch == '\\' {
-                        esc = true;
-                    } else if ch == '"' {
-                        in_str = false;
-                    }
-                    continue;
+    let mut feed = |text: &str,
+                    lno: u32,
+                    cno: u32,
+                    segs: &mut Vec<(u32, u32, String, bool)>|
+     -> Result<bool, SchemaError> {
+        let mut in_str = false;
+        let mut esc = false;
+        cur_line = lno;
+        cur_col = cno;
+        for (bi, ch) in text.char_indices() {
+            if in_str {
+                buf.push(ch);
+                if esc {
+                    esc = false;
+                } else if ch == '\\' {
+                    esc = true;
+                } else if ch == '"' {
+                    in_str = false;
                 }
-                match ch {
-                    '"' => {
-                        in_str = true;
-                        buf.push(ch);
-                    }
-                    '(' | '[' => {
-                        bdepth = bdepth.saturating_add(1);
-                        buf.push(ch);
-                    }
-                    ')' | ']' => {
-                        bdepth = bdepth.saturating_sub(1);
-                        buf.push(ch);
-                    }
-                    '{' => {
-                        depth = depth.saturating_add(1);
-                        buf.push(ch);
-                    }
-                    '}' => {
-                        depth = depth.saturating_sub(1);
-                        if depth == 0 {
-                            let t = buf.trim().to_owned();
-                            if !t.is_empty() {
-                                segs.push((cur_line, cur_col, t));
-                            }
-                            buf.clear();
-                            return Some(true);
-                        }
-                        buf.push(ch);
-                    }
-                    ';' if bdepth == 0 => {
+                continue;
+            }
+            match ch {
+                '"' => {
+                    in_str = true;
+                    buf.push(ch);
+                }
+                '(' | '[' => {
+                    bdepth = bdepth.saturating_add(1);
+                    buf.push(ch);
+                }
+                ')' | ']' => {
+                    bdepth = bdepth.saturating_sub(1);
+                    buf.push(ch);
+                }
+                '{' => {
+                    depth = depth.saturating_add(1);
+                    buf.push(ch);
+                }
+                '}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
                         let t = buf.trim().to_owned();
                         if !t.is_empty() {
-                            segs.push((cur_line, cur_col, t));
+                            segs.push((cur_line, cur_col, t, false));
                         }
                         buf.clear();
+                        let rest = text.get(bi.saturating_add(ch.len_utf8())..).unwrap_or("");
+                        if !rest.trim().is_empty() {
+                            return Err(drift(cur_line, cur_col, "unexpected text after '}'"));
+                        }
+                        return Ok(true);
                     }
-                    _ => buf.push(ch),
+                    buf.push(ch);
                 }
+                ';' if bdepth == 0 => {
+                    let t = buf.trim().to_owned();
+                    if !t.is_empty() {
+                        segs.push((cur_line, cur_col, t, true));
+                    }
+                    buf.clear();
+                }
+                _ => buf.push(ch),
             }
-            let t = buf.trim().to_owned();
-            if !t.is_empty() {
-                segs.push((cur_line, cur_col, t));
-            }
-            buf.clear();
-            Some(false)
-        };
-    if feed(first_rest, header_line, header_col, &mut segments) == Some(true) {
+        }
+        let t = buf.trim().to_owned();
+        if !t.is_empty() {
+            segs.push((cur_line, cur_col, t, false));
+        }
+        buf.clear();
+        Ok(false)
+    };
+    if feed(first_rest, header_line, header_col, &mut segments)? {
         return Ok(segments);
     }
     while let Some(ln) = lines.get(*idx) {
         *idx = idx.saturating_add(1);
-        if feed(&ln.text, ln.row, ln.col, &mut segments) == Some(true) {
+        if feed(&ln.text, ln.row, ln.col, &mut segments)? {
             return Ok(segments);
         }
     }
     Err(drift(header_line, header_col, "unclosed '{' block"))
 }
 
-fn bracket_delta(text: &str) -> isize {
-    let mut delta = 0_isize;
+fn update_bracket_depth(mut depth: isize, text: &str) -> Option<isize> {
     let mut in_str = false;
     let mut esc = false;
     for ch in text.chars() {
@@ -685,12 +741,17 @@ fn bracket_delta(text: &str) -> isize {
         }
         match ch {
             '"' => in_str = true,
-            '(' | '[' => delta = delta.saturating_add(1),
-            ')' | ']' => delta = delta.saturating_sub(1),
+            '(' | '[' => depth = depth.saturating_add(1),
+            ')' | ']' => {
+                depth = depth.saturating_sub(1);
+                if depth < 0 {
+                    return None;
+                }
+            }
             _ => {}
         }
     }
-    delta
+    Some(depth)
 }
 
 fn validate_table_block(
@@ -703,12 +764,15 @@ fn validate_table_block(
     let segs = collect_brace_body(lines, idx, first_rest, header_line, header_col)?;
     let mut rules: Vec<(u32, u32, String)> = Vec::new();
     let mut open_brackets = 0_isize;
-    for (lno, cno, seg) in segs {
+    let mut prev_ended_semi = false;
+    for (lno, cno, seg, ended_with_semi) in segs {
         let toks = tokenize(&seg);
         let starts_cont =
             toks.first().and_then(Tok::word).is_some_and(is_cont_kw) && !is_line81_exception(&toks);
-        let prev_comma = rules.last().is_some_and(|(_, _, prev)| prev.ends_with(','));
-        let delta = bracket_delta(&seg);
+        let prev_comma =
+            !prev_ended_semi && rules.last().is_some_and(|(_, _, prev)| prev.ends_with(','));
+        let next_brackets = update_bracket_depth(open_brackets, &seg)
+            .ok_or_else(|| drift(lno, cno, "unmatched closing bracket in table block"))?;
         if (open_brackets > 0 || prev_comma || starts_cont)
             && let Some((_, _, prev)) = rules.last_mut()
         {
@@ -717,7 +781,8 @@ fn validate_table_block(
         } else {
             rules.push((lno, cno, seg));
         }
-        open_brackets = open_brackets.saturating_add(delta);
+        open_brackets = next_brackets;
+        prev_ended_semi = ended_with_semi;
     }
     if open_brackets != 0 {
         return Err(drift(
@@ -733,7 +798,28 @@ fn validate_table_block(
 }
 
 fn split_open_brace(text: &str) -> Option<(&str, &str)> {
-    text.split_once('{')
+    let mut in_str = false;
+    let mut esc = false;
+    for (idx, ch) in text.char_indices() {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if ch == '\\' {
+                esc = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        if ch == '"' {
+            in_str = true;
+        } else if ch == '{' {
+            let head = text.get(..idx)?;
+            let rest = text.get(idx.saturating_add(1)..)?;
+            return Some((head, rest));
+        }
+    }
+    None
 }
 
 fn validate_role_header(toks: &[Tok]) -> bool {
@@ -922,6 +1008,9 @@ fn check_simple_top_level(
 }
 
 fn check_top_level_stmt(ln: &Line, lines: &[Line], idx: &mut usize) -> Result<(), SchemaError> {
+    if ln.text.is_empty() {
+        return Ok(());
+    }
     if ln.text == "}" {
         return Err(drift(ln.row, ln.col, "unexpected '}'"));
     }

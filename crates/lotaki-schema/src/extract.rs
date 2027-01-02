@@ -2,7 +2,7 @@
 
 use crate::error::SchemaError;
 use crate::schema::{
-    invalid_schema, invalid_schema_at, snake_case, strip_raw_prefix, validate_lexical_relative_path,
+    invalid_schema, invalid_schema_at, snake_case, validate_lexical_relative_path,
 };
 use crate::schema_file::encode_schema_file_unchecked;
 use crate::traits::{
@@ -61,6 +61,7 @@ impl Tok {
 
 struct Lexer<'a> {
     file: &'a str,
+    src: &'a str,
     bytes: &'a [u8],
     pos: usize,
     line: u32,
@@ -71,6 +72,7 @@ impl<'a> Lexer<'a> {
     fn new(file: &'a str, src: &'a str) -> Self {
         Self {
             file,
+            src,
             bytes: src.as_bytes(),
             pos: 0,
             line: 1,
@@ -119,11 +121,18 @@ impl<'a> Lexer<'a> {
 
     fn lex_string(&mut self) -> Result<String, SchemaError> {
         let mut out = String::new();
+        let mut chunk_start = self.pos;
         loop {
-            match self.bump() {
+            match self.peek(0) {
                 None => return Err(self.err("unterminated string literal")),
-                Some(b'"') => return Ok(out),
+                Some(b'"') => {
+                    out.push_str(self.src.get(chunk_start..self.pos).unwrap_or(""));
+                    let _ = self.bump();
+                    return Ok(out);
+                }
                 Some(b'\\') => {
+                    out.push_str(self.src.get(chunk_start..self.pos).unwrap_or(""));
+                    let _ = self.bump();
                     let esc = self
                         .bump()
                         .ok_or_else(|| self.err("unterminated string escape"))?;
@@ -137,15 +146,19 @@ impl<'a> Lexer<'a> {
                         b'\'' => out.push('\''),
                         other => out.push(char::from(other)),
                     }
+                    chunk_start = self.pos;
                 }
-                Some(b) => out.push(char::from(b)),
+                Some(_) => {
+                    let _ = self.bump();
+                }
             }
         }
     }
 
     fn lex_raw_string(&mut self, hashes: usize) -> Result<String, SchemaError> {
-        let mut out = String::new();
+        let start = self.pos;
         loop {
+            let quote_pos = self.pos;
             match self.bump() {
                 None => return Err(self.err("unterminated raw string literal")),
                 Some(b'"') => {
@@ -157,11 +170,10 @@ impl<'a> Lexer<'a> {
                         for _ in 0..hashes {
                             let _ = self.bump();
                         }
-                        return Ok(out);
+                        return Ok(self.src.get(start..quote_pos).unwrap_or("").to_owned());
                     }
-                    out.push('"');
                 }
-                Some(b) => out.push(char::from(b)),
+                Some(_) => {}
             }
         }
     }
@@ -183,7 +195,7 @@ impl<'a> Lexer<'a> {
 
     fn lex_char_or_lifetime(&mut self) -> bool {
         if self.peek(0) == Some(b'\\') {
-            let mut off = 1_usize;
+            let mut off = 0_usize;
             while let Some(b) = self.peek(off) {
                 off = off.saturating_add(1);
                 if b == b'\'' {
@@ -643,7 +655,9 @@ fn resolve_use_prefix(
     };
     for seg in rest {
         if seg == "super" {
-            let _ = base.pop();
+            if base.pop().is_none() {
+                return Err(invalid_schema("super:: past crate root"));
+            }
         } else if seg != "self" {
             base.push(seg.clone());
         }
@@ -904,23 +918,21 @@ fn skip_item_tail(cur: &mut TokStream<'_>) -> Result<(), SchemaError> {
 }
 
 fn load_module_tokens(
-    cur_file: &str,
-    is_root: bool,
+    child_base: &str,
     mod_name: &str,
     path_override: Option<&str>,
     files: &BTreeMap<String, String>,
 ) -> Result<(String, Vec<Tok>), SchemaError> {
-    let base = resolve_child_base(cur_file, is_root);
     let (chosen, src) = if let Some(rel) = path_override {
         let norm_rel = normalize_path_str(rel)?;
-        let candidate = join_rel(&base, &norm_rel);
+        let candidate = join_rel(child_base, &norm_rel);
         let src = files
             .get(&candidate)
             .ok_or_else(|| invalid_schema("module file not found"))?;
         (candidate, src)
     } else {
-        let p_file = join_rel(&base, &format!("{mod_name}.rs"));
-        let p_mod = join_rel(&base, &format!("{mod_name}/mod.rs"));
+        let p_file = join_rel(child_base, &format!("{mod_name}.rs"));
+        let p_mod = join_rel(child_base, &format!("{mod_name}/mod.rs"));
         match (files.get(&p_file), files.get(&p_mod)) {
             (Some(_), Some(_)) => return Err(invalid_schema("ambiguous module file")),
             (None, None) => return Err(invalid_schema("missing module file")),
@@ -934,7 +946,7 @@ fn load_module_tokens(
 
 fn parse_module(
     file: &str,
-    is_root: bool,
+    child_base: &str,
     mod_path: &[String],
     tokens: &[Tok],
     files: &BTreeMap<String, String>,
@@ -957,11 +969,20 @@ fn parse_module(
             if cur.peek().is_some_and(|t| t.is_punct(';')) {
                 let _ = cur.next();
                 let (child_file, child_toks) =
-                    load_module_tokens(file, is_root, &name, path_override.as_deref(), files)?;
-                parse_module(&child_file, false, &child_path, &child_toks, files, out)?;
+                    load_module_tokens(child_base, &name, path_override.as_deref(), files)?;
+                let next_base = resolve_child_base(&child_file, false);
+                parse_module(
+                    &child_file,
+                    &next_base,
+                    &child_path,
+                    &child_toks,
+                    files,
+                    out,
+                )?;
             } else {
                 let body = cur.collect_balanced('{', '}')?;
-                parse_module(file, false, &child_path, body, files, out)?;
+                let next_base = join_rel(child_base, &name);
+                parse_module(file, &next_base, &child_path, body, files, out)?;
             }
         } else if tok.is_kw("use") {
             let _ = cur.next();
@@ -1019,7 +1040,7 @@ fn resolve_symbol(
     let mut local = from_mod.to_vec();
     local.push(path.first.clone());
     local.extend(path.rest.iter().cloned());
-    if is_target(&local) || is_target(&path.to_vec()) {
+    if is_target(&local) {
         return;
     }
     if let Some(env) = extracted.modules.get(from_mod)
@@ -1028,7 +1049,9 @@ fn resolve_symbol(
         let mut combined = imported.clone();
         combined.extend(path.rest.iter().cloned());
         follow_reexports(extracted, combined, is_target);
+        return;
     }
+    let _ = is_target(&path.to_vec());
 }
 
 fn follow_reexports(
@@ -1055,11 +1078,27 @@ fn follow_reexports(
     }
 }
 
+fn set_once(flag: &mut bool, msg: &str) -> Result<(), SchemaError> {
+    if *flag {
+        return Err(invalid_schema(msg));
+    }
+    *flag = true;
+    Ok(())
+}
+
+fn set_opt_once<T>(slot: &mut Option<T>, val: T, msg: &str) -> Result<(), SchemaError> {
+    if slot.is_some() {
+        return Err(invalid_schema(msg));
+    }
+    *slot = Some(val);
+    Ok(())
+}
+
 fn parse_col_list(toks: &[Tok], file: &str) -> Result<Vec<String>, SchemaError> {
     let mut c = TokStream::new(file, toks);
     let mut cols = Vec::new();
     while c.peek().is_some() {
-        cols.push(strip_raw_prefix(&c.expect_ident()?).to_owned());
+        cols.push(snake_case(&c.expect_ident()?));
         if c.peek().is_some_and(|t| t.is_punct(',')) {
             let _ = c.next();
         } else {
@@ -1082,15 +1121,19 @@ fn apply_table_attrs(table: &mut AppTable, attrs: &[Attr], file: &str) -> Result
         while c.peek().is_some() {
             let kw = c.expect_ident()?;
             match kw.as_str() {
-                "people" => table.is_people = true,
-                "merge" => table.merge = true,
+                "people" => set_once(&mut table.is_people, "duplicate people attribute")?,
+                "merge" => set_once(&mut table.merge, "duplicate merge attribute")?,
                 "history" => {
                     c.expect_punct('=')?;
-                    table.history = Some(c.expect_str()?);
+                    set_opt_once(
+                        &mut table.history,
+                        c.expect_str()?,
+                        "duplicate history attribute",
+                    )?;
                 }
                 "ttl" => {
                     c.expect_punct('=')?;
-                    table.ttl = Some(c.expect_str()?);
+                    set_opt_once(&mut table.ttl, c.expect_str()?, "duplicate ttl attribute")?;
                 }
                 "unique" => {
                     let inner = c.collect_balanced('(', ')')?;
@@ -1182,13 +1225,13 @@ fn parse_field_flags(attrs: &[Attr], file: &str) -> Result<FieldFlags, SchemaErr
     };
     for attr in attrs {
         match attr.name.as_str() {
-            "key" => flags.is_key = true,
-            "unique" => flags.unique = true,
-            "sealed" => flags.prot.sealed = true,
-            "can_hide" => flags.prot.can_hide = true,
-            "never_log" => flags.never_log = true,
+            "key" => set_once(&mut flags.is_key, "duplicate key attribute")?,
+            "unique" => set_once(&mut flags.unique, "duplicate unique attribute")?,
+            "sealed" => set_once(&mut flags.prot.sealed, "duplicate sealed attribute")?,
+            "can_hide" => set_once(&mut flags.prot.can_hide, "duplicate can_hide attribute")?,
+            "never_log" => set_once(&mut flags.never_log, "duplicate never_log attribute")?,
             "personal" => {
-                flags.prot.personal = true;
+                set_once(&mut flags.prot.personal, "duplicate personal attribute")?;
                 if let Some(args) = &attr.args {
                     let mut c = TokStream::new(file, args);
                     let k = c.expect_ident()?;
@@ -1196,7 +1239,7 @@ fn parse_field_flags(attrs: &[Attr], file: &str) -> Result<FieldFlags, SchemaErr
                         return Err(invalid_schema("expected #[personal(by = col)]"));
                     }
                     c.expect_punct('=')?;
-                    flags.prot.personal_by = Some(strip_raw_prefix(&c.expect_ident()?).to_owned());
+                    flags.prot.personal_by = Some(snake_case(&c.expect_ident()?));
                 }
             }
             "link" => {
@@ -1209,7 +1252,11 @@ fn parse_field_flags(attrs: &[Attr], file: &str) -> Result<FieldFlags, SchemaErr
                         return Err(invalid_schema("unknown #[link] option"));
                     }
                 }
-                flags.link_delete_with = Some(delete_with);
+                set_opt_once(
+                    &mut flags.link_delete_with,
+                    delete_with,
+                    "duplicate link attribute",
+                )?;
             }
             "merge" => {
                 let mode = match &attr.args {
@@ -1223,8 +1270,9 @@ fn parse_field_flags(attrs: &[Attr], file: &str) -> Result<FieldFlags, SchemaErr
                         }
                     }
                 };
-                flags.merge_mode = Some(mode);
+                set_opt_once(&mut flags.merge_mode, mode, "duplicate merge attribute")?;
             }
+            "doc" | "allow" | "warn" | "deny" | "forbid" | "expect" | "cfg_attr" => {}
             _ => return Err(invalid_schema("unknown field attribute")),
         }
     }
@@ -1435,8 +1483,9 @@ pub fn extract_schema_from_sources(
         ));
     };
     let entry_toks = Lexer::new(entry, entry_src).lex_all()?;
+    let root_base = resolve_child_base(entry, true);
     let mut extracted = Extracted::default();
-    parse_module(entry, true, &[], &entry_toks, &files, &mut extracted)?;
+    parse_module(entry, &root_base, &[], &entry_toks, &files, &mut extracted)?;
 
     let app = match app_name {
         None => match extracted.apps.as_slice() {
@@ -1515,21 +1564,19 @@ fn read_source_checked(
     io_res(Path::new(rel), fs::read_to_string(&canon))
 }
 
-fn collect_disk_sources(
+fn path_present(path: &Path) -> bool {
+    path.exists() || fs::symlink_metadata(path).is_ok()
+}
+
+fn collect_disk_mods(
     crate_root: &Path,
     canon_root: &Path,
     file: &str,
-    is_root: bool,
+    child_base: &str,
+    tokens: &[Tok],
     out: &mut BTreeMap<String, String>,
 ) -> Result<(), SchemaError> {
-    if out.contains_key(file) {
-        return Ok(());
-    }
-    let contents = read_source_checked(crate_root, canon_root, file)?;
-    let toks = Lexer::new(file, &contents).lex_all()?;
-    out.insert(file.to_owned(), contents);
-
-    let mut cur = TokStream::new(file, &toks);
+    let mut cur = TokStream::new(file, tokens);
     while cur.peek().is_some() {
         let (attrs, path_override) = parse_attrs(&mut cur)?;
         if is_cfg_test(&attrs) {
@@ -1543,30 +1590,48 @@ fn collect_disk_sources(
             let name = cur.expect_ident()?;
             if cur.peek().is_some_and(|t| t.is_punct(';')) {
                 let _ = cur.next();
-                let base = resolve_child_base(file, is_root);
                 let child = if let Some(rel) = path_override.as_deref() {
                     let norm_rel = normalize_path_str(rel)?;
-                    join_rel(&base, &norm_rel)
+                    join_rel(child_base, &norm_rel)
                 } else {
-                    let p_file = join_rel(&base, &format!("{name}.rs"));
-                    let p_mod = join_rel(&base, &format!("{name}/mod.rs"));
-                    if crate_root.join(&p_file).exists()
-                        || fs::symlink_metadata(crate_root.join(&p_file)).is_ok()
-                    {
-                        p_file
-                    } else {
-                        p_mod
+                    let p_file = join_rel(child_base, &format!("{name}.rs"));
+                    let p_mod = join_rel(child_base, &format!("{name}/mod.rs"));
+                    let has_file = path_present(&crate_root.join(&p_file));
+                    let has_mod = path_present(&crate_root.join(&p_mod));
+                    match (has_file, has_mod) {
+                        (true, true) => return Err(invalid_schema("ambiguous module file")),
+                        (true, false) => p_file,
+                        (false, _) => p_mod,
                     }
                 };
                 collect_disk_sources(crate_root, canon_root, &child, false, out)?;
             } else {
-                let _ = cur.collect_balanced('{', '}')?;
+                let body = cur.collect_balanced('{', '}')?;
+                let next_base = join_rel(child_base, &name);
+                collect_disk_mods(crate_root, canon_root, file, &next_base, body, out)?;
             }
         } else {
             skip_item_tail(&mut cur)?;
         }
     }
     Ok(())
+}
+
+fn collect_disk_sources(
+    crate_root: &Path,
+    canon_root: &Path,
+    file: &str,
+    is_root: bool,
+    out: &mut BTreeMap<String, String>,
+) -> Result<(), SchemaError> {
+    if out.contains_key(file) {
+        return Ok(());
+    }
+    let contents = read_source_checked(crate_root, canon_root, file)?;
+    let toks = Lexer::new(file, &contents).lex_all()?;
+    out.insert(file.to_owned(), contents);
+    let child_base = resolve_child_base(file, is_root);
+    collect_disk_mods(crate_root, canon_root, file, &child_base, &toks, out)
 }
 
 fn check_access_file_no_escape(
@@ -1624,9 +1689,7 @@ pub fn write_schema_file(
     out_path: &Path,
 ) -> Result<AppSchema, SchemaError> {
     let canon_root = io_res(crate_root, fs::canonicalize(crate_root))?;
-    let entry = if crate_root.join("src/lib.rs").exists()
-        || fs::symlink_metadata(crate_root.join("src/lib.rs")).is_ok()
-    {
+    let entry = if path_present(&crate_root.join("src/lib.rs")) {
         "src/lib.rs"
     } else {
         "src/main.rs"

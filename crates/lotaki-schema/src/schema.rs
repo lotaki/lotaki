@@ -56,11 +56,18 @@ pub(crate) fn snake_case(input: &str) -> String {
 }
 
 pub(crate) fn validate_lexical_relative_path(path: &str) -> bool {
-    !path.is_empty()
-        && !path.contains('\0')
-        && Path::new(path)
-            .components()
-            .all(|comp| matches!(comp, Component::Normal(_) | Component::CurDir))
+    if path.is_empty() || path.contains('\0') || path.contains('\\') {
+        return false;
+    }
+    let mut has_normal = false;
+    for comp in Path::new(path).components() {
+        match comp {
+            Component::Normal(_) => has_normal = true,
+            Component::CurDir => {}
+            _ => return false,
+        }
+    }
+    has_normal
 }
 
 pub(crate) fn single_unique_index_name(table: &str, col: &str) -> String {
@@ -182,6 +189,7 @@ fn validate_columns<'a>(
     choices: &BTreeSet<&str>,
     tables_by_name: &BTreeMap<&str, &AppTable>,
 ) -> Result<(BTreeMap<&'a str, &'a AppColumn>, Vec<&'a AppColumn>), SchemaError> {
+    ensure_valid(!table.shared, "shared tables are not supported yet")?;
     ensure_valid(!table.columns.is_empty(), "table has no columns")?;
     let mut raw_seen = BTreeSet::new();
     let mut snake_seen = BTreeSet::new();
@@ -271,8 +279,11 @@ fn validate_personal_protection(
         .is_some_and(|target| target.is_people);
     ensure_valid(target_is_people, "personal_by must link to people table")?;
     ensure_valid(
-        !(owner.optional || owner.protection.can_hide || owner.protection.personal),
-        "personal_by owner link cannot be optional or guarded",
+        !(owner.optional
+            || owner.protection.sealed
+            || owner.protection.can_hide
+            || owner.protection.personal),
+        "personal_by owner link cannot be optional, sealed, or guarded",
     )
 }
 
@@ -325,9 +336,14 @@ fn validate_table_indexes_and_specs(
         )?;
     }
     for search in &table.search {
+        ensure_valid(search.name.as_deref() != Some(""), "empty search spec name")?;
         let _ = validate_index_columns(cols_by_name, &search.columns, 1, false)?;
     }
     for meaning in &table.meaning {
+        ensure_valid(
+            meaning.name.as_deref() != Some(""),
+            "empty meaning spec name",
+        )?;
         ensure_valid(meaning.size > 0, "meaning size must be positive")?;
         let _ = validate_index_columns(cols_by_name, &meaning.from, 1, false)?;
     }
