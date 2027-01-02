@@ -1,32 +1,1614 @@
 //! Direct Rust source extraction and atomic schema-file writing.
 
 use crate::error::SchemaError;
-use crate::traits::{AppSchema, SourceFile};
-use std::path::Path;
+use crate::schema::{
+    invalid_schema, invalid_schema_at, snake_case, strip_raw_prefix, validate_lexical_relative_path,
+};
+use crate::schema_file::encode_schema_file;
+use crate::traits::{
+    AppColumn, AppColumnType, AppIndex, AppLink, AppSchema, AppTable, ChoiceDef, ColumnProtection,
+    MeaningSpec, MergeMode, NamedSpec, SourceFile,
+};
+use lotaki_core::row::{ColumnType, ScalarType};
+use lotaki_store::key::Decimal;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::Write as _;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Debug)]
+enum TokKind {
+    Ident(String, bool),
+    Str(String),
+    Int(u64),
+    Punct(char),
+}
+
+#[derive(Clone, Debug)]
+struct Tok {
+    kind: TokKind,
+    line: u32,
+    col: u32,
+}
+
+impl Tok {
+    fn is_kw(&self, kw: &str) -> bool {
+        matches!(&self.kind, TokKind::Ident(s, false) if s == kw)
+    }
+
+    fn is_punct(&self, ch: char) -> bool {
+        matches!(self.kind, TokKind::Punct(c) if c == ch)
+    }
+
+    fn ident(&self) -> Option<&str> {
+        match &self.kind {
+            TokKind::Ident(s, _) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+
+    fn str_lit(&self) -> Option<&str> {
+        match &self.kind {
+            TokKind::Str(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+}
+
+struct Lexer<'a> {
+    file: &'a str,
+    bytes: &'a [u8],
+    pos: usize,
+    line: u32,
+    col: u32,
+}
+
+impl<'a> Lexer<'a> {
+    fn new(file: &'a str, src: &'a str) -> Self {
+        Self {
+            file,
+            bytes: src.as_bytes(),
+            pos: 0,
+            line: 1,
+            col: 1,
+        }
+    }
+
+    fn peek(&self, offset: usize) -> Option<u8> {
+        self.bytes.get(self.pos.saturating_add(offset)).copied()
+    }
+
+    fn bump(&mut self) -> Option<u8> {
+        let b = self.peek(0)?;
+        self.pos = self.pos.saturating_add(1);
+        if b == b'\n' {
+            self.line = self.line.saturating_add(1);
+            self.col = 1;
+        } else {
+            self.col = self.col.saturating_add(1);
+        }
+        Some(b)
+    }
+
+    fn err(&self, msg: &str) -> SchemaError {
+        invalid_schema_at(Some(self.file), Some(self.line), Some(self.col), msg)
+    }
+
+    fn skip_block_comment(&mut self) -> Result<(), SchemaError> {
+        let mut depth = 1_usize;
+        while depth > 0 {
+            match (self.bump(), self.peek(0)) {
+                (None, _) => return Err(self.err("unterminated block comment")),
+                (Some(b'/'), Some(b'*')) => {
+                    let _ = self.bump();
+                    depth = depth.saturating_add(1);
+                }
+                (Some(b'*'), Some(b'/')) => {
+                    let _ = self.bump();
+                    depth = depth.saturating_sub(1);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn lex_string(&mut self) -> Result<String, SchemaError> {
+        let mut out = String::new();
+        loop {
+            match self.bump() {
+                None => return Err(self.err("unterminated string literal")),
+                Some(b'"') => return Ok(out),
+                Some(b'\\') => {
+                    let esc = self
+                        .bump()
+                        .ok_or_else(|| self.err("unterminated string escape"))?;
+                    match esc {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'0' => out.push('\0'),
+                        b'\'' => out.push('\''),
+                        other => out.push(char::from(other)),
+                    }
+                }
+                Some(b) => out.push(char::from(b)),
+            }
+        }
+    }
+
+    fn lex_raw_string(&mut self, hashes: usize) -> Result<String, SchemaError> {
+        let mut out = String::new();
+        loop {
+            match self.bump() {
+                None => return Err(self.err("unterminated raw string literal")),
+                Some(b'"') => {
+                    let mut matched = 0_usize;
+                    while matched < hashes && self.peek(matched) == Some(b'#') {
+                        matched = matched.saturating_add(1);
+                    }
+                    if matched == hashes {
+                        for _ in 0..hashes {
+                            let _ = self.bump();
+                        }
+                        return Ok(out);
+                    }
+                    out.push('"');
+                }
+                Some(b) => out.push(char::from(b)),
+            }
+        }
+    }
+
+    fn try_raw_prefix(&mut self) -> Option<usize> {
+        let mut off = 0_usize;
+        while self.peek(off) == Some(b'#') {
+            off = off.saturating_add(1);
+        }
+        if self.peek(off) == Some(b'"') {
+            for _ in 0..=off {
+                let _ = self.bump();
+            }
+            Some(off)
+        } else {
+            None
+        }
+    }
+
+    fn lex_char_or_lifetime(&mut self) -> bool {
+        if self.peek(0) == Some(b'\\') {
+            let mut off = 1_usize;
+            while let Some(b) = self.peek(off) {
+                off = off.saturating_add(1);
+                if b == b'\'' {
+                    for _ in 0..off {
+                        let _ = self.bump();
+                    }
+                    return true;
+                }
+                if b == b'\\' {
+                    off = off.saturating_add(1);
+                }
+            }
+            return false;
+        }
+        if self.peek(0).is_some() && self.peek(1) == Some(b'\'') {
+            let _ = self.bump();
+            let _ = self.bump();
+            return true;
+        }
+        false
+    }
+
+    fn lex_ident(&mut self, first: u8) -> String {
+        let mut out = String::new();
+        out.push(char::from(first));
+        while let Some(b) = self.peek(0) {
+            if b.is_ascii_alphanumeric() || b == b'_' {
+                out.push(char::from(b));
+                let _ = self.bump();
+            } else {
+                break;
+            }
+        }
+        out
+    }
+
+    fn lex_r_token(&mut self) -> Result<TokKind, SchemaError> {
+        let _ = self.bump();
+        if let Some(hashes) = self.try_raw_prefix() {
+            return self.lex_raw_string(hashes).map(TokKind::Str);
+        }
+        if self.peek(0) == Some(b'#')
+            && self
+                .peek(1)
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
+        {
+            let _ = self.bump();
+            let first = self.bump().unwrap_or(b'_');
+            return Ok(TokKind::Ident(self.lex_ident(first), true));
+        }
+        Ok(TokKind::Ident(self.lex_ident(b'r'), false))
+    }
+
+    fn lex_b_token(&mut self) -> Result<Option<TokKind>, SchemaError> {
+        if self.peek(1) == Some(b'"') {
+            let _ = self.bump();
+            let _ = self.bump();
+            return self.lex_string().map(|s| Some(TokKind::Str(s)));
+        }
+        if self.peek(1) == Some(b'r') {
+            let _ = self.bump();
+            let _ = self.bump();
+            if let Some(hashes) = self.try_raw_prefix() {
+                return self.lex_raw_string(hashes).map(|s| Some(TokKind::Str(s)));
+            }
+            let tail = self.lex_ident(b'r');
+            return Ok(Some(TokKind::Ident(format!("b{tail}"), false)));
+        }
+        Ok(None)
+    }
+
+    fn lex_int(&mut self) -> Result<TokKind, SchemaError> {
+        let mut val = 0_u64;
+        while let Some(d) = self.peek(0) {
+            if d == b'_' {
+                let _ = self.bump();
+            } else if d.is_ascii_digit() {
+                val = val
+                    .checked_mul(10)
+                    .and_then(|v| v.checked_add(u64::from(d.wrapping_sub(b'0'))))
+                    .ok_or_else(|| self.err("integer literal overflow"))?;
+                let _ = self.bump();
+            } else {
+                break;
+            }
+        }
+        Ok(TokKind::Int(val))
+    }
+
+    fn lex_all(mut self) -> Result<Vec<Tok>, SchemaError> {
+        let mut tokens = Vec::new();
+        while let Some(b) = self.peek(0) {
+            if b.is_ascii_whitespace() {
+                let _ = self.bump();
+                continue;
+            }
+            let (line, col) = (self.line, self.col);
+            if b == b'/' && self.peek(1) == Some(b'/') {
+                while let Some(c) = self.bump() {
+                    if c == b'\n' {
+                        break;
+                    }
+                }
+                continue;
+            }
+            if b == b'/' && self.peek(1) == Some(b'*') {
+                let _ = self.bump();
+                let _ = self.bump();
+                self.skip_block_comment()?;
+                continue;
+            }
+            let kind = if b == b'"' {
+                let _ = self.bump();
+                TokKind::Str(self.lex_string()?)
+            } else if b == b'b'
+                && let Some(k) = self.lex_b_token()?
+            {
+                k
+            } else if b == b'r' {
+                self.lex_r_token()?
+            } else if b == b'\'' {
+                let _ = self.bump();
+                if self.lex_char_or_lifetime() {
+                    continue;
+                }
+                TokKind::Punct('\'')
+            } else if b.is_ascii_digit() {
+                self.lex_int()?
+            } else if b.is_ascii_alphabetic() || b == b'_' {
+                let _ = self.bump();
+                TokKind::Ident(self.lex_ident(b), false)
+            } else {
+                let _ = self.bump();
+                TokKind::Punct(char::from(b))
+            };
+            tokens.push(Tok { kind, line, col });
+        }
+        Ok(tokens)
+    }
+}
+
+struct TokStream<'a> {
+    file: &'a str,
+    tokens: &'a [Tok],
+    pos: usize,
+}
+
+impl<'a> TokStream<'a> {
+    fn new(file: &'a str, tokens: &'a [Tok]) -> Self {
+        Self {
+            file,
+            tokens,
+            pos: 0,
+        }
+    }
+
+    fn peek(&self) -> Option<&'a Tok> {
+        self.tokens.get(self.pos)
+    }
+
+    fn peek_at(&self, offset: usize) -> Option<&'a Tok> {
+        self.tokens.get(self.pos.saturating_add(offset))
+    }
+
+    fn next(&mut self) -> Option<&'a Tok> {
+        let tok = self.peek()?;
+        self.pos = self.pos.saturating_add(1);
+        Some(tok)
+    }
+
+    fn err(&self, msg: &str) -> SchemaError {
+        let (line, col) = self
+            .peek()
+            .map_or((None, None), |t| (Some(t.line), Some(t.col)));
+        invalid_schema_at(Some(self.file), line, col, msg)
+    }
+
+    fn expect_punct(&mut self, ch: char) -> Result<(), SchemaError> {
+        match self.next() {
+            Some(t) if t.is_punct(ch) => Ok(()),
+            _ => Err(self.err(&format!("expected '{ch}'"))),
+        }
+    }
+
+    fn expect_ident(&mut self) -> Result<String, SchemaError> {
+        match self.next() {
+            Some(t) => t
+                .ident()
+                .map(str::to_owned)
+                .ok_or_else(|| self.err("expected identifier")),
+            None => Err(self.err("expected identifier")),
+        }
+    }
+
+    fn expect_str(&mut self) -> Result<String, SchemaError> {
+        match self.next() {
+            Some(t) => t
+                .str_lit()
+                .map(str::to_owned)
+                .ok_or_else(|| self.err("expected string literal")),
+            None => Err(self.err("expected string literal")),
+        }
+    }
+
+    fn skip_balanced(&mut self, open: char, close: char) -> Result<(), SchemaError> {
+        self.expect_punct(open)?;
+        let mut depth = 1_usize;
+        while depth > 0 {
+            let tok = self.next().ok_or_else(|| self.err("unclosed delimiter"))?;
+            if tok.is_punct(open) {
+                depth = depth.saturating_add(1);
+            } else if tok.is_punct(close) {
+                depth = depth.saturating_sub(1);
+            }
+        }
+        Ok(())
+    }
+
+    fn collect_balanced(&mut self, open: char, close: char) -> Result<&'a [Tok], SchemaError> {
+        self.expect_punct(open)?;
+        let start = self.pos;
+        let mut depth = 1_usize;
+        while depth > 0 {
+            let tok = self.next().ok_or_else(|| self.err("unclosed delimiter"))?;
+            if tok.is_punct(open) {
+                depth = depth.saturating_add(1);
+            } else if tok.is_punct(close) {
+                depth = depth.saturating_sub(1);
+            }
+        }
+        let end = self.pos.saturating_sub(1);
+        Ok(self.tokens.get(start..end).unwrap_or(&[]))
+    }
+
+    fn parse_path(&mut self) -> Result<Vec<String>, SchemaError> {
+        let mut segs = vec![self.expect_ident()?];
+        while self.peek().is_some_and(|t| t.is_punct(':'))
+            && self.peek_at(1).is_some_and(|t| t.is_punct(':'))
+        {
+            let _ = self.next();
+            let _ = self.next();
+            segs.push(self.expect_ident()?);
+        }
+        Ok(segs)
+    }
+
+    fn skip_visibility(&mut self) -> Result<(), SchemaError> {
+        if self.peek().is_some_and(|t| t.is_kw("pub")) {
+            let _ = self.next();
+            if self.peek().is_some_and(|t| t.is_punct('(')) {
+                self.skip_balanced('(', ')')?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Attr {
+    name: String,
+    args: Option<Vec<Tok>>,
+}
+
+#[derive(Clone, Debug)]
+struct TypeExpr {
+    path: Vec<String>,
+    args: Vec<TypeArg>,
+}
+
+#[derive(Clone, Debug)]
+enum TypeArg {
+    Type(TypeExpr),
+    Int(u64),
+}
+
+#[derive(Clone, Debug)]
+struct TableItem {
+    mod_path: Vec<String>,
+    file: String,
+    name: String,
+    attrs: Vec<Attr>,
+    fields: Vec<FieldItem>,
+}
+
+#[derive(Clone, Debug)]
+struct FieldItem {
+    name: String,
+    attrs: Vec<Attr>,
+    ty: TypeExpr,
+}
+
+#[derive(Clone, Debug)]
+struct ChoiceItem {
+    file: String,
+    name: String,
+    variants: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+struct AppItem {
+    mod_path: Vec<String>,
+    name: String,
+    tables: Vec<Vec<String>>,
+    access: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct ModuleEnv {
+    imports: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Default)]
+struct Extracted {
+    modules: BTreeMap<Vec<String>, ModuleEnv>,
+    tables: BTreeMap<Vec<String>, TableItem>,
+    choices: BTreeMap<Vec<String>, ChoiceItem>,
+    apps: Vec<AppItem>,
+}
+
+fn normalize_path_str(raw: &str) -> Result<String, SchemaError> {
+    if !validate_lexical_relative_path(raw) {
+        return Err(invalid_schema("invalid relative source path"));
+    }
+    let mut parts = Vec::new();
+    for comp in Path::new(raw).components() {
+        if let Component::Normal(s) = comp {
+            let text = s
+                .to_str()
+                .ok_or_else(|| invalid_schema("non-UTF-8 source path"))?;
+            parts.push(text);
+        }
+    }
+    Ok(parts.join("/"))
+}
+
+fn dir_of(path: &str) -> String {
+    match path.rsplit_once('/') {
+        Some((dir, _)) => dir.to_owned(),
+        None => String::new(),
+    }
+}
+
+fn join_rel(base: &str, name: &str) -> String {
+    if base.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{base}/{name}")
+    }
+}
+
+fn resolve_child_base(file_path: &str, is_root: bool) -> String {
+    if is_root || file_path.ends_with("/mod.rs") {
+        dir_of(file_path)
+    } else {
+        file_path
+            .strip_suffix(".rs")
+            .unwrap_or(file_path)
+            .to_owned()
+    }
+}
+
+fn parse_attrs(cur: &mut TokStream<'_>) -> Result<(Vec<Attr>, Option<String>), SchemaError> {
+    let mut attrs = Vec::new();
+    let mut path_val = None;
+    while cur.peek().is_some_and(|t| t.is_punct('#')) {
+        let _ = cur.next();
+        if cur.peek().is_some_and(|t| t.is_punct('!')) {
+            let _ = cur.next();
+            let _ = cur.collect_balanced('[', ']')?;
+            continue;
+        }
+        let inner = cur.collect_balanced('[', ']')?;
+        let mut ac = TokStream::new(cur.file, inner);
+        let path = ac.parse_path()?;
+        let name = path.last().cloned().unwrap_or_default();
+        if name == "path" && ac.peek().is_some_and(|t| t.is_punct('=')) {
+            let _ = ac.next();
+            path_val = Some(ac.expect_str()?);
+            continue;
+        }
+        let args = if ac.peek().is_some_and(|t| t.is_punct('(')) {
+            Some(ac.collect_balanced('(', ')')?.to_vec())
+        } else {
+            None
+        };
+        attrs.push(Attr { name, args });
+    }
+    Ok((attrs, path_val))
+}
+
+fn is_cfg_test(attrs: &[Attr]) -> bool {
+    attrs.iter().any(|a| {
+        a.name == "cfg"
+            && a.args.as_ref().is_some_and(|toks| {
+                toks.len() == 1 && toks.first().is_some_and(|t| t.is_kw("test"))
+            })
+    })
+}
+
+fn has_derive(attrs: &[Attr], want: &str) -> bool {
+    for attr in attrs {
+        if attr.name != "derive" {
+            continue;
+        }
+        let Some(args) = &attr.args else { continue };
+        let mut c = TokStream::new("", args);
+        while c.peek().is_some() {
+            if let Ok(path) = c.parse_path()
+                && path.last().map(String::as_str) == Some(want)
+            {
+                return true;
+            }
+            if c.peek().is_some_and(|t| t.is_punct(',')) {
+                let _ = c.next();
+            } else {
+                break;
+            }
+        }
+    }
+    false
+}
+
+fn resolve_use_prefix(mod_path: &[String], segs: &[String]) -> Result<Vec<String>, SchemaError> {
+    let Some(first) = segs.first() else {
+        return Err(invalid_schema("empty use path"));
+    };
+    let mut base = match first.as_str() {
+        "crate" => Vec::new(),
+        "self" => mod_path.to_vec(),
+        "super" => {
+            if mod_path.is_empty() {
+                return Err(invalid_schema("super:: past crate root"));
+            }
+            mod_path
+                .get(..mod_path.len().saturating_sub(1))
+                .unwrap_or(&[])
+                .to_vec()
+        }
+        _ => return Ok(segs.to_vec()),
+    };
+    for seg in segs.iter().skip(1) {
+        if seg == "super" {
+            let _ = base.pop();
+        } else if seg != "self" {
+            base.push(seg.clone());
+        }
+    }
+    Ok(base)
+}
+
+fn parse_use_tree(
+    cur: &mut TokStream<'_>,
+    mod_path: &[String],
+    prefix: &[String],
+    imports: &mut BTreeMap<String, Vec<String>>,
+) -> Result<(), SchemaError> {
+    if cur.peek().is_some_and(|t| t.is_punct('{')) {
+        let inner = cur.collect_balanced('{', '}')?;
+        let mut tc = TokStream::new(cur.file, inner);
+        while tc.peek().is_some() {
+            parse_use_tree(&mut tc, mod_path, prefix, imports)?;
+            if tc.peek().is_some_and(|t| t.is_punct(',')) {
+                let _ = tc.next();
+            } else {
+                break;
+            }
+        }
+        return Ok(());
+    }
+    let first = cur.expect_ident()?;
+    let mut path = prefix.to_vec();
+    path.push(first);
+    while cur.peek().is_some_and(|t| t.is_punct(':'))
+        && cur.peek_at(1).is_some_and(|t| t.is_punct(':'))
+    {
+        let _ = cur.next();
+        let _ = cur.next();
+        if cur.peek().is_some_and(|t| t.is_punct('{')) {
+            return parse_use_tree(cur, mod_path, &path, imports);
+        }
+        if cur.peek().is_some_and(|t| t.is_punct('*')) {
+            let _ = cur.next();
+            return Ok(());
+        }
+        path.push(cur.expect_ident()?);
+    }
+    let alias = if cur.peek().is_some_and(|t| t.is_kw("as")) {
+        let _ = cur.next();
+        cur.expect_ident()?
+    } else if path.last().map(String::as_str) == Some("self") {
+        let resolved = resolve_use_prefix(mod_path, &path)?;
+        if let Some(last) = resolved.last() {
+            imports.insert(last.clone(), resolved);
+        }
+        return Ok(());
+    } else {
+        path.last().cloned().unwrap_or_default()
+    };
+    let resolved = resolve_use_prefix(mod_path, &path)?;
+    imports.insert(alias, resolved);
+    Ok(())
+}
+
+fn parse_type_expr(cur: &mut TokStream<'_>) -> Result<TypeExpr, SchemaError> {
+    let path = cur.parse_path()?;
+    let mut args = Vec::new();
+    if cur.peek().is_some_and(|t| t.is_punct('<')) {
+        let _ = cur.next();
+        while !cur.peek().is_some_and(|t| t.is_punct('>')) {
+            if let Some(Tok {
+                kind: TokKind::Int(n),
+                ..
+            }) = cur.peek()
+            {
+                let v = *n;
+                let _ = cur.next();
+                args.push(TypeArg::Int(v));
+            } else {
+                args.push(TypeArg::Type(parse_type_expr(cur)?));
+            }
+            if cur.peek().is_some_and(|t| t.is_punct(',')) {
+                let _ = cur.next();
+            } else {
+                break;
+            }
+        }
+        cur.expect_punct('>')?;
+    }
+    Ok(TypeExpr { path, args })
+}
+
+fn parse_struct_item(
+    cur: &mut TokStream<'_>,
+    mod_path: &[String],
+    attrs: Vec<Attr>,
+) -> Result<TableItem, SchemaError> {
+    let name = cur.expect_ident()?;
+    if cur.peek().is_some_and(|t| t.is_punct('<')) {
+        return Err(invalid_schema_at(
+            Some(cur.file),
+            None,
+            None,
+            "generic Table structs are not supported",
+        ));
+    }
+    if cur.peek().is_some_and(|t| t.is_punct('(')) {
+        cur.skip_balanced('(', ')')?;
+        if cur.peek().is_some_and(|t| t.is_punct(';')) {
+            let _ = cur.next();
+        }
+        return Err(invalid_schema("tuple Table structs are not supported"));
+    }
+    if cur.peek().is_some_and(|t| t.is_punct(';')) {
+        let _ = cur.next();
+        return Err(invalid_schema("unit Table structs are not supported"));
+    }
+    let body = cur.collect_balanced('{', '}')?;
+    let mut bc = TokStream::new(cur.file, body);
+    let mut fields = Vec::new();
+    while bc.peek().is_some() {
+        let (f_attrs, _) = parse_attrs(&mut bc)?;
+        bc.skip_visibility()?;
+        let f_name = bc.expect_ident()?;
+        bc.expect_punct(':')?;
+        let f_ty = parse_type_expr(&mut bc)?;
+        if bc.peek().is_some_and(|t| t.is_punct(',')) {
+            let _ = bc.next();
+        }
+        fields.push(FieldItem {
+            name: f_name,
+            attrs: f_attrs,
+            ty: f_ty,
+        });
+    }
+    Ok(TableItem {
+        mod_path: mod_path.to_vec(),
+        file: cur.file.to_owned(),
+        name,
+        attrs,
+        fields,
+    })
+}
+
+fn parse_enum_item(cur: &mut TokStream<'_>) -> Result<ChoiceItem, SchemaError> {
+    let name = cur.expect_ident()?;
+    if cur.peek().is_some_and(|t| t.is_punct('<')) {
+        return Err(invalid_schema_at(
+            Some(cur.file),
+            None,
+            None,
+            "generic Choice enums are not supported",
+        ));
+    }
+    let body = cur.collect_balanced('{', '}')?;
+    let mut bc = TokStream::new(cur.file, body);
+    let mut variants = Vec::new();
+    while bc.peek().is_some() {
+        let _ = parse_attrs(&mut bc)?;
+        let v_name = bc.expect_ident()?;
+        if bc
+            .peek()
+            .is_some_and(|t| t.is_punct('(') || t.is_punct('{') || t.is_punct('='))
+        {
+            return Err(invalid_schema_at(
+                Some(cur.file),
+                None,
+                None,
+                "Choice enum variants must be unit variants without discriminants",
+            ));
+        }
+        if bc.peek().is_some_and(|t| t.is_punct(',')) {
+            let _ = bc.next();
+        }
+        variants.push(v_name);
+    }
+    Ok(ChoiceItem {
+        file: cur.file.to_owned(),
+        name,
+        variants,
+    })
+}
+
+fn parse_app_macro(cur: &mut TokStream<'_>, mod_path: &[String]) -> Result<AppItem, SchemaError> {
+    let body = if cur.peek().is_some_and(|t| t.is_punct('{')) {
+        cur.collect_balanced('{', '}')?
+    } else if cur.peek().is_some_and(|t| t.is_punct('(')) {
+        cur.collect_balanced('(', ')')?
+    } else {
+        cur.collect_balanced('[', ']')?
+    };
+    let mut ac = TokStream::new(cur.file, body);
+    let name = ac.expect_ident()?;
+    let inner = ac.collect_balanced('{', '}')?;
+    let mut ic = TokStream::new(cur.file, inner);
+    let mut tables = Vec::new();
+    let mut access = None;
+    let mut seen_tables = false;
+    while ic.peek().is_some() {
+        let key = ic.expect_ident()?;
+        ic.expect_punct(':')?;
+        if key == "tables" {
+            if seen_tables {
+                return Err(invalid_schema("duplicate tables field in app!"));
+            }
+            seen_tables = true;
+            let list = ic.collect_balanced('[', ']')?;
+            let mut lc = TokStream::new(cur.file, list);
+            while lc.peek().is_some() {
+                tables.push(lc.parse_path()?);
+                if lc.peek().is_some_and(|t| t.is_punct(',')) {
+                    let _ = lc.next();
+                } else {
+                    break;
+                }
+            }
+        } else if key == "access" {
+            if access.is_some() {
+                return Err(invalid_schema("duplicate access field in app!"));
+            }
+            access = Some(ic.expect_str()?);
+        } else {
+            return Err(invalid_schema("unknown field in app!"));
+        }
+        if ic.peek().is_some_and(|t| t.is_punct(',')) {
+            let _ = ic.next();
+        }
+    }
+    if !seen_tables || tables.is_empty() {
+        return Err(invalid_schema("app! tables list must be non-empty"));
+    }
+    Ok(AppItem {
+        mod_path: mod_path.to_vec(),
+        name,
+        tables,
+        access,
+    })
+}
+
+fn skip_item_tail(cur: &mut TokStream<'_>) -> Result<(), SchemaError> {
+    while let Some(tok) = cur.peek() {
+        if tok.is_punct(';') {
+            let _ = cur.next();
+            return Ok(());
+        }
+        if tok.is_punct('{') {
+            cur.skip_balanced('{', '}')?;
+            return Ok(());
+        }
+        let _ = cur.next();
+    }
+    Ok(())
+}
+
+fn load_module_tokens(
+    cur_file: &str,
+    is_root: bool,
+    mod_name: &str,
+    path_override: Option<&str>,
+    files: &BTreeMap<String, String>,
+) -> Result<(String, Vec<Tok>), SchemaError> {
+    let base = resolve_child_base(cur_file, is_root);
+    let chosen = if let Some(rel) = path_override {
+        let norm_rel = normalize_path_str(rel)?;
+        let candidate = normalize_path_str(&join_rel(&base, &norm_rel))?;
+        if !files.contains_key(&candidate) {
+            return Err(invalid_schema("module file not found"));
+        }
+        candidate
+    } else {
+        let p_file = join_rel(&base, &format!("{mod_name}.rs"));
+        let p_mod = join_rel(&base, &format!("{mod_name}/mod.rs"));
+        match (files.contains_key(&p_file), files.contains_key(&p_mod)) {
+            (true, true) => return Err(invalid_schema("ambiguous module file")),
+            (false, false) => return Err(invalid_schema("missing module file")),
+            (true, false) => p_file,
+            (false, true) => p_mod,
+        }
+    };
+    let src = files
+        .get(&chosen)
+        .ok_or_else(|| invalid_schema("missing module file"))?;
+    let toks = Lexer::new(&chosen, src).lex_all()?;
+    Ok((chosen, toks))
+}
+
+fn parse_module(
+    file: &str,
+    is_root: bool,
+    mod_path: &[String],
+    tokens: &[Tok],
+    files: &BTreeMap<String, String>,
+    out: &mut Extracted,
+) -> Result<(), SchemaError> {
+    let env = out
+        .modules
+        .entry(mod_path.to_vec())
+        .or_insert_with(|| ModuleEnv {
+            imports: BTreeMap::new(),
+        });
+    let _ = env;
+    let mut cur = TokStream::new(file, tokens);
+    while cur.peek().is_some() {
+        let (attrs, path_override) = parse_attrs(&mut cur)?;
+        if is_cfg_test(&attrs) {
+            skip_item_tail(&mut cur)?;
+            continue;
+        }
+        cur.skip_visibility()?;
+        let Some(tok) = cur.peek() else { break };
+        if tok.is_kw("mod") {
+            let _ = cur.next();
+            let name = cur.expect_ident()?;
+            let mut child_path = mod_path.to_vec();
+            child_path.push(name.clone());
+            if cur.peek().is_some_and(|t| t.is_punct(';')) {
+                let _ = cur.next();
+                let (child_file, child_toks) =
+                    load_module_tokens(file, is_root, &name, path_override.as_deref(), files)?;
+                parse_module(&child_file, false, &child_path, &child_toks, files, out)?;
+            } else {
+                let body = cur.collect_balanced('{', '}')?;
+                parse_module(file, false, &child_path, body, files, out)?;
+            }
+        } else if tok.is_kw("use") {
+            let _ = cur.next();
+            let mut imports = BTreeMap::new();
+            parse_use_tree(&mut cur, mod_path, &[], &mut imports)?;
+            cur.expect_punct(';')?;
+            if let Some(m) = out.modules.get_mut(mod_path) {
+                m.imports.extend(imports);
+            }
+        } else if tok.is_kw("struct") {
+            let _ = cur.next();
+            if has_derive(&attrs, "Table") {
+                let item = parse_struct_item(&mut cur, mod_path, attrs)?;
+                let mut key = mod_path.to_vec();
+                key.push(item.name.clone());
+                out.tables.insert(key, item);
+            } else {
+                skip_item_tail(&mut cur)?;
+            }
+        } else if tok.is_kw("enum") {
+            let _ = cur.next();
+            if has_derive(&attrs, "Choice") {
+                let item = parse_enum_item(&mut cur)?;
+                let mut key = mod_path.to_vec();
+                key.push(item.name.clone());
+                out.choices.insert(key, item);
+            } else {
+                skip_item_tail(&mut cur)?;
+            }
+        } else if tok.is_kw("app") && cur.peek_at(1).is_some_and(|t| t.is_punct('!')) {
+            let _ = cur.next();
+            let _ = cur.next();
+            out.apps.push(parse_app_macro(&mut cur, mod_path)?);
+        } else {
+            skip_item_tail(&mut cur)?;
+        }
+    }
+    Ok(())
+}
+
+fn resolve_symbol(
+    extracted: &Extracted,
+    from_mod: &[String],
+    path: &[String],
+    is_target: impl Fn(&[String]) -> bool,
+) -> Option<Vec<String>> {
+    let first = path.first()?;
+    if matches!(first.as_str(), "crate" | "self" | "super") {
+        let abs = resolve_use_prefix(from_mod, path).ok()?;
+        return follow_reexports(extracted, abs, &is_target);
+    }
+    let mut local = from_mod.to_vec();
+    local.extend(path.iter().cloned());
+    if is_target(&local) {
+        return Some(local);
+    }
+    if is_target(path) {
+        return Some(path.to_vec());
+    }
+    let env = extracted.modules.get(from_mod)?;
+    let imported = env.imports.get(first)?;
+    let mut combined = imported.clone();
+    combined.extend(path.iter().skip(1).cloned());
+    follow_reexports(extracted, combined, &is_target)
+}
+
+fn follow_reexports(
+    extracted: &Extracted,
+    mut path: Vec<String>,
+    is_target: &impl Fn(&[String]) -> bool,
+) -> Option<Vec<String>> {
+    let mut seen = BTreeSet::new();
+    loop {
+        if is_target(&path) {
+            return Some(path);
+        }
+        if !seen.insert(path.clone()) || path.len() < 2 {
+            return None;
+        }
+        let split = path.len().saturating_sub(1);
+        let parent = path.get(..split)?;
+        let leaf = path.get(split)?;
+        let env = extracted.modules.get(parent)?;
+        path.clone_from(env.imports.get(leaf)?);
+    }
+}
+
+fn parse_col_list(toks: &[Tok], file: &str) -> Result<Vec<String>, SchemaError> {
+    let mut c = TokStream::new(file, toks);
+    let mut cols = Vec::new();
+    while c.peek().is_some() {
+        cols.push(strip_raw_prefix(&c.expect_ident()?).to_owned());
+        if c.peek().is_some_and(|t| t.is_punct(',')) {
+            let _ = c.next();
+        } else {
+            break;
+        }
+    }
+    Ok(cols)
+}
+
+fn apply_table_attrs(table: &mut AppTable, attrs: &[Attr], file: &str) -> Result<(), SchemaError> {
+    for attr in attrs {
+        if attr.name != "table" {
+            continue;
+        }
+        let args = attr
+            .args
+            .as_ref()
+            .ok_or_else(|| invalid_schema_at(Some(file), None, None, "expected #[table(...)]"))?;
+        let mut c = TokStream::new(file, args);
+        while c.peek().is_some() {
+            let kw = c.expect_ident()?;
+            match kw.as_str() {
+                "people" => table.is_people = true,
+                "merge" => table.merge = true,
+                "history" => {
+                    c.expect_punct('=')?;
+                    table.history = Some(c.expect_str()?);
+                }
+                "ttl" => {
+                    c.expect_punct('=')?;
+                    table.ttl = Some(c.expect_str()?);
+                }
+                "unique" => {
+                    let inner = c.collect_balanced('(', ')')?;
+                    table.unique_groups.push(parse_col_list(inner, file)?);
+                }
+                "index" => {
+                    let inner = c.collect_balanced('(', ')')?;
+                    let cols = parse_col_list(inner, file)?;
+                    let name = format!("index_{}_{}", table.name, cols.join("_"));
+                    table.indexes.push(AppIndex {
+                        name,
+                        unique: false,
+                        columns: cols,
+                    });
+                }
+                "search" => {
+                    let inner = c.collect_balanced('(', ')')?;
+                    table.search.push(NamedSpec {
+                        name: None,
+                        columns: parse_col_list(inner, file)?,
+                    });
+                }
+                "meaning" => {
+                    let inner = c.collect_balanced('(', ')')?;
+                    let mut mc = TokStream::new(file, inner);
+                    let mut from = Vec::new();
+                    let mut size = 0_u32;
+                    while mc.peek().is_some() {
+                        let k = mc.expect_ident()?;
+                        if k == "from" {
+                            let f_inner = mc.collect_balanced('(', ')')?;
+                            from = parse_col_list(f_inner, file)?;
+                        } else if k == "size" {
+                            mc.expect_punct('=')?;
+                            let Some(Tok {
+                                kind: TokKind::Int(n),
+                                ..
+                            }) = mc.next()
+                            else {
+                                return Err(invalid_schema("meaning size must be integer"));
+                            };
+                            size = u32::try_from(*n)
+                                .map_err(|_| invalid_schema("meaning size overflow"))?;
+                        } else {
+                            return Err(invalid_schema("unknown meaning argument"));
+                        }
+                        if mc.peek().is_some_and(|t| t.is_punct(',')) {
+                            let _ = mc.next();
+                        }
+                    }
+                    table.meaning.push(MeaningSpec {
+                        name: None,
+                        from,
+                        size,
+                    });
+                }
+                _ => return Err(invalid_schema("unknown #[table(...)] option")),
+            }
+            if c.peek().is_some_and(|t| t.is_punct(',')) {
+                let _ = c.next();
+            }
+        }
+    }
+    Ok(())
+}
+
+struct FieldFlags {
+    is_key: bool,
+    unique: bool,
+    prot: ColumnProtection,
+    merge_mode: Option<MergeMode>,
+    never_log: bool,
+    link_delete_with: Option<bool>,
+}
+
+fn parse_field_flags(attrs: &[Attr], file: &str) -> Result<FieldFlags, SchemaError> {
+    let mut flags = FieldFlags {
+        is_key: false,
+        unique: false,
+        prot: ColumnProtection {
+            sealed: false,
+            personal: false,
+            personal_by: None,
+            can_hide: false,
+        },
+        merge_mode: None,
+        never_log: false,
+        link_delete_with: None,
+    };
+    for attr in attrs {
+        match attr.name.as_str() {
+            "key" => flags.is_key = true,
+            "unique" => flags.unique = true,
+            "sealed" => flags.prot.sealed = true,
+            "can_hide" => flags.prot.can_hide = true,
+            "never_log" => flags.never_log = true,
+            "personal" => {
+                flags.prot.personal = true;
+                if let Some(args) = &attr.args {
+                    let mut c = TokStream::new(file, args);
+                    let k = c.expect_ident()?;
+                    if k != "by" {
+                        return Err(invalid_schema("expected #[personal(by = col)]"));
+                    }
+                    c.expect_punct('=')?;
+                    flags.prot.personal_by = Some(strip_raw_prefix(&c.expect_ident()?).to_owned());
+                }
+            }
+            "link" => {
+                let mut delete_with = false;
+                if let Some(args) = &attr.args {
+                    let mut c = TokStream::new(file, args);
+                    if c.expect_ident()? == "delete_with" {
+                        delete_with = true;
+                    } else {
+                        return Err(invalid_schema("unknown #[link] option"));
+                    }
+                }
+                flags.link_delete_with = Some(delete_with);
+            }
+            "merge" => {
+                let mode = match &attr.args {
+                    None => MergeMode::Value,
+                    Some(args) => {
+                        let mut c = TokStream::new(file, args);
+                        if c.expect_ident()? == "count" {
+                            MergeMode::Count
+                        } else {
+                            return Err(invalid_schema("unknown #[merge] mode"));
+                        }
+                    }
+                };
+                flags.merge_mode = Some(mode);
+            }
+            _ => return Err(invalid_schema("unknown field attribute")),
+        }
+    }
+    Ok(flags)
+}
+
+fn last_seg(ty: &TypeExpr) -> &str {
+    ty.path.last().map_or("", String::as_str)
+}
+
+fn resolve_scalar_type(ty: &TypeExpr) -> Result<Option<ScalarType>, SchemaError> {
+    if ty.args.is_empty() {
+        return Ok(match last_seg(ty) {
+            "bool" => Some(ScalarType::Bool),
+            "i64" => Some(ScalarType::Int),
+            "f64" => Some(ScalarType::Float),
+            "Date" => Some(ScalarType::Date),
+            "Time" => Some(ScalarType::Time),
+            "String" => Some(ScalarType::Text),
+            _ => None,
+        });
+    }
+    if last_seg(ty) == "Decimal"
+        && let [TypeArg::Int(scale)] = ty.args.as_slice()
+    {
+        let sc = u8::try_from(*scale).map_err(|_| invalid_schema("decimal scale exceeds 38"))?;
+        if sc > Decimal::MAX_SCALE {
+            return Err(invalid_schema("decimal scale exceeds 38"));
+        }
+        return Ok(Some(ScalarType::Decimal { scale: sc }));
+    }
+    if last_seg(ty) == "Vec"
+        && let [TypeArg::Type(inner)] = ty.args.as_slice()
+        && last_seg(inner) == "u8"
+        && inner.args.is_empty()
+    {
+        return Ok(Some(ScalarType::Bytes));
+    }
+    Ok(None)
+}
+
+fn resolve_inner_type(
+    ty: &TypeExpr,
+    mod_path: &[String],
+    extracted: &Extracted,
+    used_choices: &mut BTreeMap<String, ChoiceDef>,
+) -> Result<AppColumnType, SchemaError> {
+    if last_seg(ty) == "JsonValue" && ty.args.is_empty() {
+        return Ok(AppColumnType::Core(ColumnType::Json));
+    }
+    if let Some(s) = resolve_scalar_type(ty)? {
+        return Ok(AppColumnType::Core(ColumnType::Scalar(s)));
+    }
+    if last_seg(ty) == "Vec"
+        && let [TypeArg::Type(raw_elem)] = ty.args.as_slice()
+    {
+        let elem = if last_seg(raw_elem) == "Option"
+            && let [TypeArg::Type(inner)] = raw_elem.args.as_slice()
+        {
+            inner
+        } else {
+            raw_elem
+        };
+        if last_seg(elem) == "Link" {
+            return Err(invalid_schema("Vec<Link<T>> is not supported"));
+        }
+        let s = resolve_scalar_type(elem)?
+            .ok_or_else(|| invalid_schema("unsupported Vec element type"))?;
+        return Ok(AppColumnType::Core(ColumnType::Array(s)));
+    }
+    if (last_seg(ty) == "Id" || last_seg(ty) == "Link")
+        && let [TypeArg::Type(target)] = ty.args.as_slice()
+    {
+        let key = resolve_symbol(extracted, mod_path, &target.path, |p| {
+            extracted.tables.contains_key(p)
+        })
+        .ok_or_else(|| invalid_schema("unknown Id/Link target table"))?;
+        let tbl = extracted
+            .tables
+            .get(&key)
+            .ok_or_else(|| invalid_schema("unknown Id/Link target table"))?;
+        let name = snake_case(&tbl.name);
+        return Ok(if last_seg(ty) == "Id" {
+            AppColumnType::Id(name)
+        } else {
+            AppColumnType::Link(name)
+        });
+    }
+    if ty.args.is_empty()
+        && let Some(key) = resolve_symbol(extracted, mod_path, &ty.path, |p| {
+            extracted.choices.contains_key(p)
+        })
+        && let Some(ch) = extracted.choices.get(&key)
+    {
+        if ch.variants.is_empty() {
+            return Err(invalid_schema_at(
+                Some(&ch.file),
+                None,
+                None,
+                "Choice enum has no variants",
+            ));
+        }
+        let c_name = snake_case(&ch.name);
+        let variants: Vec<String> = ch.variants.iter().map(|v| snake_case(v)).collect();
+        used_choices.insert(
+            c_name.clone(),
+            ChoiceDef {
+                name: c_name.clone(),
+                variants,
+            },
+        );
+        return Ok(AppColumnType::Choice(c_name));
+    }
+    Err(invalid_schema("unsupported field type"))
+}
+
+fn build_table(
+    item: &TableItem,
+    extracted: &Extracted,
+    used_choices: &mut BTreeMap<String, ChoiceDef>,
+) -> Result<AppTable, SchemaError> {
+    let mut table = AppTable {
+        name: snake_case(&item.name),
+        shared: false,
+        is_people: false,
+        history: None,
+        ttl: None,
+        merge: false,
+        columns: Vec::new(),
+        unique_groups: Vec::new(),
+        indexes: Vec::new(),
+        links: Vec::new(),
+        search: Vec::new(),
+        meaning: Vec::new(),
+    };
+    apply_table_attrs(&mut table, &item.attrs, &item.file)?;
+    for field in &item.fields {
+        let flags = parse_field_flags(&field.attrs, &item.file)?;
+        let (is_guarded, after_guard) = if last_seg(&field.ty) == "Guarded"
+            && let [TypeArg::Type(inner)] = field.ty.args.as_slice()
+        {
+            (true, inner)
+        } else {
+            (false, &field.ty)
+        };
+        let (optional, inner_ty) = if last_seg(after_guard) == "Option"
+            && let [TypeArg::Type(inner)] = after_guard.args.as_slice()
+        {
+            (true, inner)
+        } else {
+            (false, after_guard)
+        };
+        if last_seg(inner_ty) == "Guarded" {
+            return Err(invalid_schema("Option<Guarded<T>> is not allowed"));
+        }
+        if is_guarded != flags.prot.requires_guarded() {
+            return Err(invalid_schema(
+                "Guarded<T> must match #[personal] or #[can_hide]",
+            ));
+        }
+        let col_name = snake_case(&field.name);
+        let col_ty = resolve_inner_type(inner_ty, &item.mod_path, extracted, used_choices)?;
+        if let Some(delete_with) = flags.link_delete_with {
+            let AppColumnType::Link(target_table) = &col_ty else {
+                return Err(invalid_schema("#[link] requires a Link<T> field"));
+            };
+            table.links.push(AppLink {
+                name: col_name.clone(),
+                target_table: target_table.clone(),
+                source_columns: vec![col_name.clone()],
+                delete_with,
+            });
+        }
+        table.columns.push(AppColumn {
+            name: col_name,
+            ty: col_ty,
+            optional,
+            is_key: flags.is_key,
+            unique: flags.unique,
+            protection: flags.prot,
+            merge_mode: flags.merge_mode,
+            never_log: flags.never_log,
+        });
+    }
+    Ok(table)
+}
 
 /// Extracts an `AppSchema` directly from in-memory Rust `SourceFile` entries without `rustc`.
 pub fn extract_schema_from_sources(
-    _sources: &[SourceFile],
-    _app_name: Option<&str>,
+    sources: &[SourceFile],
+    app_name: Option<&str>,
 ) -> Result<AppSchema, SchemaError> {
-    Err(SchemaError::InvalidSchema {
-        file: None,
-        line: None,
-        column: None,
-        message: "stub".to_owned(),
-    })
+    let mut files = BTreeMap::new();
+    for src in sources {
+        let norm = normalize_path_str(&src.path)?;
+        if norm.starts_with("tests/") {
+            continue;
+        }
+        files.insert(norm, src.contents.clone());
+    }
+    let (entry, entry_src) = if let Some(s) = files.get("src/lib.rs") {
+        ("src/lib.rs", s)
+    } else if let Some(s) = files.get("src/main.rs") {
+        ("src/main.rs", s)
+    } else {
+        return Err(invalid_schema(
+            "missing src/lib.rs or src/main.rs entry point",
+        ));
+    };
+    let entry_toks = Lexer::new(entry, entry_src).lex_all()?;
+    let mut extracted = Extracted::default();
+    parse_module(entry, true, &[], &entry_toks, &files, &mut extracted)?;
+
+    let app = match app_name {
+        None => match extracted.apps.as_slice() {
+            [only] => only,
+            _ => return Err(invalid_schema("expected exactly one app! block")),
+        },
+        Some(want) => {
+            let mut matched = extracted.apps.iter().filter(|a| a.name == want);
+            let first = matched
+                .next()
+                .ok_or_else(|| invalid_schema("named app! block not found"))?;
+            if matched.next().is_some() {
+                return Err(invalid_schema("duplicate named app! block"));
+            }
+            first
+        }
+    };
+
+    let mut seen_keys = BTreeSet::new();
+    let mut used_choices = BTreeMap::new();
+    let mut tables = Vec::with_capacity(app.tables.len());
+    for raw_ref in &app.tables {
+        let key = resolve_symbol(&extracted, &app.mod_path, raw_ref, |p| {
+            extracted.tables.contains_key(p)
+        })
+        .ok_or_else(|| invalid_schema("app! references unknown table"))?;
+        if !seen_keys.insert(key.clone()) {
+            return Err(invalid_schema("duplicate table entry in app!"));
+        }
+        let item = extracted
+            .tables
+            .get(&key)
+            .ok_or_else(|| invalid_schema("app! references unknown table"))?;
+        tables.push(build_table(item, &extracted, &mut used_choices)?);
+    }
+
+    let schema = AppSchema {
+        schema_version: 1,
+        choices: used_choices.into_values().collect(),
+        tables,
+        access_file: app.access.clone(),
+    };
+    schema.validate()?;
+    Ok(schema)
+}
+
+fn check_inside_root(full: &Path, canon_root: &Path) -> Result<PathBuf, SchemaError> {
+    let canon = fs::canonicalize(full).map_err(|e| SchemaError::io(full.to_string_lossy(), e))?;
+    if !canon.starts_with(canon_root) {
+        return Err(invalid_schema("path escapes crate root via symlink"));
+    }
+    Ok(canon)
+}
+
+fn read_source_checked(
+    crate_root: &Path,
+    canon_root: &Path,
+    rel: &str,
+) -> Result<String, SchemaError> {
+    let norm = normalize_path_str(rel)?;
+    let full = crate_root.join(&norm);
+    let canon = check_inside_root(&full, canon_root)?;
+    fs::read_to_string(&canon).map_err(|e| SchemaError::io(norm, e))
+}
+
+fn collect_disk_sources(
+    crate_root: &Path,
+    canon_root: &Path,
+    file: &str,
+    is_root: bool,
+    out: &mut BTreeMap<String, String>,
+) -> Result<(), SchemaError> {
+    if out.contains_key(file) {
+        return Ok(());
+    }
+    let contents = read_source_checked(crate_root, canon_root, file)?;
+    let toks = Lexer::new(file, &contents).lex_all()?;
+    out.insert(file.to_owned(), contents);
+
+    let mut cur = TokStream::new(file, &toks);
+    while cur.peek().is_some() {
+        let (attrs, path_override) = parse_attrs(&mut cur)?;
+        if is_cfg_test(&attrs) {
+            skip_item_tail(&mut cur)?;
+            continue;
+        }
+        cur.skip_visibility()?;
+        let Some(tok) = cur.peek() else { break };
+        if tok.is_kw("mod") {
+            let _ = cur.next();
+            let name = cur.expect_ident()?;
+            if cur.peek().is_some_and(|t| t.is_punct(';')) {
+                let _ = cur.next();
+                let base = resolve_child_base(file, is_root);
+                let child = if let Some(rel) = path_override.as_deref() {
+                    let norm_rel = normalize_path_str(rel)?;
+                    normalize_path_str(&join_rel(&base, &norm_rel))?
+                } else {
+                    let p_file = join_rel(&base, &format!("{name}.rs"));
+                    let p_mod = join_rel(&base, &format!("{name}/mod.rs"));
+                    if crate_root.join(&p_file).exists()
+                        || fs::symlink_metadata(crate_root.join(&p_file)).is_ok()
+                    {
+                        p_file
+                    } else {
+                        p_mod
+                    }
+                };
+                collect_disk_sources(crate_root, canon_root, &child, false, out)?;
+            } else {
+                let _ = cur.collect_balanced('{', '}')?;
+            }
+        } else {
+            skip_item_tail(&mut cur)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_access_file_no_escape(
+    crate_root: &Path,
+    canon_root: &Path,
+    rel: &str,
+) -> Result<(), SchemaError> {
+    let norm = normalize_path_str(rel)?;
+    let full = crate_root.join(&norm);
+    if fs::symlink_metadata(&full).is_ok() {
+        let _ = check_inside_root(&full, canon_root)?;
+    }
+    Ok(())
+}
+
+fn atomic_write(out_path: &Path, bytes: &[u8]) -> Result<(), SchemaError> {
+    let parent = match out_path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    fs::create_dir_all(parent).map_err(|e| SchemaError::io(parent.to_string_lossy(), e))?;
+    let (tmp_path, mut tmp_file) = loop {
+        let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".lotaki-schema-{}-{seq}.tmp", std::process::id()));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(f) => break (candidate, f),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(SchemaError::io(candidate.to_string_lossy(), e)),
+        }
+    };
+    let write_res = tmp_file
+        .write_all(bytes)
+        .and_then(|()| tmp_file.sync_all())
+        .map_err(|e| SchemaError::io(tmp_path.to_string_lossy(), e));
+    drop(tmp_file);
+    if let Err(err) = write_res {
+        drop(fs::remove_file(&tmp_path));
+        return Err(err);
+    }
+    if let Err(e) = fs::rename(&tmp_path, out_path) {
+        drop(fs::remove_file(&tmp_path));
+        return Err(SchemaError::io(out_path.to_string_lossy(), e));
+    }
+    let dir = File::open(parent).map_err(|e| SchemaError::io(parent.to_string_lossy(), e))?;
+    dir.sync_all()
+        .map_err(|e| SchemaError::io(parent.to_string_lossy(), e))
 }
 
 /// Extracts an `AppSchema` from `crate_root` and atomically writes canonical bytes to `out_path`.
 pub fn write_schema_file(
-    _crate_root: &Path,
-    _app_name: Option<&str>,
-    _out_path: &Path,
+    crate_root: &Path,
+    app_name: Option<&str>,
+    out_path: &Path,
 ) -> Result<AppSchema, SchemaError> {
-    Err(SchemaError::InvalidSchema {
-        file: None,
-        line: None,
-        column: None,
-        message: "stub".to_owned(),
-    })
+    let canon_root = fs::canonicalize(crate_root)
+        .map_err(|e| SchemaError::io(crate_root.to_string_lossy(), e))?;
+    let entry = if crate_root.join("src/lib.rs").exists()
+        || fs::symlink_metadata(crate_root.join("src/lib.rs")).is_ok()
+    {
+        "src/lib.rs"
+    } else {
+        "src/main.rs"
+    };
+    let mut disk_files = BTreeMap::new();
+    collect_disk_sources(crate_root, &canon_root, entry, true, &mut disk_files)?;
+    let sources: Vec<SourceFile> = disk_files
+        .into_iter()
+        .map(|(path, contents)| SourceFile { path, contents })
+        .collect();
+    let schema = extract_schema_from_sources(&sources, app_name)?;
+    if let Some(rel) = &schema.access_file {
+        check_access_file_no_escape(crate_root, &canon_root, rel)?;
+    }
+    let bytes = encode_schema_file(&schema)?;
+    atomic_write(out_path, &bytes)?;
+    Ok(schema)
 }
