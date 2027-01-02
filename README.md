@@ -45,7 +45,7 @@ Traditional databases assume human traffic: a person clicks a button, a web hand
 
 Bolting search, vector stores, queues, and policy checks onto a primary database leaves you fighting sync lag and glue code, and still leaves agents writing straight to live tables. Lotaki is one Rust database you can embed directly in your process or run as a single server binary, with native multi-tenancy built in so quiet customer workspaces cost almost no memory.
 
-One write-ahead log owns your rows, secondary indexes, graph links, live streams, permissions, and copy-free branches. Full-text and vector indexes update behind the write and merge uncommitted log records at read time, so every tenant query answers from the exact same snapshot. You give each agent run its own branch with commit-path permissions and row or spend limits, inspect what it changed, and merge it or selectively undo the run without wiping out newer human edits.
+One write-ahead log owns your rows, secondary indexes, graph links, live streams, and copy-free branches, with commit-path permissions checked on every write. Full-text and vector indexes update behind the write and merge recent committed log records at read time. Every tenant query reads from one snapshot (search on actively edited shared documents can trail by up to a second). Give each agent run its own branch and row or spend limits. Inspect what it changed, then merge it or selectively undo the run without wiping out newer human edits.
 
 ## First look
 
@@ -140,7 +140,7 @@ Every capability in Lotaki sits over the same write-ahead log, storage pages, an
 
 | Concern | Bolted-on stack | Lotaki |
 | --- | --- | --- |
-| Fresh writes in search & vectors | Async lag across outbox relays and workers | Uncommitted WAL records merge at read time on the same snapshot |
+| Fresh writes in search & vectors | Async lag across outbox relays and workers | Recent committed log records merge at read time on the same snapshot |
 | Multi-tenant isolation | Missed `WHERE tenant_id` leaks or thousands of idle Postgres DBs | 8-byte tenant key prefixes, typed tenant handles, fair-share lanes, zero idle tax |
 | Realtime updates | Separate Redis/Pusher fan-out and manual cache invalidation | `.live()` streams typed diffs straight from the WAL with per-frame access checks |
 | AI agent safety & rollback | Restoring a backup wipes out hours of human edits | Copy-free approval branches, per-run row/USD caps, and selective undo that keeps human work intact |
@@ -148,11 +148,11 @@ Every capability in Lotaki sits over the same write-ahead log, storage pages, an
 | GDPR erasure | Stale copies linger in backups, logs, and secondary indexes | Per-person keys (`#[personal]`) render every copy unreadable with a verifiable receipt |
 | Deployment footprint | Six services, six backup jobs, six failure modes | Embed as a Rust crate or run one binary with Lotaki Studio bundled inside |
 
-Where existing tools still win: Postgres supports multi-core writes inside one tenant today (Lotaki uses one commit lane per tenant until v2.0), ClickHouse beats a general store on multi-billion-row analytics, and SQL plus the Postgres wire protocol arrive in v1.2. Start with Lotaki for new multi-tenant or agentic workloads where embedded speed, zero-lag search, branches, and selective undo matter most.
+Where existing tools still win: Postgres runs multi-core writes inside one tenant today, while Lotaki uses one commit lane per tenant until v2.0. ClickHouse beats a general store on multi-billion-row analytics. SQL and the Postgres wire protocol arrive in v1.2. Start with Lotaki for new multi-tenant or agentic workloads where embedded speed, zero-lag search, branches, and selective undo matter most.
 
 ## Built for production workloads
 
-- **One flush, one moment.** A write updates the row, its indexes, and the write-ahead log in a single atomic batch. Cut power mid-write and you get all three or none. Ask the engine and your rows, search hits, totals, and live subscribers all agree on the same log position (LSN).
+- **One flush, one moment.** A write updates the row, its synchronous indexes, and the write-ahead log in a single atomic batch. Cut power mid-write and you get all three or none. Ask the engine and your rows, search hits, totals, and live subscribers all agree on the same log position (LSN). Search on actively edited shared documents can trail by up to a second.
 - **Multi-tenancy without compromise.** Two customers can share identical `#[unique]` slugs or add runtime custom tables without colliding. Shared catalog tables live once in `home` (tenant 1) while quiet customer workspaces release their memory and search writers. When one customer outgrows its lane, Lotaki moves its rows, branches, history, and write keys with one atomic record flip.
 - **Give AI agents access without giving up control.** Every agent run executes inside a named identity (`.as_agent("planner", ann.id)`) with row limits, monthly USD and token caps, and private branches for human approval. If an agent makes a bad batch of edits at 3 AM, undoing the run restores untouched rows and surfaces the newest human edits on anything a person changed since.
 - **Permissions you can actually inspect.** Mix roles, folder/team inheritance, row attributes, clearance levels, distinct-row scraping quotas, and four-eyes spend approvals in one `.lotaki` file. Call `why()` to get a plain-English reason for any denial, or `try()` to preview who gains and loses access before saving a policy change.
@@ -174,7 +174,7 @@ Lotaki grows from a single embedded folder to multi-machine clusters without for
 
 | Path | What lives here |
 | --- | --- |
-| `crates/` | Rust workspace (`lotaki-store`, `lotaki-core`, `lotaki-test`, and engine crates) |
+| `crates/` | Rust workspace (`lotaki-store`, `lotaki-core`, `lotaki-schema`, `lotaki-test`) |
 | `site/` | Marketing website and interactive product sandboxes (Next.js) |
 | `studio/` | Lotaki Studio admin interface (Next.js static export) |
 | `bench/` | Go benchmark suite (`bench/fabriq`) measuring everyday workloads head-to-head |
