@@ -223,6 +223,18 @@ fn accepts_plugin_blocks_and_rejects_tabs_in_indented_blocks() {
         "agent triage:\n  model = \"x\"\n  tools:\n\tsearch\n",
         "tab inside nested indented plugin block",
     );
+    assert_drift(
+        "\tagent triage:\n  model = \"x\"\n",
+        "tab on plugin header line",
+    );
+    assert_ok(
+        "agent triage:\n  model = \"x\"\n  tools:\n    search:\n      limit = 5\n  next = \"y\"\n",
+        "spaces-only deeply nested plugin block",
+    );
+    assert_ok(
+        "agent triage {\n  tools {\n    nested {\n      k = \"v\"\n    }\n  }\n}\n",
+        "nested brace plugin block",
+    );
 }
 
 #[test]
@@ -235,6 +247,13 @@ fn handles_comments_and_strings_properly() {
 table asset {
   // email: string
   allow read when note == "a:b;c{d}e//f\"g" // people } ;
+  // comment between rule and continuation
+  and viewer
+  allow update when can(update)
+  // comment before line-81 exception
+  and level secret
+  ;
+  allow insert when member;;
   require purpose == "check // not comment"
 }
 "#;
@@ -264,12 +283,26 @@ fn rejects_top_level_drift_and_malformed_syntax() {
             "shared table asset:\n  allow read when member\n",
             "colon form for shared table",
         ),
+        (
+            "table { allow read when member }",
+            "table header missing name",
+        ),
+        (
+            "table 123 { allow read when member }",
+            "table header non-word name",
+        ),
+        (
+            "shared asset { allow read when member }",
+            "shared header missing table keyword",
+        ),
         ("role clerk:\n  asset.read\n", "colon form for role"),
         (
             "total t from x by y counting z:\n  c = count()\n",
             "colon form for total",
         ),
         ("email: string", "bare top-level column"),
+        ("123", "non-word top-level integer"),
+        ("\"orphan\"", "non-word top-level string"),
         (
             "table asset {\n  allow read when member\n",
             "unclosed brace",
@@ -281,22 +314,31 @@ fn rejects_top_level_drift_and_malformed_syntax() {
         ),
         ("role clerk {\n  asset.read\n", "unclosed role brace"),
         ("role { asset.read }", "role missing name"),
+        ("role clerk extra { asset.read }", "role bad third word"),
         ("levels", "empty levels"),
+        ("levels a <", "trailing separator in levels"),
         ("labels", "empty labels"),
+        ("labels a,", "trailing separator in labels"),
         ("never together \"a.read\"", "incomplete never together"),
         ("never lent", "empty never lent"),
+        ("never lent \"a.b\",", "trailing separator in never lent"),
+        ("never allow \"a.b\"", "unknown never verb"),
         ("fact shift", "fact missing type"),
         ("rules may use", "empty rules may use"),
-        (
-            "total t from x by y { c = count() }",
-            "total missing counting",
-        ),
-        ("total t from x by y counting z", "total missing body"),
-        ("total t from x by y counting z {", "total unclosed body"),
+        ("rules may use a,", "trailing separator in rules may use"),
     ];
     for (src, label) in cases {
         assert_drift(src, label);
     }
+
+    assert_ok(
+        "never together approve, enter\n",
+        "never together with bare words",
+    );
+    assert_ok(
+        "never together \"a.b\", enter\n",
+        "never together with quoted and bare word",
+    );
 
     let (line, col) = assert_drift(
         "// ok\n\nchoice status { open, done }\n",
@@ -304,6 +346,53 @@ fn rejects_top_level_drift_and_malformed_syntax() {
     );
     assert_eq!(line, 3);
     assert!(col >= 1);
+}
+
+#[test]
+fn rejects_malformed_total_headers_and_bodies() {
+    let cases = [
+        (
+            "total 123 from x by y counting z { c = count() }",
+            "total non-word name",
+        ),
+        (
+            "total t x by y counting z { c = count() }",
+            "total missing from",
+        ),
+        (
+            "total t from 123 by y counting z { c = count() }",
+            "total non-word source",
+        ),
+        (
+            "total t from x y counting z { c = count() }",
+            "total missing by",
+        ),
+        (
+            "total t from x by 123 counting z { c = count() }",
+            "total bad by list",
+        ),
+        (
+            "total t from x by y { c = count() }",
+            "total missing counting",
+        ),
+        (
+            "total t from x by y counting 123 { c = count() }",
+            "total non-word counting target",
+        ),
+        (
+            "total t from x by y counting z at most 10 { c = count() }",
+            "total at without least",
+        ),
+        (
+            "total t from x by y counting z at least ten { c = count() }",
+            "total at least non-int",
+        ),
+        ("total t from x by y counting z", "total missing body"),
+        ("total t from x by y counting z {", "total unclosed body"),
+    ];
+    for (src, label) in cases {
+        assert_drift(src, label);
+    }
 }
 
 #[test]
@@ -326,19 +415,50 @@ fn rejects_schema_drift_and_bad_rules_inside_table_and_shared_table() {
         "check(views >= 0)",
         "delete_with",
         "status = \"open\"",
+        "123",
+        "\"foo\" level secret",
+        "allow",
+        "allow fly when member",
         "allow read",
+        "allow when member",
+        "allow update of 123 when member",
         "allow read of col when member",
         "allow read, update of col when member",
         "allow read when",
         "require",
+        "require status = \"paid\"",
+        "require check(views >= 0)",
         "require set",
+        "require set status approved",
+        "require set status approved by two with \"a.b\"",
+        "require set status approved by 2 \"a.b\"",
+        "require set status approved by 2 with 123",
+        "require set status approved by 2 with \"a.b\" within soon",
+        "require set status \"paid\" approved by 1 with \"a.b\" except admins",
+        "require set status \"paid\" approved by 1 with \"a.b\" except support,",
+        "require set status \"paid\" when",
         "require except members",
+        "share owner >",
+        "share owner >, with person",
         "share owner > editor with nobody",
-        "limit 10 different t per admin per day",
+        "limit 10 things per person per day",
+        "limit 10 different patient via 123 per person per day",
+        "limit 10 different patient person per day",
+        "limit 10 different patient per admin per day",
+        "limit 10 different patient per person day",
+        "limit 10 different patient per person per week",
+        "limit 10 different patient per person per day except admins",
+        "limit 10 different patient per person per day except support,",
+        "limit one side competitor_group",
+        "limit one side of competitor_group for soon",
+        "show 123 as hidden unless member",
         "show x as middle(2) unless member",
+        "show x as hidden",
         "x opens now",
         "never stop",
         "belongs to",
+        "belongs to a,",
+        "belongs to folder as 123",
         "level",
         "label",
     ];

@@ -1025,6 +1025,26 @@ fn to_core_schema_projects_types_flags_indexes_and_non_monotonic_ids() {
 
 #[test]
 fn to_core_schema_rejects_index_collisions_before_index_id_and_assigner_errors() {
+    struct LowTableIdAssigner {
+        next_col: u16,
+    }
+    impl IdAssigner for LowTableIdAssigner {
+        fn table_id(&mut self, _table: &str) -> Result<u32, SchemaError> {
+            Ok(5)
+        }
+        fn column_id(&mut self, _table: &str, _column: &str) -> Result<u16, SchemaError> {
+            let id = self.next_col;
+            self.next_col += 1;
+            Ok(id)
+        }
+        fn index_id(&mut self, _table: &str, _index: &str) -> Result<u32, SchemaError> {
+            Ok(1)
+        }
+        fn link_id(&mut self, _table: &str, _link: &str) -> Result<u32, SchemaError> {
+            Ok(1)
+        }
+    }
+
     let assert_no_idx_call = |t: AppTable, label: &str| {
         let mut spy = SeqAssigner::new();
         let res = schema(vec![t]).to_core_schema(&mut spy);
@@ -1103,6 +1123,12 @@ fn to_core_schema_rejects_index_collisions_before_index_id_and_assigner_errors()
             "{mode}: expected error"
         );
     }
+
+    let res = simple_schema().to_core_schema(&mut LowTableIdAssigner { next_col: 1 });
+    assert!(
+        matches!(res, Err(SchemaError::Home(_))),
+        "table ID below USER_TABLE_START must fail validate_schema(&core): {res:?}"
+    );
 }
 
 fn rich_schema() -> AppSchema {
@@ -1704,6 +1730,208 @@ fn schema_file_rejects_mutated_enums_scales_and_broken_links() {
     diff_reject(&make_lnk("a"), &make_lnk("b"), "missing_tbl", "broken link");
 }
 
+fn j_parse_root_obj(bytes: &[u8]) -> Vec<(String, JVal)> {
+    let mut i = 0;
+    match j_parse(bytes, &mut i) {
+        JVal::Obj(entries) => entries,
+        other => panic!("expected object, got {other:?}"),
+    }
+}
+
+fn j_set_field(entries: &mut [(String, JVal)], key: &str, val: JVal) {
+    let slot = entries
+        .iter_mut()
+        .find(|(k, _)| k == key)
+        .expect("field present");
+    slot.1 = val;
+}
+
+fn j_mutate_rich_table(root: &mut [(String, JVal)], f: impl FnOnce(&mut [(String, JVal)])) {
+    let JVal::Arr(tables) = &mut root
+        .iter_mut()
+        .find(|(k, _)| k == "tables")
+        .expect("tables")
+        .1
+    else {
+        panic!("tables must be array");
+    };
+    let JVal::Obj(rich) = &mut tables[1] else {
+        panic!("rich table must be object");
+    };
+    f(rich);
+}
+
+#[track_caller]
+fn assert_rich_mut_err(base_bytes: &[u8], label: &str, mutate: impl FnOnce(&mut [(String, JVal)])) {
+    let mut root = j_parse_root_obj(base_bytes);
+    mutate(&mut root);
+    assert!(
+        decode_schema_file(&j_to_bytes(&JVal::Obj(root))).is_err(),
+        "{label}: expected decode error"
+    );
+}
+
+#[test]
+fn schema_file_escapes_control_chars_and_rejects_non_object_root() {
+    let mut ctrl_schema = simple_schema();
+    ctrl_schema.tables[0].history = Some("a\rb\x01c\x07d\x0be\x0cf\x1fg".to_owned());
+    ctrl_schema.tables[0].ttl = Some("t\r\x02\x1e".to_owned());
+    ctrl_schema.tables[0].search.push(NamedSpec {
+        name: Some("s\r\x08\x0f".to_owned()),
+        columns: vec!["title".to_owned()],
+    });
+    let encoded_ctrl = encode_schema_file(&ctrl_schema).expect("encode control chars");
+    let encoded_str = std::str::from_utf8(&encoded_ctrl).expect("utf8");
+    assert!(encoded_str.contains("\\r"));
+    assert!(encoded_str.contains("\\u0001"));
+    assert!(encoded_str.contains("\\u0007"));
+    assert!(encoded_str.contains("\\u000b"));
+    assert!(encoded_str.contains("\\u000c"));
+    assert!(encoded_str.contains("\\u001f"));
+    let decoded_ctrl = decode_schema_file(&encoded_ctrl).expect("decode control chars");
+    assert_eq!(decoded_ctrl, ctrl_schema);
+
+    assert!(decode_schema_file(b"[]").is_err());
+}
+
+#[test]
+fn schema_file_rejects_field_and_item_type_mismatches() {
+    let base_bytes = encode_schema_file(&rich_schema()).expect("encode rich");
+    assert_rich_mut_err(&base_bytes, "schema_version out of u32 range", |r| {
+        j_set_field(r, "schema_version", JVal::Num("-1".to_owned()));
+    });
+    assert_rich_mut_err(&base_bytes, "access_file non-opt-str", |r| {
+        j_set_field(r, "access_file", JVal::Num("123".to_owned()));
+    });
+    assert_rich_mut_err(&base_bytes, "choices non-array", |r| {
+        j_set_field(r, "choices", JVal::Obj(Vec::new()));
+    });
+    assert_rich_mut_err(&base_bytes, "choice bad object", |r| {
+        j_set_field(r, "choices", JVal::Arr(vec![JVal::Obj(Vec::new())]));
+    });
+    assert_rich_mut_err(&base_bytes, "choice name non-str", |r| {
+        j_set_field(
+            r,
+            "choices",
+            JVal::Arr(vec![JVal::Obj(vec![
+                ("name".to_owned(), JVal::Num("123".to_owned())),
+                ("variants".to_owned(), JVal::Arr(Vec::new())),
+            ])]),
+        );
+    });
+    assert_rich_mut_err(&base_bytes, "col is_key non-bool", |r| {
+        j_mutate_rich_table(r, |t| {
+            let JVal::Arr(cols) = &mut t.iter_mut().find(|(k, _)| k == "columns").expect("c").1
+            else {
+                panic!("cols");
+            };
+            let JVal::Obj(col0) = &mut cols[0] else {
+                panic!("col0");
+            };
+            j_set_field(col0, "is_key", JVal::Str("yes".to_owned()));
+        });
+    });
+    for key in ["indexes", "links", "meaning", "search"] {
+        assert_rich_mut_err(&base_bytes, key, |r| {
+            j_mutate_rich_table(r, |t| {
+                j_set_field(t, key, JVal::Arr(vec![JVal::Obj(Vec::new())]));
+            });
+        });
+    }
+    assert_rich_mut_err(&base_bytes, "unique_groups bad item", |r| {
+        j_mutate_rich_table(r, |t| {
+            j_set_field(
+                t,
+                "unique_groups",
+                JVal::Arr(vec![JVal::Str("bad".to_owned())]),
+            );
+        });
+    });
+}
+
+#[test]
+fn schema_file_rejects_bad_column_type_and_scalar_objects() {
+    let base_bytes = encode_schema_file(&rich_schema()).expect("encode rich");
+    for (label, bad_ty) in [
+        ("ty non-object", JVal::Str("json".to_owned())),
+        (
+            "ty single-key invalid kind",
+            JVal::Obj(vec![("kind".to_owned(), JVal::Str("notjson".to_owned()))]),
+        ),
+        (
+            "ty kind+name invalid",
+            JVal::Obj(vec![
+                ("kind".to_owned(), JVal::Str("other".to_owned())),
+                ("name".to_owned(), JVal::Str("foo".to_owned())),
+            ]),
+        ),
+        (
+            "ty unexpected keys",
+            JVal::Obj(vec![("foo".to_owned(), JVal::Str("bar".to_owned()))]),
+        ),
+        (
+            "scalar non-object",
+            JVal::Obj(vec![
+                ("kind".to_owned(), JVal::Str("scalar".to_owned())),
+                ("scalar".to_owned(), JVal::Str("int".to_owned())),
+            ]),
+        ),
+        (
+            "scalar non-decimal with scale",
+            JVal::Obj(vec![
+                ("kind".to_owned(), JVal::Str("scalar".to_owned())),
+                (
+                    "scalar".to_owned(),
+                    JVal::Obj(vec![
+                        ("scale".to_owned(), JVal::Num("2".to_owned())),
+                        ("type".to_owned(), JVal::Str("int".to_owned())),
+                    ]),
+                ),
+            ]),
+        ),
+        (
+            "scalar decimal scale > 255",
+            JVal::Obj(vec![
+                ("kind".to_owned(), JVal::Str("scalar".to_owned())),
+                (
+                    "scalar".to_owned(),
+                    JVal::Obj(vec![
+                        ("scale".to_owned(), JVal::Num("300".to_owned())),
+                        ("type".to_owned(), JVal::Str("decimal".to_owned())),
+                    ]),
+                ),
+            ]),
+        ),
+        (
+            "scalar unexpected keys",
+            JVal::Obj(vec![
+                ("kind".to_owned(), JVal::Str("scalar".to_owned())),
+                (
+                    "scalar".to_owned(),
+                    JVal::Obj(vec![("foo".to_owned(), JVal::Num("1".to_owned()))]),
+                ),
+            ]),
+        ),
+    ] {
+        assert_rich_mut_err(&base_bytes, label, |root| {
+            j_mutate_rich_table(root, |rich| {
+                let JVal::Arr(cols) = &mut rich
+                    .iter_mut()
+                    .find(|(k, _)| k == "columns")
+                    .expect("columns")
+                    .1
+                else {
+                    panic!("columns must be array");
+                };
+                let JVal::Obj(col0) = &mut cols[0] else {
+                    panic!("col0 must be object");
+                };
+                j_set_field(col0, "ty", bad_ty);
+            });
+        });
+    }
+}
+
 fn src(path: &str, contents: &str) -> SourceFile {
     SourceFile {
         path: path.to_owned(),
@@ -2194,4 +2422,304 @@ fn write_schema_file_refuses_missing_root_parent_traversal_and_symlinks() {
     sym_acc.write("src/lib.rs", "#[derive(Table)] pub struct OkT { #[key] pub id: Id<OkT> }\napp! { A { tables: [OkT], access: \"access.lotaki\" } }\n");
     symlink(&outside_lotaki, sym_acc.path.join("access.lotaki")).expect("symlink access");
     assert!(write_schema_file(&sym_acc.path, None, &out_file).is_err());
+
+    let sym_acc_dir = TempDir::new("lotaki-wsf-sym-acc-dir");
+    sym_acc_dir.write("src/lib.rs", "#[derive(Table)] pub struct OkT { #[key] pub id: Id<OkT> }\napp! { A { tables: [OkT], access: \"linked_dir/missing.lotaki\" } }\n");
+    symlink(&outside.path, sym_acc_dir.path.join("linked_dir")).expect("symlink access dir");
+    assert!(write_schema_file(&sym_acc_dir.path, None, &out_file).is_err());
+
+    let dangling = TempDir::new("lotaki-wsf-dangling-lib");
+    fs::create_dir_all(dangling.path.join("src")).expect("create src");
+    symlink(
+        outside.path.join("does_not_exist.rs"),
+        dangling.path.join("src/lib.rs"),
+    )
+    .expect("dangling symlink");
+    assert!(write_schema_file(&dangling.path, None, &out_file).is_err());
+}
+
+#[test]
+fn extract_covers_lexer_parser_module_and_attribute_edge_cases() {
+    let rich_sources = vec![
+        src(
+            "src/lib.rs",
+            r###"
+#![allow(dead_code)]
+const BS: &[u8] = b"hi\\\n\r\t\0\'\q";
+const RBS: &[u8] = br#"raw " hash "#;
+const RSH: &str = r##"inner "# still raw"##;
+const CH_ESC: char = '\'';
+const CH_BS: char = '\\';
+const CH_NL: char = '\n';
+const NUM: u64 = 1_000;
+const BR_VAR: u64 = br;
+fn borrow<'a>(x: &'a str) -> &'a str { x }
+#[derive]
+struct EmptyDerive { x: i64 }
+#[derive(Debug, Clone)]
+struct NonTable { x: i64 }
+struct Plain { x: i64 }
+enum PlainEnum { A, B }
+mod holder;
+#[path = "custom.rs"]
+mod custom;
+mod inline_mod {
+    #[derive(Table)]
+    pub struct InlineT {
+        #[key]
+        pub id: Id<InlineT>,
+    }
+}
+use crate::self;
+use crate::custom::*;
+use crate::custom::self;
+pub(crate) struct VisOk { pub(super) x: i64 }
+#[derive(Debug, Table)]
+#[table(merge,)]
+pub(crate) struct RootT {
+    #[key] pub(super) id: Id<RootT>,
+    #[link] pub c: Link<crate::custom::CustomT>,
+    pub h: Link<inline_mod::InlineT>,
+}
+app!(ParensApp { tables: [crate::custom::CustomT, inline_mod::InlineT] });
+app![BracketApp { tables: [RootT, crate::custom::CustomT, inline_mod::InlineT] }];
+const TAIL_NO_SEMI: u64 = 42
+"###,
+        ),
+        src("src/holder.rs", "pub mod nested;\n"),
+        src(
+            "src/holder/nested.rs",
+            "#[derive(Table)] pub struct NestedT { #[key] pub id: Id<NestedT> }\n",
+        ),
+        src(
+            "src/custom.rs",
+            "#[derive(Debug, Choice)] pub enum CustKind { One, Two }\n#[derive(Table)] pub struct CustomT { #[key] pub id: Id<CustomT>, pub k: CustKind }\n",
+        ),
+    ];
+    let parens = extract_schema_from_sources(&rich_sources, Some("ParensApp")).expect("ParensApp");
+    assert_eq!(parens.tables.len(), 2);
+    assert!(parens.choices.iter().any(|c| c.name == "cust_kind"));
+
+    let bracket =
+        extract_schema_from_sources(&rich_sources, Some("BracketApp")).expect("BracketApp");
+    assert_eq!(bracket.tables.len(), 3);
+    assert!(bracket.tables[0].merge);
+
+    let reexport_abs = vec![
+        src(
+            "src/lib.rs",
+            "mod types;\nmod mid;\n#[allow(dead_code)]\n#[derive(Table)]\npub struct Root { #[key] pub id: Id<Root> }\nmod holder { #[derive(Table)] pub struct Child { #[key] pub id: Id<Child>, pub p: Link<types::P> } }\napp! { A { tables: [Root, holder::Child, types::P] } }\n",
+        ),
+        src(
+            "src/types.rs",
+            "#[derive(Table)] pub struct P { #[key] pub id: Id<P> }\n",
+        ),
+        src("src/mid.rs", "pub use self::loop_a as loop_a;\n"),
+    ];
+    assert!(extract_schema_from_sources(&reexport_abs, None).is_ok());
+
+    let bad_sources = [
+        ("unterminated block comment", "/* unclosed"),
+        ("unterminated string", "const S: &str = \"unclosed"),
+        ("unterminated string escape", "const S: &str = \"abc\\"),
+        ("unterminated raw string", "const S: &str = r#\"unclosed"),
+        (
+            "integer overflow",
+            "const N: u64 = 99999999999999999999999999999;",
+        ),
+        ("unterminated char escape", "const C: char = '\\"),
+        ("super past root", "use super::Foo;"),
+        (
+            "expect_punct mismatch",
+            "#[derive(Table)] struct T { #[key] id Id<T> } app! { A { tables: [T] } }",
+        ),
+        (
+            "expect_ident mismatch",
+            "#[derive(Table)] struct 123 {} app! { A { tables: [T] } }",
+        ),
+        ("expect_ident eof", "mod"),
+        ("expect_str mismatch", "#[path = 123] mod x;"),
+        ("expect_str eof", "#[path =] mod x;"),
+        (
+            "non-ident table option",
+            "#[derive(Table)] #[table(123)] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+        ),
+        (
+            "generic table struct",
+            "#[derive(Table)] struct G<T> { #[key] id: Id<G> } app! { A { tables: [G] } }",
+        ),
+        (
+            "tuple table struct",
+            "#[derive(Table)] struct Tup(Id<Tup>); app! { A { tables: [Tup] } }",
+        ),
+        (
+            "tuple table struct no semi",
+            "#[derive(Table)] struct Tup(Id<Tup>)",
+        ),
+        (
+            "unit table struct",
+            "#[derive(Table)] struct Unit; app! { A { tables: [Unit] } }",
+        ),
+        (
+            "dup tables in app",
+            "#[derive(Table)] struct T { #[key] id: Id<T> } app! { A { tables: [T], tables: [T] } }",
+        ),
+        (
+            "dup access in app",
+            "#[derive(Table)] struct T { #[key] id: Id<T> } app! { A { tables: [T], access: \"a\", access: \"b\" } }",
+        ),
+        (
+            "unknown field in app",
+            "#[derive(Table)] struct T { #[key] id: Id<T> } app! { A { tables: [T], extra: 1 } }",
+        ),
+        (
+            "missing #[path] file",
+            "#[path = \"nope.rs\"] mod nope; #[derive(Table)] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+        ),
+        (
+            "dup named app",
+            "#[derive(Table)] struct T { #[key] id: Id<T> } app! { Dup { tables: [T] } } app! { Dup { tables: [T] } }",
+        ),
+        ("app unknown table", "app! { A { tables: [NoSuchTable] } }"),
+        (
+            "reexport cycle",
+            "mod m; app! { A { tables: [crate::m::Missing] } }",
+        ),
+        (
+            "bare #[table]",
+            "#[derive(Table)] #[table] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+        ),
+        (
+            "meaning non-int size",
+            "#[derive(Table)] #[table(meaning(from(title), size = \"big\"))] struct T { #[key] id: Id<T>, title: String } app! { A { tables: [T] } }",
+        ),
+        (
+            "meaning overflow size",
+            "#[derive(Table)] #[table(meaning(from(title), size = 999999999999))] struct T { #[key] id: Id<T>, title: String } app! { A { tables: [T] } }",
+        ),
+        (
+            "meaning unknown arg",
+            "#[derive(Table)] #[table(meaning(from(title), bad = 1))] struct T { #[key] id: Id<T>, title: String } app! { A { tables: [T] } }",
+        ),
+        (
+            "unknown table option",
+            "#[derive(Table)] #[table(bogus)] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+        ),
+        (
+            "personal bad arg",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, #[personal(foo = owner)] x: Guarded<String> } app! { A { tables: [T] } }",
+        ),
+        (
+            "link unknown option",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, #[link(other)] l: Link<T> } app! { A { tables: [T] } }",
+        ),
+        (
+            "merge unknown mode",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, #[merge(max)] x: i64 } app! { A { tables: [T] } }",
+        ),
+        (
+            "unknown field attr",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, #[bogus] x: i64 } app! { A { tables: [T] } }",
+        ),
+        (
+            "decimal scale 39",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, d: Decimal<39> } app! { A { tables: [T] } }",
+        ),
+        (
+            "decimal scale 300",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, d: Decimal<300> } app! { A { tables: [T] } }",
+        ),
+        ("unclosed pub visibility", "pub(crate struct T {}"),
+        ("unclosed app brace", "app! { A {"),
+        (
+            "multi type arg",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, p: Pair<i64, i64> } app! { A { tables: [T] } }",
+        ),
+        (
+            "unknown Link target",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, l: Link<NoSuch> } app! { A { tables: [T] } }",
+        ),
+        (
+            "link on non-Link",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, #[link] x: String } app! { A { tables: [T] } }",
+        ),
+    ];
+    for (label, code) in bad_sources {
+        let mut files = vec![src("src/lib.rs", code)];
+        if label == "reexport cycle" {
+            files.push(src("src/m.rs", "pub use self::Missing;\n"));
+        }
+        let res = extract_schema_from_sources(
+            &files,
+            if label == "dup named app" {
+                Some("Dup")
+            } else {
+                None
+            },
+        );
+        assert!(
+            matches!(res, Err(SchemaError::InvalidSchema { .. })),
+            "{label}: expected InvalidSchema, got {res:?}"
+        );
+    }
+}
+
+#[test]
+fn write_schema_file_covers_main_rs_cfg_test_inline_mod_and_atomic_errors() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    struct RestorePerms {
+        dir: PathBuf,
+        mode: u32,
+    }
+
+    impl Drop for RestorePerms {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.dir, fs::Permissions::from_mode(self.mode));
+        }
+    }
+
+    let crate_dir = TempDir::new("lotaki-wsf-main");
+    crate_dir.write(
+        "src/main.rs",
+        "#[cfg(test)]\nmod tests;\nmod inline_m { pub struct Unused; }\n#[path = \"shared.rs\"]\nmod s1;\n#[path = \"shared.rs\"]\nmod s2;\napp! { MainOnly { tables: [s1::Item] } }\n",
+    );
+    crate_dir.write(
+        "src/shared.rs",
+        "#[derive(Table)] pub struct Item { #[key] pub id: Id<Item> }\n",
+    );
+
+    let out_dir = TempDir::new("lotaki-wsf-main-out");
+    let out_file = out_dir.path.join("main.schema.json");
+    let schema = write_schema_file(&crate_dir.path, Some("MainOnly"), &out_file).expect("main.rs");
+    assert!(schema.access_file.is_none());
+    assert_eq!(schema.tables.len(), 1);
+    assert_no_tmp_files(&out_dir.path);
+
+    let non_empty_dir = out_dir.path.join("blocking_dir");
+    fs::create_dir_all(&non_empty_dir).expect("create blocking dir");
+    fs::write(non_empty_dir.join("keep"), b"x").expect("write keep");
+    let rename_err = write_schema_file(&crate_dir.path, Some("MainOnly"), &non_empty_dir);
+    assert!(
+        matches!(rename_err, Err(SchemaError::Io { .. })),
+        "rename onto non-empty dir must fail: {rename_err:?}"
+    );
+    assert_no_tmp_files(&out_dir.path);
+
+    let ro_dir = TempDir::new("lotaki-wsf-ro");
+    let orig_mode = fs::metadata(&ro_dir.path)
+        .expect("metadata")
+        .permissions()
+        .mode();
+    let _restore = RestorePerms {
+        dir: ro_dir.path.clone(),
+        mode: orig_mode,
+    };
+    fs::set_permissions(&ro_dir.path, fs::Permissions::from_mode(0o555)).expect("chmod 0555");
+    let ro_out = ro_dir.path.join("schema.json");
+    let create_err = write_schema_file(&crate_dir.path, Some("MainOnly"), &ro_out);
+    assert!(
+        matches!(create_err, Err(SchemaError::Io { .. })),
+        "write in read-only dir must fail: {create_err:?}"
+    );
 }
