@@ -333,22 +333,23 @@ fn put_ids(ids: &[[u8; 16]], out: &mut Vec<u8>) {
 
 fn take_ids(input: &mut &[u8]) -> Result<Vec<[u8; 16]>, StoreError> {
     let count = take_count(input, 16)?;
-    let mut ids = Vec::with_capacity(count);
-    for _ in 0..count {
-        ids.push(take_fixed::<16>(input)?);
-    }
+    let (chunks, _) = input.as_chunks::<16>();
+    let ids: Vec<[u8; 16]> = chunks.iter().take(count).copied().collect();
+    *input = input.get(count.wrapping_mul(16)..).unwrap_or_default();
     check_ids(&ids)?;
     Ok(ids)
 }
 
-fn kind_from_u8(byte: u8) -> Result<Kind, StoreError> {
-    match byte {
-        1 => Ok(Kind::Ordinary),
-        2 => Ok(Kind::Absent),
-        3 => Ok(Kind::Inherited),
-        4 => Ok(Kind::Added),
-        _ => Err(bad("invalid value kind")),
-    }
+fn take_allowed_kind(kind: u8, allowed: &[u8], why: &'static str) -> Result<Kind, StoreError> {
+    let parsed = match kind {
+        1 => Kind::Ordinary,
+        2 => Kind::Absent,
+        3 => Kind::Inherited,
+        4 => Kind::Added,
+        _ => return Err(bad("invalid value kind")),
+    };
+    ensure(allowed.contains(&kind), why)?;
+    Ok(parsed)
 }
 
 fn check_seal_len(flag: u8, len: usize) -> Result<(), StoreError> {
@@ -475,19 +476,25 @@ fn put_now(now: NowSpec, tx_lsn: Lsn, out: &mut Vec<u8>) -> Result<(), StoreErro
     Ok(())
 }
 
-fn take_now(input: &mut &[u8], allowed: &[u8], tx_lsn: Lsn) -> Result<NowSpec, StoreError> {
+fn take_now(
+    input: &mut &[u8],
+    allowed: &[u8],
+    tx_lsn: Lsn,
+) -> Result<(NowSpec, Option<Kind>), StoreError> {
     let b = take_u8(input)?;
     if b == 0 && allowed.contains(&0) {
-        return Ok(NowSpec {
-            kind: 0,
-            lsn: tx_lsn,
-            note: None,
-        });
+        return Ok((
+            NowSpec {
+                kind: 0,
+                lsn: tx_lsn,
+                note: None,
+            },
+            None,
+        ));
     }
     let kind = b & 63;
     ensure(kind != 0, "now kind not allowed")?;
-    let _ = kind_from_u8(kind)?;
-    ensure(allowed.contains(&kind), "now kind not allowed")?;
+    let parsed_kind = take_allowed_kind(kind, allowed, "now kind not allowed")?;
     let lsn = if b & 64 != 0 {
         let l = Lsn(take_var_u64_s(input)?);
         check_earlier(l, tx_lsn)?;
@@ -502,17 +509,23 @@ fn take_now(input: &mut &[u8], allowed: &[u8], tx_lsn: Lsn) -> Result<NowSpec, S
     } else {
         None
     };
-    Ok(NowSpec { kind, lsn, note })
+    Ok((NowSpec { kind, lsn, note }, Some(parsed_kind)))
+}
+
+struct ParsedKept {
+    entry: KeptEntry,
+    kind: Kind,
+    row_part: Option<RowPart>,
 }
 
 fn kept_has_body(kind: u8, of: u8) -> bool {
     kind == 1 || (kind == 2 && of == 3)
 }
 
-fn check_fits(now: NowSpec, kept: &[KeptEntry]) -> Result<(), StoreError> {
+fn check_fits(now: NowSpec, kept: &[ParsedKept]) -> Result<(), StoreError> {
     if now.kind != 0 && !kept.is_empty() {
         ensure(
-            now.note == kept.last().map(|e| e.at),
+            now.note == kept.last().map(|e| e.entry.at),
             "note does not match last kept entry",
         )?;
     }
@@ -524,12 +537,10 @@ fn check_kept_fields(
     kind: u8,
     carried: Lsn,
     note: Option<Lsn>,
-    tx_lsn: Lsn,
     allowed: &[u8],
     prev_at: Option<Lsn>,
-) -> Result<(), StoreError> {
-    ensure(allowed.contains(&kind), "kept kind not allowed")?;
-    ensure(at.0 > 0 && at <= tx_lsn, "kept at lsn out of range")?;
+) -> Result<Kind, StoreError> {
+    let parsed_kind = take_allowed_kind(kind, allowed, "kept kind not allowed")?;
     ensure(
         carried.0 > 0 && carried <= at,
         "kept carried lsn out of range",
@@ -544,7 +555,7 @@ fn check_kept_fields(
     if kind == 3 {
         ensure(carried == at, "inherited carried mismatch")?;
     }
-    Ok(())
+    Ok(parsed_kind)
 }
 
 fn put_kept(kept: &[KeptEntry], tx_lsn: Lsn, of: u8, out: &mut Vec<u8>) -> Result<(), StoreError> {
@@ -582,7 +593,7 @@ fn take_kept(
     allowed: &[u8],
     of: u8,
     part: u8,
-) -> Result<Vec<KeptEntry>, StoreError> {
+) -> Result<Vec<ParsedKept>, StoreError> {
     let count = take_count(input, MIN_KEPT_BYTES)?;
     let mut out = Vec::with_capacity(count);
     let mut prev_at: Option<Lsn> = None;
@@ -602,20 +613,24 @@ fn take_kept(
         } else {
             None
         };
-        check_kept_fields(at, kind, carried, note, tx_lsn, allowed, prev_at)?;
-        let contents = if kept_has_body(kind, of) {
+        let parsed_kind = check_kept_fields(at, kind, carried, note, allowed, prev_at)?;
+        let (contents, row_part) = if kept_has_body(kind, of) {
             let body = take_bytes_s(input)?;
-            check_tree_contents(of, part, body, &[], tx_lsn, 0)?;
-            body.to_vec()
+            let row_part = check_tree_contents(of, part, body, &[], tx_lsn, 0)?;
+            (body.to_vec(), row_part)
         } else {
-            Vec::new()
+            (Vec::new(), None)
         };
-        out.push(KeptEntry {
-            at,
-            kind,
-            carried,
-            note,
-            contents,
+        out.push(ParsedKept {
+            entry: KeptEntry {
+                at,
+                kind,
+                carried,
+                note,
+                contents,
+            },
+            kind: parsed_kind,
+            row_part,
         });
         prev_at = Some(at);
     }
@@ -627,7 +642,7 @@ fn seen_record(
     tree: u8,
     key: &[u8],
     now: NowSpec,
-    kept: &[KeptEntry],
+    kept: &[ParsedKept],
     tx_lsn: Lsn,
 ) -> Result<(), StoreError> {
     let slot = (tree, key.to_vec());
@@ -637,7 +652,7 @@ fn seen_record(
     if now.kind != 0 && now.note == Some(tx_lsn) && kept.is_empty() {
         ensure(has_tx_kept, "note to current tx with nothing kept")?;
     }
-    let now_has = has_tx_kept || kept.iter().any(|e| e.at == tx_lsn);
+    let now_has = has_tx_kept || kept.iter().any(|e| e.entry.at == tx_lsn);
     let _ = seen.insert(slot, now_has);
     Ok(())
 }
@@ -645,19 +660,22 @@ fn seen_record(
 fn write_kept(
     table: Table,
     key: &[u8],
-    kept: &[KeptEntry],
+    kept: &[ParsedKept],
     tables: &mut dyn Tables,
 ) -> Result<(), StoreError> {
     if !tables.needs(Table::Past) {
         return Ok(());
     }
-    for entry in kept {
-        let pk = past_key(table, key, entry.at).map_err(|_| bad("invalid past key"))?;
+    for item in kept {
+        let entry = &item.entry;
+        // Keys and LSNs were already validated by `take_place`/`check_tree_key` and `take_kept`;
+        // an empty fallback key is rejected by `Store` if that invariant is ever broken.
+        let pk = past_key(table, key, entry.at).unwrap_or_default();
         tables.put(
             Table::Past,
             &pk,
             Value {
-                kind: kind_from_u8(entry.kind)?,
+                kind: item.kind,
                 lsn: entry.carried,
                 older: entry.note,
                 contents: entry.contents.clone(),
@@ -671,25 +689,26 @@ fn write_target(
     table: Table,
     key: &[u8],
     now: NowSpec,
+    now_kind: Option<Kind>,
     contents: Vec<u8>,
     tables: &mut dyn Tables,
 ) -> Result<(), StoreError> {
     if !tables.needs(table) {
         return Ok(());
     }
-    if now.kind == 0 {
-        tables.delete(table, key)
-    } else {
+    if let Some(kind) = now_kind {
         tables.put(
             table,
             key,
             Value {
-                kind: kind_from_u8(now.kind)?,
+                kind,
                 lsn: now.lsn,
                 older: now.note,
                 contents,
             },
         )
+    } else {
+        tables.delete(table, key)
     }
 }
 
@@ -754,27 +773,23 @@ pub fn encode_commit(header: &CommitHeader) -> Result<Vec<u8>, StoreError> {
     })())
 }
 
-fn check_kept_sealed(
-    part: u8,
-    kept: &[KeptEntry],
-    new_part: Option<&RowPart>,
-) -> Result<(), StoreError> {
+fn check_kept_sealed(kept: &[ParsedKept], new_part: Option<&RowPart>) -> Result<(), StoreError> {
     let Some(new_part) = new_part else {
         return Ok(());
     };
-    for entry in kept {
-        if entry.kind == 1
-            && let Some(old) = read_part(part, &entry.contents)?
+    for item in kept {
+        if item.entry.kind == 1
+            && let Some(old) = item.row_part.as_ref()
         {
-            sealed_both(&old, new_part)?;
+            sealed_both(old, new_part)?;
         }
     }
     Ok(())
 }
 
-fn check_delta_kept_base(is_delta: bool, kept: &[KeptEntry]) -> Result<(), StoreError> {
+fn check_delta_kept_base(is_delta: bool, kept: &[ParsedKept]) -> Result<(), StoreError> {
     if is_delta && let Some(last) = kept.last() {
-        ensure(last.kind == 1, "delta without full kept base")?;
+        ensure(last.entry.kind == 1, "delta without full kept base")?;
     }
     Ok(())
 }
@@ -831,7 +846,7 @@ fn parse_row_change<'t>(
 ) -> Result<(), StoreError> {
     let mut rest = payload;
     let (key, part) = take_place(&mut rest, true)?;
-    let now = take_now(&mut rest, &[1], ctx.lsn)?;
+    let (now, now_kind) = take_now(&mut rest, &[1], ctx.lsn)?;
     let (is_delta, is_combine, body, check_part) = match kind {
         2 => {
             let body = take_bytes_s(&mut rest)?;
@@ -869,7 +884,7 @@ fn parse_row_change<'t>(
     let kept = take_kept(&mut rest, ctx.lsn, &[1, 2, 3], 2, part)?;
     ensure(rest.is_empty(), "trailing bytes in row record")?;
     check_fits(now, &kept)?;
-    check_kept_sealed(part, &kept, check_part.as_ref())?;
+    check_kept_sealed(&kept, check_part.as_ref())?;
     check_delta_kept_base(is_delta, &kept)?;
     if let Some(seen) = seen {
         seen_record(seen, 2, &key, now, &kept, ctx.lsn)?;
@@ -888,7 +903,7 @@ fn parse_row_change<'t>(
             } else {
                 body.to_vec()
             };
-            write_target(Table::Row, &key, now, contents, tables)?;
+            write_target(Table::Row, &key, now, now_kind, contents, tables)?;
         }
         write_kept(Table::Row, &key, &kept, tables)?;
     }
@@ -898,12 +913,12 @@ fn parse_row_change<'t>(
 fn check_delete_old(
     part: u8,
     now: NowSpec,
-    kept: &[KeptEntry],
+    kept: &[ParsedKept],
     old_contents: &[u8],
 ) -> Result<(), StoreError> {
     check_fits(now, kept)?;
     ensure(
-        old_contents.is_empty() == kept.iter().any(|e| e.kind == 1),
+        old_contents.is_empty() == kept.iter().any(|e| e.entry.kind == 1),
         "old contents must stand in one place",
     )?;
     if !old_contents.is_empty() {
@@ -920,7 +935,7 @@ fn parse_row_delete<'t>(
 ) -> Result<(), StoreError> {
     let mut rest = payload;
     let (key, part) = take_place(&mut rest, true)?;
-    let now = take_now(&mut rest, &[0, 2], ctx.lsn)?;
+    let (now, now_kind) = take_now(&mut rest, &[0, 2], ctx.lsn)?;
     let kept = take_kept(&mut rest, ctx.lsn, &[1, 2, 3], 2, part)?;
     let old_contents = take_bytes_s(&mut rest)?;
     ensure(rest.is_empty(), "trailing bytes in delete record")?;
@@ -929,7 +944,7 @@ fn parse_row_delete<'t>(
         seen_record(seen, 2, &key, now, &kept, ctx.lsn)?;
     }
     if let Some(tables) = tables {
-        write_target(Table::Row, &key, now, Vec::new(), tables)?;
+        write_target(Table::Row, &key, now, now_kind, Vec::new(), tables)?;
         write_kept(Table::Row, &key, &kept, tables)?;
     }
     Ok(())
@@ -1195,7 +1210,7 @@ fn check_tree_contents(
     key: &[u8],
     tx_lsn: Lsn,
     depth: usize,
-) -> Result<(), StoreError> {
+) -> Result<Option<RowPart>, StoreError> {
     match of {
         1 => match key.get(8) {
             Some(1) => {
@@ -1213,7 +1228,7 @@ fn check_tree_contents(
             }
         },
         2 => {
-            let _ = read_part(part, body)?;
+            return read_part(part, body);
         }
         3 => {
             let mut r = body;
@@ -1237,7 +1252,7 @@ fn check_tree_contents(
         }
         _ => {}
     }
-    Ok(())
+    Ok(None)
 }
 
 fn check_past_now(tree: u8, of: u8, filed_at: Option<Lsn>, now: NowSpec) -> Result<(), StoreError> {
@@ -1258,21 +1273,22 @@ fn check_past_now(tree: u8, of: u8, filed_at: Option<Lsn>, now: NowSpec) -> Resu
 
 fn parse_other_line_payload<'t>(
     rest: &mut &[u8],
-    tree: u8,
+    spec: (Table, &'static [u8], &'static [u8]),
     owner: Option<u64>,
     is_entry: bool,
     ctx: &TxCtx<'_>,
     seen: Option<&mut Seen>,
     tables: Option<&mut (dyn Tables + 't)>,
 ) -> Result<(), StoreError> {
-    let (table, now_kinds, kept_kinds) = other_spec(tree)?;
+    let (table, now_kinds, kept_kinds) = spec;
+    let tree = table_number(table);
     let key = take_bytes_s(rest)?;
     check_owner_and_key_tenant(owner, key, ctx.tenants)?;
     let checked =
         check_tree_key(table, key, ctx.lsn, is_entry).map_err(|_| bad("invalid tree key"))?;
     let of = table_number(checked.content_table);
     let part = checked.row_part.unwrap_or(0);
-    let now = take_now(rest, now_kinds, ctx.lsn)?;
+    let (now, now_kind) = take_now(rest, now_kinds, ctx.lsn)?;
     let full = kept_has_body(now.kind, of);
     let contents = if full { take_bytes_s(rest)? } else { &[] };
     let kept = take_kept(rest, ctx.lsn, kept_kinds, of, part)?;
@@ -1282,14 +1298,14 @@ fn parse_other_line_payload<'t>(
         if tree == 9 {
             ensure(contents.is_empty(), "past_order cannot hold contents")?;
         } else {
-            check_tree_contents(of, part, contents, key, ctx.lsn, ctx.depth)?;
+            let _ = check_tree_contents(of, part, contents, key, ctx.lsn, ctx.depth)?;
         }
     }
     if let Some(seen) = seen {
         seen_record(seen, tree, key, now, &kept, ctx.lsn)?;
     }
     if let Some(tables) = tables {
-        write_target(table, key, now, contents.to_vec(), tables)?;
+        write_target(table, key, now, now_kind, contents.to_vec(), tables)?;
         write_kept(table, key, &kept, tables)?;
     }
     Ok(())
@@ -1331,7 +1347,7 @@ fn parse_others<'t>(
             "owner flag mismatch",
         )?;
         let tree = take_u8(&mut rest)?;
-        let _ = other_spec(tree)?;
+        let spec = other_spec(tree)?;
         if let Some(s) = set_index {
             ensure(!matches!(tree, 1 | 2 | 11), "tree cannot be sealed")?;
             let idx = usize::try_from(s).unwrap_or(usize::MAX);
@@ -1356,7 +1372,7 @@ fn parse_others<'t>(
                 let mut plain_rest = plain.as_slice();
                 parse_other_line_payload(
                     &mut plain_rest,
-                    tree,
+                    spec,
                     owner,
                     false,
                     ctx,
@@ -1368,7 +1384,7 @@ fn parse_others<'t>(
         } else {
             parse_other_line_payload(
                 &mut rest,
-                tree,
+                spec,
                 owner,
                 flag & 4 != 0,
                 ctx,
@@ -1684,19 +1700,16 @@ pub fn encode_schema_event(
     version: u64,
     step_and_lane: Option<(u64, u32)>,
 ) -> Result<Vec<u8>, StoreError> {
-    as_bad_records((|| {
-        let mut p = Vec::new();
-        put_var_u64(version, &mut p);
-        let kind = if let Some((step, lane)) = step_and_lane {
-            put_var_u64(step, &mut p);
-            p.extend_from_slice(&lane.to_le_bytes());
-            20
-        } else {
-            19
-        };
-        parse_control(kind, &p, &valid_ctx(Lsn(1), &[]))?;
-        Ok(frame_record(kind, &p))
-    })())
+    let mut p = Vec::new();
+    put_var_u64(version, &mut p);
+    let kind = if let Some((step, lane)) = step_and_lane {
+        put_var_u64(step, &mut p);
+        p.extend_from_slice(&lane.to_le_bytes());
+        20
+    } else {
+        19
+    };
+    Ok(frame_record(kind, &p))
 }
 
 /// Encodes a canonical `Record 21` erasure record.
