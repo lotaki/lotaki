@@ -717,3 +717,177 @@ fn covers_round1_require_set_multiline_trailing_and_escaped_plugin_header() {
         "escaped backslash and quote before brace in plugin header",
     );
 }
+
+#[test]
+fn kills_access_boundary_and_escape_mutants() {
+    let valid_cases = [
+        (
+            "table asset { allow read when a != 1 }",
+            "not-equal operator",
+        ),
+        (
+            "table asset { allow read when a <= 1 and b >= 2 }",
+            "less-or-equal and greater-or-equal operators",
+        ),
+        (
+            "table asset { require set price 19 when 1 == 1 }",
+            "integer set value followed by when and int",
+        ),
+        (
+            "table asset { require ok }",
+            "single-token require condition",
+        ),
+        (
+            "table asset { require check == 1 }",
+            "require field named check",
+        ),
+        (
+            "table asset { require a(1) }",
+            "require call not named check",
+        ),
+        (
+            "table asset { allow read when note == \"a\\\\\" }",
+            "escaped backslash closing string in brace body",
+        ),
+        (
+            "table asset { allow read when note == \")\" }",
+            "closing paren inside quoted string in table rule",
+        ),
+        (
+            "agent \"a\\\"{b}\":\n  model = \"x\"\n",
+            "escaped quote before brace in plugin header",
+        ),
+    ];
+    for (src, label) in valid_cases {
+        assert_ok(src, label);
+    }
+}
+
+#[test]
+fn rejects_line81_share_limit_show_and_rule_boundary_drift() {
+    let drift_cases = [
+        ("table asset { foo level 5 }", "line81 level non-word"),
+        ("table asset { foo level a b }", "line81 level extra word"),
+        ("table asset { foo label }", "line81 label empty"),
+        (
+            "table asset { foo label a 123 }",
+            "line81 label trailing non-word",
+        ),
+        ("table asset { foo opens 123 }", "line81 opens non-freely"),
+        (
+            "table asset { foo opens freely extra }",
+            "line81 opens freely trailing word",
+        ),
+        (
+            "table asset { foo opens x \"a.b\" }",
+            "line81 opens wrong keyword before perm",
+        ),
+        (
+            "table asset { foo opens with 123 }",
+            "line81 opens with non-perm",
+        ),
+        (
+            "table asset { share owner extra person }",
+            "share missing with keyword",
+        ),
+        (
+            "table asset { share owner with person extra }",
+            "share trailing word after holder",
+        ),
+        (
+            "table asset { share owner with person, }",
+            "share trailing comma after holder",
+        ),
+        (
+            "table asset { require x == 1 except support extra }",
+            "require trailing word after except",
+        ),
+        (
+            "table asset { limit one side bad grp }",
+            "limit one side missing of",
+        ),
+        (
+            "table asset { limit one side of 123 }",
+            "limit one side non-word group",
+        ),
+        (
+            "table asset { limit one side of grp extra }",
+            "limit one side trailing word",
+        ),
+        (
+            "table asset { limit 10 other grp }",
+            "limit missing different",
+        ),
+        (
+            "table asset { limit 10 different 123 }",
+            "limit different non-word target",
+        ),
+        (
+            "table asset { show card as first(two) unless member }",
+            "show first non-int arg",
+        ),
+        (
+            "table asset { show card as first(4, unless member }",
+            "show first missing closing paren",
+        ),
+        ("table asset { belongs by site }", "belongs missing to"),
+        (
+            "table asset { level foo bar }",
+            "level non-from second word",
+        ),
+        ("table asset { level from 123 }", "level from non-word"),
+        ("table asset { label from 123 }", "label from non-word"),
+        ("table asset { label from a b }", "label from trailing word"),
+    ];
+    for (src, label) in drift_cases {
+        assert_drift(src, label);
+    }
+}
+
+#[test]
+fn rejects_also_can_role_never_fact_rules_and_shared_header_drift() {
+    let drift_cases = [
+        (
+            "table asset { viewer also to parent }",
+            "also missing from keyword",
+        ),
+        ("table asset { viewer also from 123 }", "also from non-word"),
+        (
+            "table asset { viewer also from parent by role }",
+            "also missing as keyword",
+        ),
+        (
+            "table asset { viewer also from parent as 123 }",
+            "also as non-word",
+        ),
+        ("table asset { owner can pass on }", "can missing hand"),
+        ("table asset { owner can hand off }", "can missing on"),
+        ("role 123 { asset.read }", "role non-word name"),
+        (
+            "role lead includes { asset.read }",
+            "role empty includes list",
+        ),
+        (
+            "role lead includes clerk 123 { asset.read }",
+            "role trailing token in includes",
+        ),
+        (
+            "never together \"a.b\" \"c.d\"",
+            "never together missing comma",
+        ),
+        ("fact 123 string", "fact non-word name"),
+        ("fact shift 123", "fact non-word type"),
+        ("rules may call normalize", "rules may missing use"),
+        (
+            "shared other asset { allow read when member }",
+            "shared header wrong second keyword",
+        ),
+        (
+            "shared table 123 { allow read when member }",
+            "shared header non-word table name",
+        ),
+    ];
+    for (src, label) in drift_cases {
+        assert_drift(src, label);
+    }
+}

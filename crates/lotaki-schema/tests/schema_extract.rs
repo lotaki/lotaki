@@ -3583,3 +3583,357 @@ fn write_schema_file_propagates_error_from_inline_mod_child() {
         "missing external child inside inline mod must fail: {res:?}"
     );
 }
+
+#[track_caller]
+fn assert_extract_err_msg(sources: &[SourceFile], want: &str, label: &str) {
+    match extract_schema_from_sources(sources, None) {
+        Err(SchemaError::InvalidSchema { message, .. }) => {
+            assert_eq!(message, want, "{label}: unexpected message");
+        }
+        other => panic!("{label}: expected InvalidSchema({want:?}), got {other:?}"),
+    }
+}
+
+#[test]
+fn validate_rejects_partial_link_and_id_type_matches() {
+    let tgt_id = table("tgt", vec![id_key("tgt")]);
+    let tgt_int = table("tgt_int", vec![key_col("id", scalar(ScalarType::Int))]);
+    let other = table("other", vec![id_key("other")]);
+
+    let mut src_int_to_id = table("src", vec![id_key("src"), int_col("k")]);
+    src_int_to_id
+        .links
+        .push(link_def("l", "tgt", &["k"], false));
+    assert_invalid(
+        &schema(vec![tgt_id.clone(), src_int_to_id]),
+        "Int source linked to Id(tgt) key",
+    );
+
+    let mut src_link_to_int = table(
+        "src",
+        vec![
+            id_key("src"),
+            col("k", AppColumnType::Link("tgt_int".to_owned())),
+        ],
+    );
+    src_link_to_int
+        .links
+        .push(link_def("l", "tgt_int", &["k"], false));
+    assert_invalid(
+        &schema(vec![tgt_int, src_link_to_int]),
+        "Link(tgt_int) source linked to Int key",
+    );
+
+    let mut src_wrong_link = table(
+        "src",
+        vec![
+            id_key("src"),
+            col("k", AppColumnType::Link("other".to_owned())),
+        ],
+    );
+    src_wrong_link
+        .links
+        .push(link_def("l", "tgt", &["k"], false));
+    assert_invalid(
+        &schema(vec![tgt_id, other, src_wrong_link]),
+        "Link(other) source linked to Id(tgt) key",
+    );
+}
+
+#[test]
+fn schema_file_leaves_ascii_space_unescaped_and_rejects_bad_object_keys() {
+    let mut s = simple_schema();
+    s.tables[0].history = Some("a b\x1f".to_owned());
+    let encoded = encode_schema_file(&s).expect("encode space and 0x1f");
+    let encoded_str = std::str::from_utf8(&encoded).expect("utf8");
+    assert!(
+        encoded_str.contains("a b"),
+        "space must stay literal: {encoded_str}"
+    );
+    assert!(
+        !encoded_str.contains("\\u0020"),
+        "space must not be hex-escaped: {encoded_str}"
+    );
+    assert!(
+        encoded_str.contains("\\u001f"),
+        "0x1f must be hex-escaped: {encoded_str}"
+    );
+    assert_eq!(decode_schema_file(&encoded).expect("decode"), s);
+
+    let base_bytes = encode_schema_file(&rich_schema()).expect("encode rich");
+    let obj = |pairs: Vec<(&str, JVal)>| {
+        JVal::Obj(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+    };
+    for (label, bad_ty) in [
+        (
+            "scalar wrong first key with decimal",
+            obj(vec![
+                ("kind", JVal::Str("scalar".to_owned())),
+                (
+                    "scalar",
+                    obj(vec![
+                        ("bad", JVal::Num("2".to_owned())),
+                        ("type", JVal::Str("decimal".to_owned())),
+                    ]),
+                ),
+            ]),
+        ),
+        (
+            "scalar wrong second key with scale",
+            obj(vec![
+                ("kind", JVal::Str("scalar".to_owned())),
+                (
+                    "scalar",
+                    obj(vec![
+                        ("scale", JVal::Num("2".to_owned())),
+                        ("zz", JVal::Str("decimal".to_owned())),
+                    ]),
+                ),
+            ]),
+        ),
+        (
+            "scalar single wrong key with int",
+            obj(vec![
+                ("kind", JVal::Str("scalar".to_owned())),
+                ("scalar", obj(vec![("foo", JVal::Str("int".to_owned()))])),
+            ]),
+        ),
+        (
+            "col type single wrong key with json",
+            obj(vec![("foo", JVal::Str("json".to_owned()))]),
+        ),
+        (
+            "col type wrong first key with name",
+            obj(vec![
+                ("bad", JVal::Str("id".to_owned())),
+                ("name", JVal::Str("rich".to_owned())),
+            ]),
+        ),
+        (
+            "col type wrong second key with kind",
+            obj(vec![
+                ("kind", JVal::Str("id".to_owned())),
+                ("zz", JVal::Str("rich".to_owned())),
+            ]),
+        ),
+    ] {
+        assert_rich_mut_err(&base_bytes, label, |root| {
+            j_mutate_rich_table(root, |rich| {
+                let JVal::Arr(cols) = &mut rich
+                    .iter_mut()
+                    .find(|(k, _)| k == "columns")
+                    .expect("columns")
+                    .1
+                else {
+                    panic!("columns must be array");
+                };
+                let JVal::Obj(col0) = &mut cols[0] else {
+                    panic!("col0 must be object");
+                };
+                j_set_field(col0, "ty", bad_ty);
+            });
+        });
+    }
+}
+
+#[test]
+fn extract_kills_lexer_parser_and_resolve_mutants() {
+    match extract_schema_from_sources(&[src("src/lib.rs", "\n    /*")], None) {
+        Err(SchemaError::InvalidSchema {
+            file,
+            line,
+            column,
+            message,
+        }) => {
+            assert_eq!(file.as_deref(), Some("src/lib.rs"));
+            assert_eq!(line, Some(2));
+            assert_eq!(column, Some(7));
+            assert_eq!(message, "unterminated block comment");
+        }
+        other => panic!("expected unterminated block comment at 2:8, got {other:?}"),
+    }
+
+    assert_extract_err_msg(
+        &[src(
+            "src/lib.rs",
+            "/* outer /* inner */\n#[derive(Table)] pub struct T { #[key] pub id: Id<T> }\napp! { A { tables: [T] } }\n",
+        )],
+        "unterminated block comment",
+        "unterminated nested block comment before valid code",
+    );
+
+    let rich = extract_schema_from_sources(
+        &[
+            src(
+                "src/lib.rs",
+                r###"
+// unclosed " quote
+/* outer /* inner */ */
+fn f() {
+    foo!(r#"hi"##);
+    let _ = '\"';
+    let _ = match 'x' { '\''|'"' => 1, _ => 0 };
+    'a: loop { break 'a}
+    let _ = 1 / 2;
+}
+other_macro! { x }
+#[doc = "hi"]
+mod ext;
+#[cfg(not(test))]
+mod real_a {
+    #[derive(Table)] pub struct RealA { #[key] pub id: Id<RealA> }
+}
+#[cfg(unix)]
+mod real_b {
+    #[derive(Table)] pub struct RealB { #[key] pub id: Id<RealB> }
+}
+mod ref_site {
+    use crate::ext::self;
+    #[derive(Table)]
+    pub struct RefT {
+        #[key] pub id: Id<RefT>,
+        #[link] pub e: Link<ext::ExtT>,
+        pub r#_raw: String,
+        pub br: String,
+        pub d38: Decimal<38>,
+    }
+}
+app! {
+    App {
+        tables: [ext::ExtT, real_a::RealA, real_b::RealB, ref_site::RefT],
+        access: r#"access.lotaki"#,
+    }
+}
+"###,
+            ),
+            src(
+                "src/ext.rs",
+                "#[derive(Table)] pub struct ExtT { #[key] pub id: Id<ExtT> }\n",
+            ),
+        ],
+        None,
+    )
+    .expect("rich lexer/parser/resolve fixture");
+    assert_eq!(rich.access_file.as_deref(), Some("access.lotaki"));
+    assert_eq!(rich.tables.len(), 4);
+    let ref_t = rich
+        .tables
+        .iter()
+        .find(|t| t.name == "ref_t")
+        .expect("ref_t");
+    assert!(ref_t.columns.iter().any(|c| c.name == "_raw"));
+    assert!(ref_t.columns.iter().any(|c| c.name == "br"));
+    assert!(
+        ref_t
+            .columns
+            .iter()
+            .any(|c| c.name == "d38" && c.ty == scalar(ScalarType::Decimal { scale: 38 }))
+    );
+
+    let div_same_line = extract_schema_from_sources(
+        &[src(
+            "src/lib.rs",
+            "#[derive(Table)] pub struct T { #[key] pub id: Id<T> }\nfn f() { let _ = 1 / 2; } app! { A { tables: [T] } }\n",
+        )],
+        None,
+    )
+    .expect("division on same line as app!");
+    assert_eq!(div_same_line.tables.len(), 1);
+}
+
+#[test]
+fn extract_kills_parser_resolve_and_dangling_entry_mutants() {
+    assert_extract_err_msg(
+        &[src(
+            "src/lib.rs",
+            "#[derive(Table)] pub struct T { #[key] pub id: Id<T>, pub x; String } app! { A { tables: [T] } }",
+        )],
+        "expected ':'",
+        "expect_punct mismatch message",
+    );
+    assert_extract_err_msg(
+        &[src(
+            "src/lib.rs",
+            "#[derive(Debug:x Table)] pub struct Fake { #[key] pub id: Id<Fake> } app! { A { tables: [Fake] } }",
+        )],
+        "app! references unknown table",
+        "malformed single-colon derive path",
+    );
+    assert_extract_err_msg(
+        &[
+            src(
+                "src/lib.rs",
+                "mod m;\nuse crate::m:x Real;\napp! { A { tables: [Real] } }\n",
+            ),
+            src(
+                "src/m.rs",
+                "#[derive(Table)] pub struct Real { #[key] pub id: Id<Real> }\n",
+            ),
+        ],
+        "expected ';'",
+        "malformed single-colon use path",
+    );
+    for (label, def) in [
+        ("tuple", "#[derive(Choice)] enum E { A(i64) }"),
+        ("struct", "#[derive(Choice)] enum E { A { x: i64 } }"),
+        ("discriminant", "#[derive(Choice)] enum E { A = 1 }"),
+    ] {
+        let code = format!(
+            "{def}\n#[derive(Table)] struct T {{ #[key] id: Id<T>, e: E }}\napp! {{ A {{ tables: [T] }} }}\n"
+        );
+        assert_extract_err_msg(
+            &[src("src/lib.rs", &code)],
+            "Choice enum variants must be unit variants without discriminants",
+            label,
+        );
+    }
+    assert_extract_err_msg(
+        &[src("src/lib.rs", "app! { Empty { tables: [] } }")],
+        "app! tables list must be non-empty",
+        "empty app tables list message",
+    );
+    assert_extract_err_msg(
+        &[
+            src(
+                "src/lib.rs",
+                "mod m;\nuse crate::m::Bar as Foo;\napp! { A { tables: [crate::Foo] } }\n",
+            ),
+            src(
+                "src/m.rs",
+                "#[derive(Table)] pub struct Bar { #[key] pub id: Id<Bar> }\n",
+            ),
+        ],
+        "app! references unknown table",
+        "root import alias not followed via crate::",
+    );
+    assert_extract_err_msg(
+        &[src(
+            "src/lib.rs",
+            "#[derive(Table)] pub struct T { #[key] pub id: Id<T>, pub d: Decimal<39>, pub bad: i32 } app! { A { tables: [T] } }",
+        )],
+        "decimal scale exceeds 38",
+        "decimal scale 39 rejected before later bad field",
+    );
+
+    let dangling_with_main = TempDir::new("lotaki-wsf-dangling-with-main");
+    let missing_target = TempDir::new("lotaki-wsf-missing-target");
+    dangling_with_main.write(
+        "src/main.rs",
+        "#[derive(Table)] pub struct T { #[key] pub id: Id<T> }\napp! { A { tables: [T] } }\n",
+    );
+    symlink(
+        missing_target.path.join("does_not_exist.rs"),
+        dangling_with_main.path.join("src/lib.rs"),
+    )
+    .expect("dangling lib.rs symlink");
+    let out_dir = TempDir::new("lotaki-wsf-dangling-with-main-out");
+    let res = write_schema_file(
+        &dangling_with_main.path,
+        None,
+        &out_dir.path.join("schema.json"),
+    );
+    assert!(
+        matches!(res, Err(SchemaError::Io { .. })),
+        "dangling src/lib.rs must take precedence over src/main.rs: {res:?}"
+    );
+}
