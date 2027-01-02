@@ -3937,3 +3937,102 @@ fn extract_kills_parser_resolve_and_dangling_entry_mutants() {
         "dangling src/lib.rs must take precedence over src/main.rs: {res:?}"
     );
 }
+
+#[test]
+fn decode_rejects_wrong_single_key_json_on_plain_column() {
+    let base_bytes = encode_schema_file(&rich_schema()).expect("encode rich");
+    assert_rich_mut_err(
+        &base_bytes,
+        "non-key non-unique col type single wrong key with json",
+        |root| {
+            j_mutate_rich_table(root, |rich| {
+                let JVal::Arr(cols) = &mut rich
+                    .iter_mut()
+                    .find(|(k, _)| k == "columns")
+                    .expect("columns")
+                    .1
+                else {
+                    panic!("columns must be array");
+                };
+                let json_col = cols
+                    .iter_mut()
+                    .find_map(|entry| {
+                        let JVal::Obj(fields) = entry else {
+                            return None;
+                        };
+                        let is_json = fields.iter().any(|(k, v)| {
+                            k == "name" && matches!(v, JVal::Str(s) if s == "c_json")
+                        });
+                        is_json.then_some(fields)
+                    })
+                    .expect("c_json column");
+                j_set_field(
+                    json_col,
+                    "ty",
+                    JVal::Obj(vec![("foo".to_owned(), JVal::Str("json".to_owned()))]),
+                );
+            });
+        },
+    );
+}
+
+#[test]
+fn extract_kills_final_five_lexer_and_use_self_mutants() {
+    let raw_extra_hash = extract_schema_from_sources(
+        &[src(
+            "src/lib.rs",
+            "#[derive(Table)] pub struct T { #[key] pub id: Id<T> }\nfn f() { foo!(r#\"hi\"##); }\napp! { A { tables: [T] } }\n",
+        )],
+        None,
+    )
+    .expect("raw string followed by extra hash");
+    assert_eq!(raw_extra_hash.tables.len(), 1);
+
+    let escaped_quote_char = extract_schema_from_sources(
+        &[src(
+            "src/lib.rs",
+            "const C: char = '\\\"';\n#[derive(Table)] pub struct T { #[key] pub id: Id<T> }\napp! { A { tables: [T] } }\nfn g<'a>() {}\n",
+        )],
+        None,
+    )
+    .expect("escaped double-quote char literal without trailing quote");
+    assert_eq!(escaped_quote_char.tables.len(), 1);
+
+    let mod_semi_comment = extract_schema_from_sources(
+        &[
+            src(
+                "src/lib.rs",
+                "#[derive(Table)] pub struct T { #[key] pub id: Id<T> }\npub mod s;//comment\napp! { A { tables: [T] } }\n",
+            ),
+            src("src/s.rs", ""),
+        ],
+        None,
+    )
+    .expect("module semicolon immediately followed by line comment");
+    assert_eq!(mod_semi_comment.tables.len(), 1);
+
+    let line_comment_quote = extract_schema_from_sources(
+        &[src(
+            "src/lib.rs",
+            "// unclosed \"\n#[derive(Table)] pub struct T { #[key] pub id: Id<T> }\napp! { A { tables: [T] } }\n",
+        )],
+        None,
+    )
+    .expect("line comment containing unclosed quote");
+    assert_eq!(line_comment_quote.tables.len(), 1);
+
+    let use_self_nested = extract_schema_from_sources(
+        &[src(
+            "src/lib.rs",
+            "mod outer { pub mod ext { #[derive(Table)] pub struct ExtT { #[key] pub id: Id<ExtT> } } }\nmod ref_site { use crate::outer::ext::self; #[derive(Table)] pub struct RefT { #[key] pub id: Id<RefT>, #[link] pub e: Link<ext::ExtT> } }\napp! { A { tables: [outer::ext::ExtT, ref_site::RefT] } }\n",
+        )],
+        None,
+    )
+    .expect("nested use crate::outer::ext::self");
+    let ref_t = use_self_nested
+        .tables
+        .iter()
+        .find(|t| t.name == "ref_t")
+        .expect("ref_t");
+    assert_eq!(ref_t.links[0].target_table, "ext_t");
+}

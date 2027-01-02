@@ -891,3 +891,27 @@ fn rejects_also_can_role_never_fact_rules_and_shared_header_drift() {
         assert_drift(src, label);
     }
 }
+
+#[test]
+fn kills_final_four_access_mutants() {
+    assert_ok(
+        "table asset {\n  require a == 1\n  and opens with a.b == 1\n}\n",
+        "continuation line starting with and opens with extra condition",
+    );
+    assert_drift(
+        "table asset { limit 10 notdiff patient per person per day }",
+        "limit missing different keyword with full suffix",
+    );
+    assert_drift(
+        "table asset { limit 10 different 123 per person per day }",
+        "limit different non-word target with full suffix",
+    );
+    assert_drift(
+        "table asset { limit ten different patient per person per day }",
+        "limit non-int count with full suffix",
+    );
+    assert_ok(
+        "agent \"a\\\\\" {\n  model = \"x\"\n}\n",
+        "escaped backslash before closing quote in braced plugin header",
+    );
+}
