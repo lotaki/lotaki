@@ -218,34 +218,36 @@ fn parse_except(toks: &[Tok], pos: &mut usize) -> bool {
         return true;
     }
     *pos = pos.saturating_add(1);
-    let mut count = 0_usize;
+    let mut expect_item = true;
     while let Some(w) = toks.get(*pos).and_then(Tok::word) {
         if !is_kind(w) {
             return false;
         }
-        count = count.saturating_add(1);
+        expect_item = false;
         *pos = pos.saturating_add(1);
         if toks.get(*pos).is_some_and(|t| t.is_sym(',')) {
             *pos = pos.saturating_add(1);
+            expect_item = true;
         } else {
             break;
         }
     }
-    count > 0
+    !expect_item
 }
 
 fn parse_name_list(toks: &[Tok], pos: &mut usize) -> bool {
-    let mut count = 0_usize;
+    let mut expect_item = true;
     while matches!(toks.get(*pos), Some(Tok::Word(_))) {
-        count = count.saturating_add(1);
+        expect_item = false;
         *pos = pos.saturating_add(1);
         if toks.get(*pos).is_some_and(|t| t.is_sym(',')) {
             *pos = pos.saturating_add(1);
+            expect_item = true;
         } else {
             break;
         }
     }
-    count > 0
+    !expect_item
 }
 
 fn is_cont_kw(w: &str) -> bool {
@@ -278,7 +280,7 @@ fn is_line81_exception(toks: &[Tok]) -> bool {
 
 fn validate_belongs(toks: &[Tok]) -> bool {
     let mut pos = 2;
-    let mut count = 0_usize;
+    let mut expect_item = true;
     while matches!(toks.get(pos), Some(Tok::Word(_))) {
         pos = pos.saturating_add(1);
         if toks.get(pos).is_some_and(|t| t.is_word("as")) {
@@ -288,46 +290,49 @@ fn validate_belongs(toks: &[Tok]) -> bool {
             }
             pos = pos.saturating_add(1);
         }
-        count = count.saturating_add(1);
+        expect_item = false;
         if toks.get(pos).is_some_and(|t| t.is_sym(',')) {
             pos = pos.saturating_add(1);
+            expect_item = true;
         } else {
             break;
         }
     }
-    count > 0 && pos == toks.len()
+    !expect_item && pos == toks.len()
 }
 
 fn validate_share(toks: &[Tok]) -> bool {
     let mut pos = 1;
-    let mut ranks = 0_usize;
+    let mut expect_rank = true;
     while matches!(toks.get(pos), Some(Tok::Word(_))) {
-        ranks = ranks.saturating_add(1);
+        expect_rank = false;
         pos = pos.saturating_add(1);
         if toks.get(pos).is_some_and(|t| t.is_sym('>')) {
             pos = pos.saturating_add(1);
+            expect_rank = true;
         } else {
             break;
         }
     }
-    if ranks == 0 || !toks.get(pos).is_some_and(|t| t.is_word("with")) {
+    if expect_rank || !toks.get(pos).is_some_and(|t| t.is_word("with")) {
         return false;
     }
     pos = pos.saturating_add(1);
-    let mut holders = 0_usize;
+    let mut expect_holder = true;
     while let Some(w) = toks.get(pos).and_then(Tok::word) {
         if !is_holder(w) {
             return false;
         }
-        holders = holders.saturating_add(1);
+        expect_holder = false;
         pos = pos.saturating_add(1);
         if toks.get(pos).is_some_and(|t| t.is_sym(',')) {
             pos = pos.saturating_add(1);
+            expect_holder = true;
         } else {
             break;
         }
     }
-    holders > 0 && pos == toks.len()
+    !expect_holder && pos == toks.len()
 }
 
 fn validate_allow(toks: &[Tok]) -> bool {
@@ -364,8 +369,27 @@ fn validate_allow(toks: &[Tok]) -> bool {
     pos < toks.len()
 }
 
+fn has_bare_assign(toks: &[Tok]) -> bool {
+    for (idx, tok) in toks.iter().enumerate() {
+        if !tok.is_sym('=') {
+            continue;
+        }
+        let prev_op = idx
+            .checked_sub(1)
+            .and_then(|p| toks.get(p))
+            .is_some_and(|t| t.is_sym('=') || t.is_sym('!') || t.is_sym('<') || t.is_sym('>'));
+        let next_eq = toks
+            .get(idx.saturating_add(1))
+            .is_some_and(|t| t.is_sym('='));
+        if !prev_op && !next_eq {
+            return true;
+        }
+    }
+    false
+}
+
 fn validate_require(toks: &[Tok]) -> bool {
-    if toks.len() < 2 {
+    if toks.len() < 2 || has_bare_assign(toks) {
         return false;
     }
     if toks.get(1).is_some_and(|t| t.is_word("set")) {
@@ -413,6 +437,10 @@ fn validate_require(toks: &[Tok]) -> bool {
             return true;
         }
         return has_approved && parse_except(toks, &mut pos) && pos == toks.len();
+    }
+    if toks.get(1).is_some_and(|t| t.is_word("check")) && toks.get(2).is_some_and(|t| t.is_sym('('))
+    {
+        return false;
     }
     !toks.get(1).is_some_and(|t| t.is_word("except"))
 }
@@ -814,16 +842,17 @@ fn validate_never(head_toks: &[Tok]) -> bool {
         first_ok && comma_ok && second_ok && pos == head_toks.len()
     } else if head_toks.get(1).is_some_and(|t| t.is_word("lent")) {
         let mut pos = 2;
-        let mut count = 0_usize;
+        let mut expect_perm = true;
         while parse_perm(head_toks, &mut pos) {
-            count = count.saturating_add(1);
+            expect_perm = false;
             if head_toks.get(pos).is_some_and(|t| t.is_sym(',')) {
                 pos = pos.saturating_add(1);
+                expect_perm = true;
             } else {
                 break;
             }
         }
-        count > 0 && pos == head_toks.len()
+        !expect_perm && pos == head_toks.len()
     } else {
         false
     }
@@ -838,17 +867,18 @@ fn check_simple_top_level(
     match first {
         "levels" => {
             let mut pos = 1;
-            let mut count = 0_usize;
+            let mut expect_level = true;
             while matches!(head_toks.get(pos), Some(Tok::Word(_))) {
-                count = count.saturating_add(1);
+                expect_level = false;
                 pos = pos.saturating_add(1);
                 if head_toks.get(pos).is_some_and(|t| t.is_sym('<')) {
                     pos = pos.saturating_add(1);
+                    expect_level = true;
                 } else {
                     break;
                 }
             }
-            if count == 0 || pos != head_toks.len() {
+            if expect_level || pos != head_toks.len() {
                 Err(drift(row, col, "malformed levels declaration"))
             } else {
                 Ok(())
@@ -950,6 +980,13 @@ fn check_top_level_stmt(ln: &Line, lines: &[Line], idx: &mut usize) -> Result<()
                 let _ = collect_brace_body(lines, idx, rest, ln.row, ln.col)?;
                 Ok(())
             } else if ln.text.ends_with(':') {
+                if ln.has_tab_indent {
+                    return Err(drift(
+                        ln.row,
+                        ln.col,
+                        "tabs are not allowed in plugin indentation",
+                    ));
+                }
                 validate_indented_plugin(lines, idx, ln)
             } else {
                 Err(drift(ln.row, ln.col, "unexpected top-level statement"))

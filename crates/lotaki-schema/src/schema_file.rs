@@ -334,40 +334,35 @@ fn decode_col_type(value: &JsonValue) -> Result<AppColumnType, SchemaError> {
     let JsonValue::Object(entries) = value else {
         return Err(invalid_schema("expected column type object"));
     };
-    let kind = entries
-        .iter()
-        .find(|(k, _)| k == "kind")
-        .ok_or_else(|| invalid_schema("missing column type kind"))?;
-    match expect_str(&kind.1)?.as_str() {
-        "scalar" => {
-            let [_, scalar_v] = expect_obj(value, ["kind", "scalar"])?;
-            Ok(AppColumnType::Core(ColumnType::Scalar(decode_scalar(
-                scalar_v,
-            )?)))
+    match entries.as_slice() {
+        [(k1, kind_v)] if k1 == "kind" => {
+            if expect_str(kind_v)? == "json" {
+                Ok(AppColumnType::Core(ColumnType::Json))
+            } else {
+                Err(invalid_schema("invalid column type kind"))
+            }
         }
-        "array" => {
-            let [_, scalar_v] = expect_obj(value, ["kind", "scalar"])?;
-            Ok(AppColumnType::Core(ColumnType::Array(decode_scalar(
-                scalar_v,
-            )?)))
+        [(k1, kind_v), (k2, scalar_v)] if k1 == "kind" && k2 == "scalar" => {
+            match expect_str(kind_v)?.as_str() {
+                "scalar" => Ok(AppColumnType::Core(ColumnType::Scalar(decode_scalar(
+                    scalar_v,
+                )?))),
+                "array" => Ok(AppColumnType::Core(ColumnType::Array(decode_scalar(
+                    scalar_v,
+                )?))),
+                _ => Err(invalid_schema("invalid column type kind")),
+            }
         }
-        "json" => {
-            let [_] = expect_obj(value, ["kind"])?;
-            Ok(AppColumnType::Core(ColumnType::Json))
+        [(k1, kind_v), (k2, name_v)] if k1 == "kind" && k2 == "name" => {
+            let name = expect_str(name_v)?;
+            match expect_str(kind_v)?.as_str() {
+                "choice" => Ok(AppColumnType::Choice(name)),
+                "id" => Ok(AppColumnType::Id(name)),
+                "link" => Ok(AppColumnType::Link(name)),
+                _ => Err(invalid_schema("invalid column type kind")),
+            }
         }
-        "choice" => {
-            let [_, name_v] = expect_obj(value, ["kind", "name"])?;
-            Ok(AppColumnType::Choice(expect_str(name_v)?))
-        }
-        "id" => {
-            let [_, name_v] = expect_obj(value, ["kind", "name"])?;
-            Ok(AppColumnType::Id(expect_str(name_v)?))
-        }
-        "link" => {
-            let [_, name_v] = expect_obj(value, ["kind", "name"])?;
-            Ok(AppColumnType::Link(expect_str(name_v)?))
-        }
-        _ => Err(invalid_schema("invalid column type kind")),
+        _ => Err(invalid_schema("invalid column type object")),
     }
 }
 

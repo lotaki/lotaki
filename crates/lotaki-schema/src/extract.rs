@@ -1540,8 +1540,11 @@ fn check_access_file_no_escape(
 ) -> Result<(), SchemaError> {
     let norm = normalize_path_str(rel)?;
     let full = crate_root.join(&norm);
-    if fs::symlink_metadata(&full).is_ok() {
-        let _ = check_inside_root(&full, canon_root)?;
+    for ancestor in full.ancestors() {
+        if fs::symlink_metadata(ancestor).is_ok() {
+            let _ = check_inside_root(ancestor, canon_root)?;
+            break;
+        }
     }
     Ok(())
 }
