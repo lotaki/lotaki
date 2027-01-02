@@ -40,14 +40,13 @@ export function ShiftSection() {
       <div className="in plan">
         <div>
           <h2>
-            AI changed how software works.{' '}
-            <span>Databases built for predictable human traffic break under autonomous agents.</span>
+            Databases built for human traffic.{' '}
+            <span>Autonomous agents break every assumption they rely on.</span>
           </h2>
           <p>
             Traditional databases assume fixed routes, human-paced clicks, and separate stores for
-            search, vectors, and audit logs. Autonomous agents break every one of those assumptions:
-            they query unpredictably, write at machine speed, and turn one bad prompt into a
-            thousand broken rows overnight.
+            search, vectors, and audit logs. Autonomous agents chain ad-hoc queries at machine speed,
+            and one bad prompt can leave a thousand broken rows overnight.
           </p>
           <Relief className="plr" picture={picture} />
         </div>
@@ -74,8 +73,8 @@ export function ShiftSection() {
             </div>
             <p className="nt" role="status">
               {lotaki
-                ? 'Rows, search, vectors, branches, and permissions share one write-ahead log, so agents scale safely without drifting state.'
-                : 'When search, vectors, permissions, and backups live in separate systems, scaling autonomous agents multiplies drift and blast radius.'}
+                ? 'One write-ahead log owns rows, branches, and commit-path permissions, while background search and vector indexes merge recent writes at read time.'
+                : 'Bolting search, vectors, permissions, and backups onto a primary database multiplies sync lag and blast radius under autonomous agents.'}
             </p>
           </div>
           <p className="aft">
