@@ -196,13 +196,12 @@ fn system_clock_and_duration_to_us_boundaries() {
     assert!(pre_1970.is_err());
     assert_eq!(duration_to_us(pre_1970), -1234);
 
-    if let Some(far_past) =
-        UNIX_EPOCH.checked_sub(Duration::from_micros(i64::MAX.cast_unsigned() + 10))
-    {
-        let err = far_past.duration_since(UNIX_EPOCH);
-        assert!(err.is_err());
-        assert_eq!(duration_to_us(err), -i64::MAX);
-    }
+    let far_past = UNIX_EPOCH
+        .checked_sub(Duration::from_micros(i64::MAX.cast_unsigned() + 10))
+        .expect("platform supports pre-1970 far_past SystemTime");
+    let err = far_past.duration_since(UNIX_EPOCH);
+    assert!(err.is_err());
+    assert_eq!(duration_to_us(err), -i64::MAX);
 }
 
 // covers: The clock jumps backwards
@@ -321,6 +320,22 @@ fn validate_position_accepts_valid_timelines_across_restarts() {
     );
     assert_eq!(
         validate_position(pos(1, 10, 0), &closed_final, Lsn(5)),
+        Ok(())
+    );
+
+    // Single-LSN closed timelines (first == last) are valid.
+    let single_closed = [entry(1, 10, Some(10), 1)];
+    assert_eq!(
+        validate_position(pos(1, 10, 0), &single_closed, Lsn(10)),
+        Ok(())
+    );
+    let single_then_open = [entry(1, 10, Some(10), 1), entry(2, 11, None, 1)];
+    assert_eq!(
+        validate_position(pos(1, 10, 0), &single_then_open, Lsn(11)),
+        Ok(())
+    );
+    assert_eq!(
+        validate_position(pos(2, 11, 0), &single_then_open, Lsn(11)),
         Ok(())
     );
 
@@ -519,6 +534,36 @@ fn validate_position_rejects_bad_timeline_bounds() {
             Lsn(20),
         ),
         ("current zero on open final", pos(2, 21, 0), &normal, Lsn(0)),
+        (
+            "current zero with closed pos and open final",
+            pos(1, 15, 0),
+            &normal,
+            Lsn(0),
+        ),
+        (
+            "current at limit with open pos and open final",
+            pos(2, 21, 0),
+            &normal,
+            Lsn(Lsn::LIMIT),
+        ),
+        (
+            "current max with open pos and open final",
+            pos(2, 21, 0),
+            &normal,
+            Lsn(u64::MAX),
+        ),
+        (
+            "current at limit with closed pos and open final",
+            pos(1, 15, 0),
+            &normal,
+            Lsn(Lsn::LIMIT),
+        ),
+        (
+            "current max with closed pos and open final",
+            pos(1, 15, 0),
+            &normal,
+            Lsn(u64::MAX),
+        ),
     ];
     for &(label, p, tls, cur) in cases {
         assert_eq!(

@@ -1912,6 +1912,79 @@ fn canonical_insert_parts_and_sealed_check() {
 }
 
 #[test]
+fn canonical_insert_part_127_and_kept_at_above_tx_lsn() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+
+    // Part 127 is the highest non-opaque row part and must decode as a row part.
+    assert_eq!(
+        encode_insert(
+            no_origin(),
+            &place(20, 1024, rk.clone(), 127),
+            now_plain(7),
+            &[0xFF, 0xFF],
+            &[],
+            Lsn(7),
+        ),
+        Err(StoreError::BadRecords)
+    );
+    let mut bad_p127 = raw_place(&[0], 20, 1024, &rk, 127);
+    bad_p127.extend_from_slice(&raw_now(1, None, None));
+    put_bytes(&[0xFF, 0xFF], &mut bad_p127);
+    bad_p127.push(0);
+    let bad_tx_p127 = raw_tx(&[20], &[raw_record(2, &bad_p127)]);
+    assert_eq!(reader.first(Lsn(7), &bad_tx_p127), None);
+    assert_damaged(
+        &reader.repeat(Lsn(7), &bad_tx_p127, &mut MockTables::default()),
+        "insert part 127 invalid row part",
+    );
+
+    let valid_p127 = partn(127, vec![plain_col(2, b"x")]);
+    let ins_p127 = encode_insert(
+        no_origin(),
+        &place(20, 1024, rk.clone(), 127),
+        now_plain(7),
+        &valid_p127,
+        &[],
+        Lsn(7),
+    )
+    .unwrap();
+    let tx_p127 = build_tx(vec![20], &[ins_p127]);
+    assert_eq!(
+        reader.first(Lsn(7), &tx_p127),
+        Some((tx_p127.len(), vec![20]))
+    );
+    reader
+        .repeat(Lsn(7), &tx_p127, &mut MockTables::default())
+        .unwrap();
+
+    // Kept entry with kind < 64, at > tx_lsn, carried <= tx_lsn, and now.note == Some(tx_lsn)
+    // must be rejected by put_kept so take_kept cannot silently treat at as tx_lsn.
+    let valid_part = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"todo")]);
+    assert_eq!(
+        encode_insert(
+            no_origin(),
+            &place(20, 1024, rk, 0),
+            NowSpec {
+                kind: 1,
+                lsn: Lsn(7),
+                note: Some(Lsn(7)),
+            },
+            &valid_part,
+            &[KeptEntry {
+                at: Lsn(8),
+                kind: 1,
+                carried: Lsn(7),
+                note: None,
+                contents: valid_part.clone(),
+            }],
+            Lsn(7),
+        ),
+        Err(StoreError::BadRecords)
+    );
+}
+
+#[test]
 fn canonical_update_round_trip_and_delta() {
     let reader = FormatReader::new();
     let rk = text_rk("c-9");
