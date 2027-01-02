@@ -258,9 +258,6 @@ fn is_cont_kw(w: &str) -> bool {
 }
 
 fn is_line81_exception(toks: &[Tok]) -> bool {
-    if toks.first().and_then(Tok::word).is_none() {
-        return false;
-    }
     match toks.get(1).and_then(Tok::word) {
         Some("level") => toks.len() == 3 && toks.get(2).and_then(Tok::word).is_some(),
         Some("label") => {
@@ -712,11 +709,11 @@ fn validate_table_block(
             toks.first().and_then(Tok::word).is_some_and(is_cont_kw) && !is_line81_exception(&toks);
         let prev_comma = rules.last().is_some_and(|(_, _, prev)| prev.ends_with(','));
         let delta = bracket_delta(&seg);
-        if !rules.is_empty() && (open_brackets > 0 || prev_comma || starts_cont) {
-            if let Some((_, _, prev)) = rules.last_mut() {
-                prev.push(' ');
-                prev.push_str(&seg);
-            }
+        if (open_brackets > 0 || prev_comma || starts_cont)
+            && let Some((_, _, prev)) = rules.last_mut()
+        {
+            prev.push(' ');
+            prev.push_str(&seg);
         } else {
             rules.push((lno, cno, seg));
         }

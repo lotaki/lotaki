@@ -491,6 +491,10 @@ impl AppSchema {
 
     /// Projects this `AppSchema` into a validated `lotaki_core::home::Schema` using `assign_ids`.
     pub fn to_core_schema(&self, assign_ids: &mut impl IdAssigner) -> Result<Schema, SchemaError> {
+        self.to_core_schema_dyn(assign_ids)
+    }
+
+    fn to_core_schema_dyn(&self, assign_ids: &mut dyn IdAssigner) -> Result<Schema, SchemaError> {
         self.validate()?;
         let mut sorted_tables: Vec<&AppTable> = self.tables.iter().collect();
         sorted_tables.sort_by(|a, b| a.name.cmp(&b.name));

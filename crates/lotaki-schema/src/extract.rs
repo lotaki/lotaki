@@ -490,7 +490,7 @@ struct AppItem {
     access: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct ModuleEnv {
     imports: BTreeMap<String, Vec<String>>,
 }
@@ -510,28 +510,19 @@ fn normalize_path_str(raw: &str) -> Result<String, SchemaError> {
     let mut parts = Vec::new();
     for comp in Path::new(raw).components() {
         if let Component::Normal(s) = comp {
-            let text = s
-                .to_str()
-                .ok_or_else(|| invalid_schema("non-UTF-8 source path"))?;
-            parts.push(text);
+            parts.push(s.to_string_lossy());
         }
     }
     Ok(parts.join("/"))
 }
 
 fn dir_of(path: &str) -> String {
-    match path.rsplit_once('/') {
-        Some((dir, _)) => dir.to_owned(),
-        None => String::new(),
-    }
+    path.rsplit_once('/')
+        .map_or(String::new(), |(dir, _)| dir.to_owned())
 }
 
 fn join_rel(base: &str, name: &str) -> String {
-    if base.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{base}/{name}")
-    }
+    format!("{base}/{name}")
 }
 
 fn resolve_child_base(file_path: &str, is_root: bool) -> String {
@@ -606,11 +597,12 @@ fn has_derive(attrs: &[Attr], want: &str) -> bool {
     false
 }
 
-fn resolve_use_prefix(mod_path: &[String], segs: &[String]) -> Result<Vec<String>, SchemaError> {
-    let Some(first) = segs.first() else {
-        return Err(invalid_schema("empty use path"));
-    };
-    let mut base = match first.as_str() {
+fn resolve_use_prefix(
+    mod_path: &[String],
+    first: &str,
+    rest: &[String],
+) -> Result<Vec<String>, SchemaError> {
+    let mut base = match first {
         "crate" => Vec::new(),
         "self" => mod_path.to_vec(),
         "super" => {
@@ -622,9 +614,14 @@ fn resolve_use_prefix(mod_path: &[String], segs: &[String]) -> Result<Vec<String
                 .unwrap_or(&[])
                 .to_vec()
         }
-        _ => return Ok(segs.to_vec()),
+        _ => {
+            let mut out = Vec::with_capacity(rest.len().saturating_add(1));
+            out.push(first.to_owned());
+            out.extend(rest.iter().cloned());
+            return Ok(out);
+        }
     };
-    for seg in segs.iter().skip(1) {
+    for seg in rest {
         if seg == "super" {
             let _ = base.pop();
         } else if seg != "self" {
@@ -654,35 +651,44 @@ fn parse_use_tree(
         return Ok(());
     }
     let first = cur.expect_ident()?;
-    let mut path = prefix.to_vec();
-    path.push(first);
+    let (head, mut rest) = if let Some((h, t)) = prefix.split_first() {
+        let mut r = t.to_vec();
+        r.push(first);
+        (h.as_str(), r)
+    } else {
+        (first.as_str(), Vec::new())
+    };
     while cur.peek().is_some_and(|t| t.is_punct(':'))
         && cur.peek_at(1).is_some_and(|t| t.is_punct(':'))
     {
         let _ = cur.next();
         let _ = cur.next();
         if cur.peek().is_some_and(|t| t.is_punct('{')) {
-            return parse_use_tree(cur, mod_path, &path, imports);
+            let mut next_prefix = Vec::with_capacity(rest.len().saturating_add(1));
+            next_prefix.push(head.to_owned());
+            next_prefix.extend(rest);
+            return parse_use_tree(cur, mod_path, &next_prefix, imports);
         }
         if cur.peek().is_some_and(|t| t.is_punct('*')) {
             let _ = cur.next();
             return Ok(());
         }
-        path.push(cur.expect_ident()?);
+        rest.push(cur.expect_ident()?);
     }
+    let last = rest.last().map_or(head, String::as_str);
     let alias = if cur.peek().is_some_and(|t| t.is_kw("as")) {
         let _ = cur.next();
         cur.expect_ident()?
-    } else if path.last().map(String::as_str) == Some("self") {
-        let resolved = resolve_use_prefix(mod_path, &path)?;
-        if let Some(last) = resolved.last() {
-            imports.insert(last.clone(), resolved);
+    } else if last == "self" {
+        let resolved = resolve_use_prefix(mod_path, head, &rest)?;
+        if let Some(last_seg) = resolved.last() {
+            imports.insert(last_seg.clone(), resolved);
         }
         return Ok(());
     } else {
-        path.last().cloned().unwrap_or_default()
+        last.to_owned()
     };
-    let resolved = resolve_use_prefix(mod_path, &path)?;
+    let resolved = resolve_use_prefix(mod_path, head, &rest)?;
     imports.insert(alias, resolved);
     Ok(())
 }
@@ -885,26 +891,23 @@ fn load_module_tokens(
     files: &BTreeMap<String, String>,
 ) -> Result<(String, Vec<Tok>), SchemaError> {
     let base = resolve_child_base(cur_file, is_root);
-    let chosen = if let Some(rel) = path_override {
+    let (chosen, src) = if let Some(rel) = path_override {
         let norm_rel = normalize_path_str(rel)?;
         let candidate = normalize_path_str(&join_rel(&base, &norm_rel))?;
-        if !files.contains_key(&candidate) {
-            return Err(invalid_schema("module file not found"));
-        }
-        candidate
+        let src = files
+            .get(&candidate)
+            .ok_or_else(|| invalid_schema("module file not found"))?;
+        (candidate, src)
     } else {
         let p_file = join_rel(&base, &format!("{mod_name}.rs"));
         let p_mod = join_rel(&base, &format!("{mod_name}/mod.rs"));
-        match (files.contains_key(&p_file), files.contains_key(&p_mod)) {
-            (true, true) => return Err(invalid_schema("ambiguous module file")),
-            (false, false) => return Err(invalid_schema("missing module file")),
-            (true, false) => p_file,
-            (false, true) => p_mod,
+        match (files.get(&p_file), files.get(&p_mod)) {
+            (Some(_), Some(_)) => return Err(invalid_schema("ambiguous module file")),
+            (None, None) => return Err(invalid_schema("missing module file")),
+            (Some(src), None) => (p_file, src),
+            (None, Some(src)) => (p_mod, src),
         }
     };
-    let src = files
-        .get(&chosen)
-        .ok_or_else(|| invalid_schema("missing module file"))?;
     let toks = Lexer::new(&chosen, src).lex_all()?;
     Ok((chosen, toks))
 }
@@ -917,13 +920,6 @@ fn parse_module(
     files: &BTreeMap<String, String>,
     out: &mut Extracted,
 ) -> Result<(), SchemaError> {
-    let env = out
-        .modules
-        .entry(mod_path.to_vec())
-        .or_insert_with(|| ModuleEnv {
-            imports: BTreeMap::new(),
-        });
-    let _ = env;
     let mut cur = TokStream::new(file, tokens);
     while cur.peek().is_some() {
         let (attrs, path_override) = parse_attrs(&mut cur)?;
@@ -952,9 +948,11 @@ fn parse_module(
             let mut imports = BTreeMap::new();
             parse_use_tree(&mut cur, mod_path, &[], &mut imports)?;
             cur.expect_punct(';')?;
-            if let Some(m) = out.modules.get_mut(mod_path) {
-                m.imports.extend(imports);
-            }
+            out.modules
+                .entry(mod_path.to_vec())
+                .or_default()
+                .imports
+                .extend(imports);
         } else if tok.is_kw("struct") {
             let _ = cur.next();
             if has_derive(&attrs, "Table") {
@@ -990,46 +988,55 @@ fn resolve_symbol(
     extracted: &Extracted,
     from_mod: &[String],
     path: &[String],
-    is_target: impl Fn(&[String]) -> bool,
-) -> Option<Vec<String>> {
-    let first = path.first()?;
+    is_target: &mut dyn FnMut(&[String]) -> bool,
+) {
+    let Some((first, rest)) = path.split_first() else {
+        return;
+    };
     if matches!(first.as_str(), "crate" | "self" | "super") {
-        let abs = resolve_use_prefix(from_mod, path).ok()?;
-        return follow_reexports(extracted, abs, &is_target);
+        if let Ok(abs) = resolve_use_prefix(from_mod, first, rest) {
+            follow_reexports(extracted, abs, is_target);
+        }
+        return;
     }
     let mut local = from_mod.to_vec();
     local.extend(path.iter().cloned());
-    if is_target(&local) {
-        return Some(local);
+    if is_target(&local) || is_target(path) {
+        return;
     }
-    if is_target(path) {
-        return Some(path.to_vec());
+    if let Some(env) = extracted.modules.get(from_mod)
+        && let Some(imported) = env.imports.get(first)
+    {
+        let mut combined = imported.clone();
+        combined.extend(path.iter().skip(1).cloned());
+        follow_reexports(extracted, combined, is_target);
     }
-    let env = extracted.modules.get(from_mod)?;
-    let imported = env.imports.get(first)?;
-    let mut combined = imported.clone();
-    combined.extend(path.iter().skip(1).cloned());
-    follow_reexports(extracted, combined, &is_target)
 }
 
 fn follow_reexports(
     extracted: &Extracted,
     mut path: Vec<String>,
-    is_target: &impl Fn(&[String]) -> bool,
-) -> Option<Vec<String>> {
+    is_target: &mut dyn FnMut(&[String]) -> bool,
+) {
     let mut seen = BTreeSet::new();
-    loop {
-        if is_target(&path) {
-            return Some(path);
-        }
+    while !is_target(&path) {
         if !seen.insert(path.clone()) || path.len() < 2 {
-            return None;
+            return;
         }
         let split = path.len().saturating_sub(1);
-        let parent = path.get(..split)?;
-        let leaf = path.get(split)?;
-        let env = extracted.modules.get(parent)?;
-        path.clone_from(env.imports.get(leaf)?);
+        let Some(parent) = path.get(..split) else {
+            return;
+        };
+        let Some(leaf) = path.get(split) else {
+            return;
+        };
+        let Some(env) = extracted.modules.get(parent) else {
+            return;
+        };
+        let Some(next) = env.imports.get(leaf) else {
+            return;
+        };
+        path.clone_from(next);
     }
 }
 
@@ -1276,14 +1283,12 @@ fn resolve_inner_type(
     if (last_seg(ty) == "Id" || last_seg(ty) == "Link")
         && let [TypeArg::Type(target)] = ty.args.as_slice()
     {
-        let key = resolve_symbol(extracted, mod_path, &target.path, |p| {
-            extracted.tables.contains_key(p)
-        })
-        .ok_or_else(|| invalid_schema("unknown Id/Link target table"))?;
-        let tbl = extracted
-            .tables
-            .get(&key)
-            .ok_or_else(|| invalid_schema("unknown Id/Link target table"))?;
+        let mut tbl = None;
+        resolve_symbol(extracted, mod_path, &target.path, &mut |p| {
+            tbl = extracted.tables.get(p);
+            tbl.is_some()
+        });
+        let tbl = tbl.ok_or_else(|| invalid_schema("unknown Id/Link target table"))?;
         let name = snake_case(&tbl.name);
         return Ok(if last_seg(ty) == "Id" {
             AppColumnType::Id(name)
@@ -1291,30 +1296,32 @@ fn resolve_inner_type(
             AppColumnType::Link(name)
         });
     }
-    if ty.args.is_empty()
-        && let Some(key) = resolve_symbol(extracted, mod_path, &ty.path, |p| {
-            extracted.choices.contains_key(p)
-        })
-        && let Some(ch) = extracted.choices.get(&key)
-    {
-        if ch.variants.is_empty() {
-            return Err(invalid_schema_at(
-                Some(&ch.file),
-                None,
-                None,
-                "Choice enum has no variants",
-            ));
+    if ty.args.is_empty() {
+        let mut ch = None;
+        resolve_symbol(extracted, mod_path, &ty.path, &mut |p| {
+            ch = extracted.choices.get(p);
+            ch.is_some()
+        });
+        if let Some(ch) = ch {
+            if ch.variants.is_empty() {
+                return Err(invalid_schema_at(
+                    Some(&ch.file),
+                    None,
+                    None,
+                    "Choice enum has no variants",
+                ));
+            }
+            let c_name = snake_case(&ch.name);
+            let variants: Vec<String> = ch.variants.iter().map(|v| snake_case(v)).collect();
+            used_choices.insert(
+                c_name.clone(),
+                ChoiceDef {
+                    name: c_name.clone(),
+                    variants,
+                },
+            );
+            return Ok(AppColumnType::Choice(c_name));
         }
-        let c_name = snake_case(&ch.name);
-        let variants: Vec<String> = ch.variants.iter().map(|v| snake_case(v)).collect();
-        used_choices.insert(
-            c_name.clone(),
-            ChoiceDef {
-                name: c_name.clone(),
-                variants,
-            },
-        );
-        return Ok(AppColumnType::Choice(c_name));
     }
     Err(invalid_schema("unsupported field type"))
 }
@@ -1437,17 +1444,17 @@ pub fn extract_schema_from_sources(
     let mut used_choices = BTreeMap::new();
     let mut tables = Vec::with_capacity(app.tables.len());
     for raw_ref in &app.tables {
-        let key = resolve_symbol(&extracted, &app.mod_path, raw_ref, |p| {
-            extracted.tables.contains_key(p)
-        })
-        .ok_or_else(|| invalid_schema("app! references unknown table"))?;
+        let mut found = None;
+        resolve_symbol(&extracted, &app.mod_path, raw_ref, &mut |p| {
+            found = extracted.tables.get_key_value(p);
+            found.is_some()
+        });
+        let Some((key, item)) = found else {
+            return Err(invalid_schema("app! references unknown table"));
+        };
         if !seen_keys.insert(key.clone()) {
             return Err(invalid_schema("duplicate table entry in app!"));
         }
-        let item = extracted
-            .tables
-            .get(&key)
-            .ok_or_else(|| invalid_schema("app! references unknown table"))?;
         tables.push(build_table(item, &extracted, &mut used_choices)?);
     }
 
