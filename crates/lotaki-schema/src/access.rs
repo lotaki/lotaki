@@ -814,9 +814,7 @@ fn split_open_brace(text: &str) -> Option<(&str, &str)> {
         if ch == '"' {
             in_str = true;
         } else if ch == '{' {
-            let head = text.get(..idx)?;
-            let rest = text.get(idx.saturating_add(1)..)?;
-            return Some((head, rest));
+            return text.get(..idx).zip(text.get(idx.saturating_add(1)..));
         }
     }
     None
