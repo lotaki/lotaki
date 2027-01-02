@@ -41,7 +41,7 @@ pub fn validate_position(
             if !valid_lsn(end) || end < entry.first {
                 return Err(CoreError::PositionInvalid);
             }
-        } else if idx != last_idx {
+        } else if idx != last_idx || !valid_lsn(current_lsn) {
             return Err(CoreError::PositionInvalid);
         }
         if prev_last.is_some_and(|p| p >= entry.first) {
