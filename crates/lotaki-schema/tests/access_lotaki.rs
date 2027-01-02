@@ -475,3 +475,210 @@ fn rejects_schema_drift_and_bad_rules_inside_table_and_shared_table() {
         }
     }
 }
+
+#[test]
+fn rejects_trailing_tokens_after_closing_brace_and_allows_comment() {
+    let trailing = [
+        (
+            "table asset { allow read when member } email: string",
+            "table trailing column",
+        ),
+        (
+            "table asset { allow read when member } choice s { a }",
+            "table trailing choice",
+        ),
+        (
+            "role r { asset.read } email: string",
+            "role trailing column",
+        ),
+        (
+            "total t from e by d counting p { c = count() } choice s { a }",
+            "total trailing choice",
+        ),
+        ("agent a { x = 1 } choice s { a }", "plugin trailing choice"),
+        ("agent a { x = 1 } garbage", "plugin trailing garbage"),
+    ];
+    for (src, label) in trailing {
+        assert_drift(src, label);
+    }
+
+    assert_ok(
+        "table asset { allow read when member } // ok",
+        "trailing comment after closing brace",
+    );
+}
+
+#[test]
+fn accepts_lambda_arrow_in_require_condition() {
+    let src = "table asset {\n  allow read when true\n  require not some(data.flags, x => x == \"blocked\")\n}\n";
+    assert_ok(src, "DTL lambda arrow => in require");
+}
+
+#[test]
+fn rejects_bare_assign_and_stray_colon_in_rule_conditions() {
+    let cases = [
+        (
+            "table asset {\n  allow read when history = 90 days\n}\n",
+            "allow bare assign",
+        ),
+        (
+            "table asset {\n  allow read when total: decimal(2) = \"x\"\n}\n",
+            "allow colon and bare assign",
+        ),
+        (
+            "table asset {\n  show x as hidden when a = 1\n}\n",
+            "show bare assign",
+        ),
+        (
+            "table asset {\n  allow read when email: string\n}\n",
+            "allow stray colon",
+        ),
+        (
+            "table asset {\n  allow read when (\n    email: string\n  )\n}\n",
+            "allow parenthesized stray colon",
+        ),
+        (
+            "table asset {\n  allow read when member\n  and email: string\n}\n",
+            "allow continued stray colon",
+        ),
+        (
+            "table asset {\n  require email: string\n}\n",
+            "require stray colon",
+        ),
+    ];
+    for (src, label) in cases {
+        assert_drift(src, label);
+    }
+
+    assert_ok(
+        "table asset {\n  allow read when msg == \"a: b\"\n}\n",
+        "colon inside quoted string",
+    );
+}
+
+#[test]
+fn rejects_multiline_paren_semi_negative_brackets_and_comma_across_semi() {
+    let cases = [
+        (
+            "table asset {\n  allow read when (\n    a == 1; b == 2\n  )\n}\n",
+            "multi-line paren semicolon",
+        ),
+        (
+            "table asset {\n  allow read when (\n    a == 1; email: string\n  )\n}\n",
+            "multi-line paren semicolon with colon drift",
+        ),
+        (
+            "table asset {\n  allow read when a == 1)\n  allow insert when (\n}\n",
+            "negative open brackets across rules",
+        ),
+        (
+            "table asset {\n  allow read, ; insert when member\n}\n",
+            "comma continuation across semicolon",
+        ),
+    ];
+    for (src, label) in cases {
+        assert_drift(src, label);
+    }
+}
+
+#[test]
+fn validates_require_set_value_grammar() {
+    let valid = [
+        (
+            "table asset {\n  require set delta -5 when a > 1\n}\n",
+            "negative integer value",
+        ),
+        (
+            "table asset {\n  require set price 19.99 when member\n}\n",
+            "decimal value",
+        ),
+        (
+            "table asset {\n  require set status Status.paid when member\n}\n",
+            "dotted path value",
+        ),
+    ];
+    for (src, label) in valid {
+        assert_ok(src, label);
+    }
+
+    assert_drift(
+        "table asset {\n  require set status : when x == 1\n}\n",
+        "invalid colon value in require set",
+    );
+}
+
+#[test]
+fn allows_open_brace_inside_quoted_plugin_header_name() {
+    assert_ok(
+        "agent \"a{b}\":\n  model = \"x\"\n",
+        "quoted brace in plugin header",
+    );
+}
+
+#[test]
+fn enforces_selected_access_strictness_rules() {
+    let cases = [
+        (
+            "table asset {\n  require x == 1 except admins\n}\n",
+            "plain require invalid except kind",
+        ),
+        (
+            "table asset {\n  level from\n}\n",
+            "level from missing column",
+        ),
+        (
+            "table asset {\n  label from\n}\n",
+            "label from missing column",
+        ),
+        (
+            "table asset {\n  allow read, read when member\n}\n",
+            "duplicate allow action",
+        ),
+        (
+            "agent triage:\n\t\n  model = \"x\"\n",
+            "tab-only blank line in indented plugin block",
+        ),
+    ];
+    for (src, label) in cases {
+        assert_drift(src, label);
+    }
+}
+
+#[test]
+fn guards_comment_stripping_duration_units_and_line81_level_boundaries() {
+    // Escaped quote before // inside string, plus quote inside trailing // comment.
+    assert_ok(
+        "table asset { allow read when msg == \"a\\\"//b\" // \"ignored\n}\n",
+        "comment stripping with escaped quote and trailing quote in comment",
+    );
+    // Single slash in condition must not truncate line before closing paren.
+    assert_ok(
+        "table asset {\n  allow read when (a / 2) == 1\n}\n",
+        "single slash inside condition",
+    );
+
+    // Invalid duration units must be rejected by is_dur_unit.
+    assert_drift(
+        "table asset {\n  limit one side of competitor_group for 10 weeks\n}\n",
+        "limit invalid duration unit weeks",
+    );
+    assert_drift(
+        "table asset {\n  require set status \"p\" approved by 1 with \"a.b\" within 5 weeks when x == 1\n}\n",
+        "require set invalid duration unit weeks",
+    );
+
+    // Line-81 exception boundary: exact 3 tokens with word value stands alone after non-continuing rule.
+    assert_ok(
+        "table asset {\n  level public\n  and level secret\n}\n",
+        "line-81 level exception after level rule",
+    );
+    // Non-word value and extra token after `and level` must continue rather than stand alone.
+    assert_ok(
+        "table asset {\n  allow read when a == 1\n  and level 5\n}\n",
+        "and level with integer continues condition",
+    );
+    assert_ok(
+        "table asset {\n  allow read when a == 1\n  and level secret extra\n}\n",
+        "and level with four tokens continues condition",
+    );
+}

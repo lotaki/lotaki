@@ -3240,3 +3240,276 @@ fn write_schema_file_covers_remaining_disk_and_atomic_write_errors() {
         "opening write-only parent dir for fsync must fail: {dir_open_err:?}"
     );
 }
+
+#[test]
+fn extract_preserves_utf8_in_strings_and_path_attrs() {
+    let access_sources = vec![src(
+        "src/lib.rs",
+        "#[derive(Table)] pub struct Real { #[key] pub id: Id<Real> }\napp! { App { tables: [Real], access: \"données/access.lotaki\" } }\n",
+    )];
+    let extracted = extract_schema_from_sources(&access_sources, None).expect("utf8 access path");
+    assert_eq!(
+        extracted.access_file.as_deref(),
+        Some("données/access.lotaki")
+    );
+
+    let mod_sources = vec![
+        src(
+            "src/lib.rs",
+            "#[path = \"café.rs\"] mod cafe;\napp! { App { tables: [cafe::Cafe] } }\n",
+        ),
+        src(
+            "src/café.rs",
+            "#[derive(Table)] pub struct Cafe { #[key] pub id: Id<Cafe> }\n",
+        ),
+    ];
+    let mod_extracted = extract_schema_from_sources(&mod_sources, None).expect("utf8 mod path");
+    assert_eq!(mod_extracted.tables.len(), 1);
+    assert_eq!(mod_extracted.tables[0].name, "cafe");
+}
+
+#[test]
+fn extract_lexes_escaped_backslash_char_and_byte_char_literals() {
+    let char_src = r"fn trap() { let _c = '\\'; }
+#[derive(Table)] pub struct Real { #[key] pub id: Id<Real> }
+app! { App { tables: [Real] } }
+fn tail<'a>() {}
+";
+    let res1 = extract_schema_from_sources(&[src("src/lib.rs", char_src)], None)
+        .expect("char literal backslash");
+    assert_eq!(res1.tables.len(), 1);
+    assert_eq!(res1.tables[0].name, "real");
+
+    let byte_char_src = r"fn f() { let _ = b'\\'; }
+#[derive(Table)] pub struct T { #[key] pub id: Id<T> }
+app! { App { tables: [T] } }
+fn g<'a>() {}
+";
+    let res2 = extract_schema_from_sources(&[src("src/lib.rs", byte_char_src)], None)
+        .expect("byte char literal backslash");
+    assert_eq!(res2.tables.len(), 1);
+    assert_eq!(res2.tables[0].name, "t");
+}
+
+#[test]
+fn extract_prefers_explicit_module_import_over_crate_root_item() {
+    let sources = vec![
+        src(
+            "src/lib.rs",
+            "mod billing;\nmod use_site;\n#[derive(Table)] pub struct Item { #[key] pub id: Id<Item> }\napp! { App { tables: [Item, billing::BillItem, use_site::Order] } }\n",
+        ),
+        src(
+            "src/billing.rs",
+            "#[derive(Table)] pub struct BillItem { #[key] pub id: Id<BillItem> }\npub use self::BillItem as Item;\n",
+        ),
+        src(
+            "src/use_site.rs",
+            "use crate::billing::Item;\n#[derive(Table)] pub struct Order { #[key] pub id: Id<Order>, #[link] pub item: Link<Item> }\n",
+        ),
+    ];
+    let extracted = extract_schema_from_sources(&sources, None).expect("extract import shadowing");
+    let order = extracted
+        .tables
+        .iter()
+        .find(|t| t.name == "order")
+        .expect("order table");
+    assert_eq!(order.links.len(), 1);
+    assert_eq!(order.links[0].target_table, "bill_item");
+}
+
+#[test]
+fn extract_ignores_standard_doc_and_allow_field_attributes() {
+    let sources = vec![src(
+        "src/lib.rs",
+        "#[derive(Table)]\npub struct T {\n    #[key] pub id: Id<T>,\n    #[doc = \"hi\"] pub name: String,\n    #[allow(non_snake_case)] pub MyCol: String,\n}\napp! { App { tables: [T] } }\n",
+    )];
+    let extracted = extract_schema_from_sources(&sources, None).expect("standard field attrs");
+    let names: Vec<&str> = extracted.tables[0]
+        .columns
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["id", "name", "my_col"]);
+}
+
+#[test]
+fn extract_and_write_resolve_external_child_file_in_inline_mod() {
+    let lib = "mod domain { pub mod asset; }\napp! { App { tables: [domain::asset::Asset] } }\n";
+    let asset = "#[derive(Table)] pub struct Asset { #[key] pub id: Id<Asset> }\n";
+    let mem = extract_schema_from_sources(
+        &[src("src/lib.rs", lib), src("src/domain/asset.rs", asset)],
+        None,
+    )
+    .expect("in-memory inline mod child file");
+    assert_eq!(mem.tables.len(), 1);
+    assert_eq!(mem.tables[0].name, "asset");
+
+    let crate_dir = TempDir::new("lotaki-wsf-inline-child");
+    crate_dir.write("src/lib.rs", lib);
+    crate_dir.write("src/domain/asset.rs", asset);
+    let out_dir = TempDir::new("lotaki-wsf-inline-child-out");
+    let out_file = out_dir.path.join("schema.json");
+    let disk =
+        write_schema_file(&crate_dir.path, None, &out_file).expect("on-disk inline mod child file");
+    assert_eq!(disk.tables.len(), 1);
+    assert_eq!(disk.tables[0].name, "asset");
+}
+
+#[test]
+fn validate_and_extract_reject_sealed_personal_by_owner_without_app_link() {
+    let mut sealed_owner = col("owner", AppColumnType::Link("person".to_owned()));
+    sealed_owner.protection.sealed = true;
+    let mut body = text_col("body");
+    body.protection.personal = true;
+    body.protection.personal_by = Some("owner".to_owned());
+    assert_invalid(
+        &schema(vec![
+            people_table("person", vec![]),
+            table("doc", vec![id_key("doc"), sealed_owner, body]),
+        ]),
+        "personal_by sealed owner without AppLink",
+    );
+
+    let src_code = "#[derive(Table)] #[table(people)] pub struct Person { #[key] pub id: Id<Person> }\n#[derive(Table)] pub struct Doc {\n    #[key] pub id: Id<Doc>,\n    #[sealed] pub owner: Link<Person>,\n    #[personal(by = owner)] pub body: Guarded<String>,\n}\napp! { App { tables: [Person, Doc] } }\n";
+    let res = extract_schema_from_sources(&[src("src/lib.rs", src_code)], None);
+    assert!(
+        matches!(res, Err(SchemaError::InvalidSchema { .. })),
+        "extract sealed owner without #[link] must fail: {res:?}"
+    );
+}
+
+#[test]
+fn write_schema_file_rejects_ambiguous_foo_rs_and_foo_mod_rs() {
+    let crate_dir = TempDir::new("lotaki-wsf-ambig");
+    crate_dir.write(
+        "src/lib.rs",
+        "mod foo;\n#[derive(Table)] pub struct T { #[key] pub id: Id<T> }\napp! { App { tables: [T] } }\n",
+    );
+    crate_dir.write("src/foo.rs", "");
+    crate_dir.write("src/foo/mod.rs", "");
+    let out_dir = TempDir::new("lotaki-wsf-ambig-out");
+    let res = write_schema_file(&crate_dir.path, None, &out_dir.path.join("schema.json"));
+    assert!(
+        matches!(res, Err(SchemaError::InvalidSchema { .. })),
+        "ambiguous foo.rs and foo/mod.rs must fail: {res:?}"
+    );
+}
+
+#[test]
+fn extract_rejects_super_super_past_crate_root() {
+    let sources = vec![
+        src(
+            "src/lib.rs",
+            "mod a;\n#[derive(Table)] pub struct Root { #[key] pub id: Id<Root> }\napp! { App { tables: [Root, a::Child] } }\n",
+        ),
+        src(
+            "src/a.rs",
+            "use super::super::Root;\n#[derive(Table)] pub struct Child { #[key] pub id: Id<Child>, #[link] pub root: Link<Root> }\n",
+        ),
+    ];
+    let res = extract_schema_from_sources(&sources, None);
+    assert!(
+        matches!(res, Err(SchemaError::InvalidSchema { .. })),
+        "super::super from depth 1 must fail: {res:?}"
+    );
+}
+
+#[test]
+fn extract_rejects_duplicate_table_and_field_attributes() {
+    assert_extract_invalid_cases(&[
+        (
+            "duplicate history attr",
+            "#[derive(Table)] #[table(people, history = \"1d\", history = \"2d\")] pub struct P { #[key] pub id: Id<P> } app! { A { tables: [P] } }",
+            &[],
+        ),
+        (
+            "duplicate merge table attr",
+            "#[derive(Table)] #[table(merge, merge)] pub struct T { #[key] pub id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "duplicate merge field attr",
+            "#[derive(Table)] pub struct T { #[key] pub id: Id<T>, #[merge] #[merge(count)] pub c: i64 } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "duplicate personal field attr",
+            "#[derive(Table)] #[table(people)] pub struct P { #[key] pub id: Id<P>, #[personal] #[personal] pub email: Guarded<String> } app! { A { tables: [P] } }",
+            &[],
+        ),
+    ]);
+}
+
+#[test]
+fn extract_normalizes_personal_by_and_unique_columns_to_snake_case() {
+    let sources = vec![src(
+        "src/lib.rs",
+        "#[derive(Table)] #[table(people)] pub struct Person { #[key] pub id: Id<Person> }\n#[derive(Table)] #[table(unique(MyCol, OtherCol))] pub struct Doc {\n    #[key] pub id: Id<Doc>,\n    #[link] pub MyOwner: Link<Person>,\n    #[personal(by = MyOwner)] pub note: Guarded<String>,\n    pub MyCol: String,\n    pub OtherCol: String,\n}\napp! { App { tables: [Person, Doc] } }\n",
+    )];
+    let extracted = extract_schema_from_sources(&sources, None).expect("snake_case attr refs");
+    let doc = extracted
+        .tables
+        .iter()
+        .find(|t| t.name == "doc")
+        .expect("doc table");
+    assert_eq!(
+        doc.unique_groups,
+        vec![vec!["my_col".to_owned(), "other_col".to_owned()]]
+    );
+    let note = doc
+        .columns
+        .iter()
+        .find(|c| c.name == "note")
+        .expect("note column");
+    assert_eq!(note.protection.personal_by.as_deref(), Some("my_owner"));
+}
+
+#[test]
+fn validate_rejects_dot_and_backslash_access_file_paths() {
+    for bad_path in [
+        ".",
+        "./",
+        "..\\access.lotaki",
+        "a\\..\\access.lotaki",
+        "C:\\access.lotaki",
+    ] {
+        let mut s = simple_schema();
+        s.access_file = Some(bad_path.to_owned());
+        assert_invalid(&s, &format!("bad access_file {bad_path:?}"));
+    }
+}
+
+#[test]
+fn validate_rejects_shared_table_and_empty_spec_names() {
+    let mut shared = simple_schema();
+    shared.tables[0].shared = true;
+    assert_invalid(&shared, "AppTable.shared = true");
+
+    let mut empty_search = simple_schema();
+    empty_search.tables[0].search.push(NamedSpec {
+        name: Some(String::new()),
+        columns: vec!["title".to_owned()],
+    });
+    assert_invalid(&empty_search, "NamedSpec empty name");
+
+    let mut empty_meaning = simple_schema();
+    empty_meaning.tables[0].meaning.push(MeaningSpec {
+        name: Some(String::new()),
+        from: vec!["title".to_owned()],
+        size: 768,
+    });
+    assert_invalid(&empty_meaning, "MeaningSpec empty name");
+}
+
+#[test]
+fn extract_rejects_single_segment_unresolved_reexport_alias() {
+    let sources = vec![src(
+        "src/lib.rs",
+        "mod m {\n    use Missing as Alias;\n    #[derive(Table)] pub struct T { #[key] pub id: Id<T>, #[link] pub x: Link<Alias> }\n}\napp! { A { tables: [m::T] } }\n",
+    )];
+    let res = extract_schema_from_sources(&sources, None);
+    assert!(
+        matches!(res, Err(SchemaError::InvalidSchema { .. })),
+        "single-segment unresolved reexport alias must fail: {res:?}"
+    );
+}
