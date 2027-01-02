@@ -73,7 +73,7 @@ export function ShiftSection() {
             </div>
             <p className="nt" role="status">
               {lotaki
-                ? 'One write-ahead log owns rows, branches, and commit-path permissions, while background search and vector indexes merge recent writes at read time.'
+                ? 'One write-ahead log owns rows and branches with commit-path permissions, while background search and vector indexes merge recent writes at read time.'
                 : 'Bolting search, vectors, permissions, and backups onto a primary database multiplies sync lag and blast radius under autonomous agents.'}
             </p>
           </div>
