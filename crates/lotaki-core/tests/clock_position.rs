@@ -120,7 +120,10 @@ fn core_error_display_debug_and_privacy() {
 
 #[test]
 fn core_error_from_conversions() {
-    assert_eq!(CoreError::from(HomeError::TenantNotFound), CoreError::NotFound);
+    assert_eq!(
+        CoreError::from(HomeError::TenantNotFound),
+        CoreError::NotFound
+    );
     assert_eq!(
         CoreError::from(HomeError::DuplicateTenantName),
         CoreError::AlreadyExists
@@ -193,7 +196,8 @@ fn system_clock_and_duration_to_us_boundaries() {
     assert!(pre_1970.is_err());
     assert_eq!(duration_to_us(pre_1970), -1234);
 
-    if let Some(far_past) = UNIX_EPOCH.checked_sub(Duration::from_micros(i64::MAX.cast_unsigned() + 10))
+    if let Some(far_past) =
+        UNIX_EPOCH.checked_sub(Duration::from_micros(i64::MAX.cast_unsigned() + 10))
     {
         let err = far_past.duration_since(UNIX_EPOCH);
         assert!(err.is_err());
@@ -204,7 +208,9 @@ fn system_clock_and_duration_to_us_boundaries() {
 // covers: The clock jumps backwards
 #[test]
 fn monotonic_clock_handles_backward_jumps_restarts_and_concurrency() {
-    let seq = Arc::new(SequenceClock::new(vec![500, 1_000, 1_250, 900, 1_250, 2_000]));
+    let seq = Arc::new(SequenceClock::new(vec![
+        500, 1_000, 1_250, 900, 1_250, 2_000,
+    ]));
     let mono = MonotonicClock::new(seq, 1_000);
     assert_eq!(mono.last_time_us(), 1_000);
     assert_eq!(mono.next_us(), 1_000);
@@ -325,13 +331,22 @@ fn validate_position_accepts_valid_timelines_across_restarts() {
         entry(3, 101, None, 1),
     ];
     for lsn in [1, 12, 50] {
-        assert_eq!(validate_position(pos(1, lsn, 0), &restarted, Lsn(150)), Ok(()));
+        assert_eq!(
+            validate_position(pos(1, lsn, 0), &restarted, Lsn(150)),
+            Ok(())
+        );
     }
     for lsn in [51, 100] {
-        assert_eq!(validate_position(pos(2, lsn, 0), &restarted, Lsn(150)), Ok(()));
+        assert_eq!(
+            validate_position(pos(2, lsn, 0), &restarted, Lsn(150)),
+            Ok(())
+        );
     }
     for lsn in [101, 150] {
-        assert_eq!(validate_position(pos(3, lsn, 0), &restarted, Lsn(150)), Ok(()));
+        assert_eq!(
+            validate_position(pos(3, lsn, 0), &restarted, Lsn(150)),
+            Ok(())
+        );
     }
 }
 
@@ -341,7 +356,12 @@ fn validate_position_rejects_bad_lsn_inside_and_timeline_ids() {
     let cases: &[(&str, Position, &[TimelineEntry], Lsn)] = &[
         ("empty timelines", pos(1, 1, 0), &[], Lsn(10)),
         ("lsn zero", pos(1, 0, 0), &normal, Lsn(30)),
-        ("lsn at limit", pos(2, Lsn::LIMIT, 0), &normal, Lsn(Lsn::LIMIT)),
+        (
+            "lsn at limit",
+            pos(2, Lsn::LIMIT, 0),
+            &normal,
+            Lsn(Lsn::LIMIT),
+        ),
         (
             "lsn above limit",
             pos(2, Lsn::LIMIT + 1, 0),
@@ -390,26 +410,114 @@ fn validate_position_rejects_bad_lsn_inside_and_timeline_ids() {
 }
 
 #[test]
-fn validate_position_rejects_bad_timeline_ranges_and_bounds() {
+fn validate_position_rejects_bad_timeline_ranges() {
+    let cases: &[(&str, Position, &[TimelineEntry], Lsn)] = &[
+        (
+            "entry first is 0",
+            pos(1, 5, 0),
+            &[entry(1, 0, None, 1)],
+            Lsn(10),
+        ),
+        (
+            "entry first at limit",
+            pos(1, 5, 0),
+            &[entry(1, Lsn::LIMIT, None, 1)],
+            Lsn(Lsn::LIMIT),
+        ),
+        (
+            "non-final entry open",
+            pos(2, 25, 0),
+            &[entry(1, 10, None, 1), entry(2, 21, None, 1)],
+            Lsn(30),
+        ),
+        (
+            "non-final entry last is 0",
+            pos(2, 25, 0),
+            &[entry(1, 10, Some(0), 1), entry(2, 21, None, 1)],
+            Lsn(30),
+        ),
+        (
+            "final entry last is 0",
+            pos(1, 10, 0),
+            &[entry(1, 10, Some(0), 1)],
+            Lsn(30),
+        ),
+        (
+            "non-final last at limit",
+            pos(2, 25, 0),
+            &[entry(1, 10, Some(Lsn::LIMIT), 1), entry(2, 21, None, 1)],
+            Lsn(30),
+        ),
+        (
+            "final last at limit",
+            pos(1, 15, 0),
+            &[entry(1, 10, Some(Lsn::LIMIT), 1)],
+            Lsn(30),
+        ),
+        (
+            "non-final last below first",
+            pos(2, 25, 0),
+            &[entry(1, 15, Some(14), 1), entry(2, 21, None, 1)],
+            Lsn(30),
+        ),
+        (
+            "final last below first",
+            pos(1, 15, 0),
+            &[entry(1, 15, Some(14), 1)],
+            Lsn(30),
+        ),
+        (
+            "touching prev_last == first",
+            pos(2, 25, 0),
+            &[entry(1, 10, Some(20), 1), entry(2, 20, None, 1)],
+            Lsn(30),
+        ),
+        (
+            "overlapping prev_last > first",
+            pos(2, 25, 0),
+            &[entry(1, 10, Some(22), 1), entry(2, 20, None, 1)],
+            Lsn(30),
+        ),
+    ];
+    for &(label, p, tls, cur) in cases {
+        assert_eq!(
+            validate_position(p, tls, cur),
+            Err(CoreError::PositionInvalid),
+            "expected PositionInvalid for case: {label}"
+        );
+    }
+}
+
+#[test]
+fn validate_position_rejects_bad_timeline_bounds() {
     let normal = [entry(1, 10, Some(20), 1), entry(2, 21, None, 1)];
     let closed_final = [entry(1, 10, Some(20), 1)];
     let cases: &[(&str, Position, &[TimelineEntry], Lsn)] = &[
-        ("entry first is 0", pos(1, 5, 0), &[entry(1, 0, None, 1)], Lsn(10)),
-        ("entry first at limit", pos(1, 5, 0), &[entry(1, Lsn::LIMIT, None, 1)], Lsn(Lsn::LIMIT)),
-        ("non-final entry open", pos(2, 25, 0), &[entry(1, 10, None, 1), entry(2, 21, None, 1)], Lsn(30)),
-        ("non-final entry last is 0", pos(2, 25, 0), &[entry(1, 10, Some(0), 1), entry(2, 21, None, 1)], Lsn(30)),
-        ("final entry last is 0", pos(1, 10, 0), &[entry(1, 10, Some(0), 1)], Lsn(30)),
-        ("non-final last at limit", pos(2, 25, 0), &[entry(1, 10, Some(Lsn::LIMIT), 1), entry(2, 21, None, 1)], Lsn(30)),
-        ("final last at limit", pos(1, 15, 0), &[entry(1, 10, Some(Lsn::LIMIT), 1)], Lsn(30)),
-        ("non-final last below first", pos(2, 25, 0), &[entry(1, 15, Some(14), 1), entry(2, 21, None, 1)], Lsn(30)),
-        ("final last below first", pos(1, 15, 0), &[entry(1, 15, Some(14), 1)], Lsn(30)),
-        ("touching prev_last == first", pos(2, 25, 0), &[entry(1, 10, Some(20), 1), entry(2, 20, None, 1)], Lsn(30)),
-        ("overlapping prev_last > first", pos(2, 25, 0), &[entry(1, 10, Some(22), 1), entry(2, 20, None, 1)], Lsn(30)),
         ("lsn before entry first", pos(1, 9, 0), &normal, Lsn(30)),
-        ("lsn after earlier closed last", pos(1, 21, 0), &normal, Lsn(30)),
-        ("lsn after final closed last", pos(1, 21, 0), &closed_final, Lsn(30)),
-        ("lsn after current on open final", pos(2, 31, 0), &normal, Lsn(30)),
-        ("current below open final first", pos(2, 21, 0), &normal, Lsn(20)),
+        (
+            "lsn after earlier closed last",
+            pos(1, 21, 0),
+            &normal,
+            Lsn(30),
+        ),
+        (
+            "lsn after final closed last",
+            pos(1, 21, 0),
+            &closed_final,
+            Lsn(30),
+        ),
+        (
+            "lsn after current on open final",
+            pos(2, 31, 0),
+            &normal,
+            Lsn(30),
+        ),
+        (
+            "current below open final first",
+            pos(2, 21, 0),
+            &normal,
+            Lsn(20),
+        ),
         ("current zero on open final", pos(2, 21, 0), &normal, Lsn(0)),
     ];
     for &(label, p, tls, cur) in cases {

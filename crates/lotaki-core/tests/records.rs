@@ -20,8 +20,8 @@ use lotaki_store::key::{
     unique_key,
 };
 use lotaki_store::{
-    Change, Expect, Kind, Lsn, Memory, Reader, Save, Store, StoreError, Table, Tables,
-    Transaction, Value,
+    Change, Expect, Kind, Lsn, Memory, Reader, Save, Store, StoreError, Table, Tables, Transaction,
+    Value,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -317,9 +317,8 @@ impl Tables for MockTables {
         if let Some(err) = &self.fail_drop_range {
             return Err(err.clone());
         }
-        self.data.retain(|(t, k), _| {
-            *t != table || !(k.as_slice() >= from && k.as_slice() < to)
-        });
+        self.data
+            .retain(|(t, k), _| *t != table || !(k.as_slice() >= from && k.as_slice() < to));
         Ok(())
     }
 }
@@ -813,10 +812,13 @@ fn reader_rejects_bad_lsns_reserved_kinds_and_framing_errors() {
 fn record_9_once_validation_and_replay() {
     let reader = FormatReader::new();
     let actor = int_rk(1);
-    let suffix = once_key(20, OnceTarget::WriteKey {
-        fingerprint: [0xAB; 16],
-        actor_row_key: &actor,
-    })
+    let suffix = once_key(
+        20,
+        OnceTarget::WriteKey {
+            fingerprint: [0xAB; 16],
+            actor_row_key: &actor,
+        },
+    )
     .unwrap()[8..]
         .to_vec();
     let tx_suffix = once_key(20, OnceTarget::TxIdentity([0xCD; 18])).unwrap()[8..].to_vec();
@@ -902,13 +904,27 @@ fn record_22_range_drop_rules_and_decision_11() {
 
     // Multi-tenant rejected; tree 10 (at) rejected; t == u64::MAX rejected; bad bounds rejected.
     let r20 = encode_range_drop(20, 4, &t20, &t21).unwrap();
-    assert_eq!(reader.first(Lsn(7), &build_tx(vec![20, 21], std::slice::from_ref(&r20))), None);
-    assert_eq!(encode_range_drop(20, 10, &t20, &t21), Err(StoreError::BadRecords));
     assert_eq!(
-        encode_range_drop(u64::MAX, 2, &u64::MAX.to_be_bytes(), &u64::MAX.to_be_bytes()),
+        reader.first(Lsn(7), &build_tx(vec![20, 21], std::slice::from_ref(&r20))),
+        None
+    );
+    assert_eq!(
+        encode_range_drop(20, 10, &t20, &t21),
         Err(StoreError::BadRecords)
     );
-    assert_eq!(encode_range_drop(20, 2, &t21, &t20), Err(StoreError::BadRecords));
+    assert_eq!(
+        encode_range_drop(
+            u64::MAX,
+            2,
+            &u64::MAX.to_be_bytes(),
+            &u64::MAX.to_be_bytes()
+        ),
+        Err(StoreError::BadRecords)
+    );
+    assert_eq!(
+        encode_range_drop(20, 2, &t21, &t20),
+        Err(StoreError::BadRecords)
+    );
 
     // Record 22 with t = 20 and bounds of tenant 21 rejected (matches damaged[34]).
     let mut bad_p = Vec::new();
@@ -916,7 +932,10 @@ fn record_22_range_drop_rules_and_decision_11() {
     bad_p.push(4);
     put_bytes(&from21, &mut bad_p);
     put_bytes(&to22, &mut bad_p);
-    assert_eq!(reader.first(Lsn(7), &raw_tx(&[20], &[raw_record(22, &bad_p)])), None);
+    assert_eq!(
+        reader.first(Lsn(7), &raw_tx(&[20], &[raw_record(22, &bad_p)])),
+        None
+    );
 
     // Valid replay drops keys in [from, to) only when Table is needed.
     let mut block_from = t20.to_vec();
@@ -1006,14 +1025,26 @@ fn record_26_key_opener_and_independent_past_gating() {
     let mut past_only = MockTables::default();
     let _ = past_only.ignored.insert(Table::Index);
     reader.repeat(Lsn(7), &tx, &mut past_only).unwrap();
-    assert!(past_only.ops.borrow().iter().all(|(_, t)| *t == Table::Past));
+    assert!(
+        past_only
+            .ops
+            .borrow()
+            .iter()
+            .all(|(_, t)| *t == Table::Past)
+    );
     assert!(past_only.data.contains_key(&(Table::Past, pk)));
 
     // Independent gating: Index needed, Past ignored.
     let mut idx_only = MockTables::default();
     let _ = idx_only.ignored.insert(Table::Past);
     reader.repeat(Lsn(7), &tx, &mut idx_only).unwrap();
-    assert!(idx_only.ops.borrow().iter().all(|(_, t)| *t == Table::Index));
+    assert!(
+        idx_only
+            .ops
+            .borrow()
+            .iter()
+            .all(|(_, t)| *t == Table::Index)
+    );
     assert!(idx_only.data.contains_key(&(Table::Index, ik)));
 }
 
@@ -1037,7 +1068,9 @@ fn record_26_key_opener_errors_and_bad_payloads() {
     .unwrap();
     let tx = build_tx(vec![20], &[rec]);
 
-    let err_opener = Arc::new(RecordingOpener::new(Err(StoreError::Io("key fail".to_owned()))));
+    let err_opener = Arc::new(RecordingOpener::new(Err(StoreError::Io(
+        "key fail".to_owned(),
+    ))));
     let err_reader = FormatReader::with_key_opener(err_opener);
     assert_eq!(
         err_reader.repeat(Lsn(7), &tx, &mut MockTables::default()),
@@ -1061,7 +1094,11 @@ fn record_26_key_opener_errors_and_bad_payloads() {
     )
     .unwrap();
     assert_damaged(
-        &wrong_reader.repeat(Lsn(7), &build_tx(vec![20, 21], &[mt_rec]), &mut MockTables::default()),
+        &wrong_reader.repeat(
+            Lsn(7),
+            &build_tx(vec![20, 21], &[mt_rec]),
+            &mut MockTables::default(),
+        ),
         "wrong owner inside opened payload",
     );
 
@@ -1088,11 +1125,10 @@ fn record_26_key_opener_errors_and_bad_payloads() {
 }
 
 #[test]
-fn record_26_flags_trees_brought_depth_and_meta() {
+fn record_26_flags_and_branch_owner() {
     let reader = FormatReader::new();
     let rk = text_rk("c-9");
     let ix = index_key(20, 5, &text_rk("x"), &rk).unwrap();
-    let uk = unique_key(20, 5, &text_rk("x")).unwrap();
 
     // Invalid flags 5, 7, 8 rejected.
     for bad_flag in [5_u8, 7, 8] {
@@ -1101,11 +1137,25 @@ fn record_26_flags_trees_brought_depth_and_meta() {
         p.extend_from_slice(&raw_now(1, None, None));
         put_bytes(&[], &mut p);
         p.push(0);
-        assert_eq!(reader.first(Lsn(7), &raw_tx(&[20], &[raw_record(26, &p)])), None);
+        assert_eq!(
+            reader.first(Lsn(7), &raw_tx(&[20], &[raw_record(26, &p)])),
+            None
+        );
     }
 
     // flag & 4 on index or past wrapping index rejected.
-    for (tree, key) in [(4_u8, ix), (8_u8, past_key(Table::Index, &index_key(20, 5, &text_rk("x"), &rk).unwrap(), Lsn(5)).unwrap())] {
+    for (tree, key) in [
+        (4_u8, ix),
+        (
+            8_u8,
+            past_key(
+                Table::Index,
+                &index_key(20, 5, &text_rk("x"), &rk).unwrap(),
+                Lsn(5),
+            )
+            .unwrap(),
+        ),
+    ] {
         let rec = encode_others(
             &[],
             &[OtherLine::Open {
@@ -1141,14 +1191,29 @@ fn record_26_flags_trees_brought_depth_and_meta() {
     )
     .unwrap();
     let branch_tx = build_tx(vec![20, 21], &[branch_rec]);
-    assert_eq!(reader.first(Lsn(7), &branch_tx), Some((branch_tx.len(), vec![20, 21])));
+    assert_eq!(
+        reader.first(Lsn(7), &branch_tx),
+        Some((branch_tx.len(), vec![20, 21]))
+    );
+}
+
+#[test]
+fn record_26_forbidden_sealed_trees_and_delete() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+    let uk = unique_key(20, 5, &text_rk("x")).unwrap();
 
     // Sealed lines forbidden for trees 1, 2, 7, 10, 11, 12.
     for tree in [1_u8, 2, 7, 10, 11, 12] {
         assert_eq!(
             encode_others(
                 &[vec![[1; 16]]],
-                &[OtherLine::Sealed { set_index: 0, owner: None, tree, sealed: vec![0; 40] }],
+                &[OtherLine::Sealed {
+                    set_index: 0,
+                    owner: None,
+                    tree,
+                    sealed: vec![0; 40]
+                }],
                 &[20],
                 Lsn(7),
             ),
@@ -1162,7 +1227,12 @@ fn record_26_flags_trees_brought_depth_and_meta() {
     put_bytes(&rk, &mut uk_body);
     let _ = tables.data.insert(
         (Table::Unique, uk.clone()),
-        Value { kind: Kind::Ordinary, lsn: Lsn(2), older: None, contents: uk_body },
+        Value {
+            kind: Kind::Ordinary,
+            lsn: Lsn(2),
+            older: None,
+            contents: uk_body,
+        },
     );
     let del_u = encode_others(
         &[],
@@ -1171,7 +1241,11 @@ fn record_26_flags_trees_brought_depth_and_meta() {
             owner: None,
             is_entry: false,
             key: uk.clone(),
-            now: NowSpec { kind: 0, lsn: Lsn(7), note: None },
+            now: NowSpec {
+                kind: 0,
+                lsn: Lsn(7),
+                note: None,
+            },
             contents: Vec::new(),
             kept: Vec::new(),
         }],
@@ -1179,7 +1253,9 @@ fn record_26_flags_trees_brought_depth_and_meta() {
         Lsn(7),
     )
     .unwrap();
-    reader.repeat(Lsn(7), &build_tx(vec![20], &[del_u]), &mut tables).unwrap();
+    reader
+        .repeat(Lsn(7), &build_tx(vec![20], &[del_u]), &mut tables)
+        .unwrap();
     assert!(!tables.data.contains_key(&(Table::Unique, uk)));
 }
 
@@ -1194,19 +1270,62 @@ fn record_26_kinds_and_brought_depth() {
     let kind_rec = encode_others(
         &[],
         &[
-            OtherLine::Open { tree: 2, owner: None, is_entry: true, key: entry.clone(), now: now_plain(7), contents: b"opaque".to_vec(), kept: Vec::new() },
-            OtherLine::Open { tree: 8, owner: None, is_entry: false, key: past_inh_key.clone(), now: NowSpec { kind: 3, lsn: Lsn(6), note: None }, contents: Vec::new(), kept: Vec::new() },
-            OtherLine::Open { tree: 9, owner: None, is_entry: false, key: po_key.clone(), now: NowSpec { kind: 4, lsn: Lsn(7), note: None }, contents: Vec::new(), kept: Vec::new() },
+            OtherLine::Open {
+                tree: 2,
+                owner: None,
+                is_entry: true,
+                key: entry.clone(),
+                now: now_plain(7),
+                contents: b"opaque".to_vec(),
+                kept: Vec::new(),
+            },
+            OtherLine::Open {
+                tree: 8,
+                owner: None,
+                is_entry: false,
+                key: past_inh_key.clone(),
+                now: NowSpec {
+                    kind: 3,
+                    lsn: Lsn(6),
+                    note: None,
+                },
+                contents: Vec::new(),
+                kept: Vec::new(),
+            },
+            OtherLine::Open {
+                tree: 9,
+                owner: None,
+                is_entry: false,
+                key: po_key.clone(),
+                now: NowSpec {
+                    kind: 4,
+                    lsn: Lsn(7),
+                    note: None,
+                },
+                contents: Vec::new(),
+                kept: Vec::new(),
+            },
         ],
         &[20],
         Lsn(7),
     )
     .unwrap();
     let mut ktables = MockTables::default();
-    reader.repeat(Lsn(7), &build_tx(vec![20], &[kind_rec]), &mut ktables).unwrap();
-    assert_eq!(ktables.data.get(&(Table::Row, entry)).unwrap().kind, Kind::Ordinary);
-    assert_eq!(ktables.data.get(&(Table::Past, past_inh_key)).unwrap().kind, Kind::Inherited);
-    assert_eq!(ktables.data.get(&(Table::PastOrder, po_key)).unwrap().kind, Kind::Added);
+    reader
+        .repeat(Lsn(7), &build_tx(vec![20], &[kind_rec]), &mut ktables)
+        .unwrap();
+    assert_eq!(
+        ktables.data.get(&(Table::Row, entry)).unwrap().kind,
+        Kind::Ordinary
+    );
+    assert_eq!(
+        ktables.data.get(&(Table::Past, past_inh_key)).unwrap().kind,
+        Kind::Inherited
+    );
+    assert_eq!(
+        ktables.data.get(&(Table::PastOrder, po_key)).unwrap().kind,
+        Kind::Added
+    );
 }
 
 #[test]
@@ -1216,7 +1335,15 @@ fn record_26_brought_depth_limit_and_multi_tx_rejection() {
     let row_body = part0(1, vec![plain_col(1, b"c-9")]);
     let mut inner = build_tx(
         vec![20],
-        &[encode_insert(no_origin(), &place(20, 1024, rk, 0), now_plain(2), &row_body, &[], Lsn(2)).unwrap()],
+        &[encode_insert(
+            no_origin(),
+            &place(20, 1024, rk, 0),
+            now_plain(2),
+            &row_body,
+            &[],
+            Lsn(2),
+        )
+        .unwrap()],
     );
     for depth in 1..=MAX_BROUGHT_DEPTH {
         let at_lsn = Lsn(2 + depth as u64);
@@ -1224,19 +1351,39 @@ fn record_26_brought_depth_limit_and_multi_tx_rejection() {
         let bkey = [20_u64.to_be_bytes().as_slice(), &at_lsn.0.to_be_bytes()].concat();
         let rec = encode_others(
             &[],
-            &[OtherLine::Open { tree: 11, owner: None, is_entry: false, key: bkey, now: now_plain(outer_lsn.0), contents: inner.clone(), kept: Vec::new() }],
+            &[OtherLine::Open {
+                tree: 11,
+                owner: None,
+                is_entry: false,
+                key: bkey,
+                now: now_plain(outer_lsn.0),
+                contents: inner.clone(),
+                kept: Vec::new(),
+            }],
             &[20],
             outer_lsn,
         )
         .unwrap();
         inner = build_tx(vec![20], &[rec]);
-        assert_eq!(reader.first(outer_lsn, &inner), Some((inner.len(), vec![20])), "brought depth {depth}");
+        assert_eq!(
+            reader.first(outer_lsn, &inner),
+            Some((inner.len(), vec![20])),
+            "brought depth {depth}"
+        );
     }
     let bkey5 = [20_u64.to_be_bytes().as_slice(), &7_u64.to_be_bytes()].concat();
     assert_eq!(
         encode_others(
             &[],
-            &[OtherLine::Open { tree: 11, owner: None, is_entry: false, key: bkey5, now: now_plain(8), contents: inner, kept: Vec::new() }],
+            &[OtherLine::Open {
+                tree: 11,
+                owner: None,
+                is_entry: false,
+                key: bkey5,
+                now: now_plain(8),
+                contents: inner,
+                kept: Vec::new()
+            }],
             &[20],
             Lsn(8),
         ),
@@ -1247,7 +1394,15 @@ fn record_26_brought_depth_limit_and_multi_tx_rejection() {
     assert_eq!(
         encode_others(
             &[],
-            &[OtherLine::Open { tree: 11, owner: None, is_entry: false, key: bk_two, now: now_plain(7), contents: two_inner, kept: Vec::new() }],
+            &[OtherLine::Open {
+                tree: 11,
+                owner: None,
+                is_entry: false,
+                key: bk_two,
+                now: now_plain(7),
+                contents: two_inner,
+                kept: Vec::new()
+            }],
             &[20],
             Lsn(7),
         ),
@@ -1305,7 +1460,13 @@ fn record_26_link_plugin_and_open_past_gating() {
     let _ = lp_past_only.ignored.insert(Table::Link);
     let _ = lp_past_only.ignored.insert(Table::Plugin);
     reader.repeat(Lsn(7), &lp_tx, &mut lp_past_only).unwrap();
-    assert!(lp_past_only.ops.borrow().iter().all(|(_, t)| *t == Table::Past));
+    assert!(
+        lp_past_only
+            .ops
+            .borrow()
+            .iter()
+            .all(|(_, t)| *t == Table::Past)
+    );
     let plk_past = past_key(Table::Plugin, &plk, Lsn(5)).unwrap();
     assert_eq!(
         lp_past_only.data.get(&(Table::Past, plk_past)),
@@ -1319,7 +1480,13 @@ fn record_26_link_plugin_and_open_past_gating() {
     let mut lp_no_past = MockTables::default();
     let _ = lp_no_past.ignored.insert(Table::Past);
     reader.repeat(Lsn(7), &lp_tx, &mut lp_no_past).unwrap();
-    assert!(lp_no_past.ops.borrow().iter().all(|(_, t)| *t != Table::Past));
+    assert!(
+        lp_no_past
+            .ops
+            .borrow()
+            .iter()
+            .all(|(_, t)| *t != Table::Past)
+    );
     assert!(lp_no_past.data.contains_key(&(Table::Link, lk)));
     assert_eq!(
         lp_no_past.data.get(&(Table::Plugin, plk)).unwrap().contents,
@@ -1358,7 +1525,12 @@ fn record_26_invalid_sets_and_owners() {
             &[20],
             Lsn(7),
         ),
-        encode_others(&[vec![key_a], vec![key_b]], &[sealed_line(0)], &[20], Lsn(7)),
+        encode_others(
+            &[vec![key_a], vec![key_b]],
+            &[sealed_line(0)],
+            &[20],
+            Lsn(7),
+        ),
         encode_others(&[vec![key_a]], &[sealed_line(1)], &[20], Lsn(7)),
         encode_others(
             &[vec![key_a]],
@@ -1382,7 +1554,7 @@ fn record_26_invalid_sets_and_owners() {
 }
 
 #[test]
-fn record_26_invalid_past_and_brought_bounds() {
+fn record_26_invalid_past_bounds() {
     let rk = text_rk("c-9");
     let full = row_part_key(20, 1024, &rk, 0).unwrap();
     let ix = index_key(20, 5, &text_rk("x"), &rk).unwrap();
@@ -1396,57 +1568,165 @@ fn record_26_invalid_past_and_brought_bounds() {
         contents,
         kept: Vec::new(),
     };
-    let bk = |at: u64| [20_u64.to_be_bytes().as_slice(), &at.to_be_bytes()].concat();
     let invalid = [
-        encode_others(&[], &[line(8, past_key(Table::Row, &full, Lsn(4)).unwrap(), now_plain(5), row_body.clone())], &[20], Lsn(7)),
-        encode_others(&[], &[line(8, past_key(Table::Row, &full, Lsn(6)).unwrap(), NowSpec { kind: 1, lsn: Lsn(4), note: Some(Lsn(5)) }, row_body)], &[20], Lsn(7)),
-        encode_others(&[], &[line(8, past_key(Table::Index, &ix, Lsn(6)).unwrap(), NowSpec { kind: 3, lsn: Lsn(6), note: None }, Vec::new())], &[20], Lsn(7)),
-        encode_others(&[], &[line(8, past_key(Table::Row, &full, Lsn(6)).unwrap(), NowSpec { kind: 3, lsn: Lsn(5), note: None }, Vec::new())], &[20], Lsn(7)),
-        encode_others(&[], &[line(9, past_order_key(Lsn(5), Table::Row, &full, Lsn(7)).unwrap(), now_plain(7), b"junk".to_vec())], &[20], Lsn(7)),
-        encode_others(&[], &[line(11, bk(0), now_plain(7), raw_tx(&[20], &[]))], &[20], Lsn(7)),
-        encode_others(&[], &[line(11, bk(7), now_plain(7), raw_tx(&[20], &[]))], &[20], Lsn(7)),
-        encode_others(&[], &[line(11, bk(4), now_plain(7), raw_tx(&[21], &[]))], &[20], Lsn(7)),
+        line(
+            8,
+            past_key(Table::Row, &full, Lsn(4)).unwrap(),
+            now_plain(5),
+            row_body.clone(),
+        ),
+        line(
+            8,
+            past_key(Table::Row, &full, Lsn(6)).unwrap(),
+            NowSpec {
+                kind: 1,
+                lsn: Lsn(4),
+                note: Some(Lsn(5)),
+            },
+            row_body,
+        ),
+        line(
+            8,
+            past_key(Table::Index, &ix, Lsn(6)).unwrap(),
+            NowSpec {
+                kind: 3,
+                lsn: Lsn(6),
+                note: None,
+            },
+            Vec::new(),
+        ),
+        line(
+            8,
+            past_key(Table::Row, &full, Lsn(6)).unwrap(),
+            NowSpec {
+                kind: 3,
+                lsn: Lsn(5),
+                note: None,
+            },
+            Vec::new(),
+        ),
+        line(
+            9,
+            past_order_key(Lsn(5), Table::Row, &full, Lsn(7)).unwrap(),
+            now_plain(7),
+            b"junk".to_vec(),
+        ),
     ];
-    for res in invalid {
-        assert_eq!(res, Err(StoreError::BadRecords));
+    for item in invalid {
+        assert_eq!(
+            encode_others(&[], &[item], &[20], Lsn(7)),
+            Err(StoreError::BadRecords)
+        );
     }
 }
 
 #[test]
-fn record_26_meta_and_brought_replay() {
+fn record_26_invalid_brought_bounds() {
+    let bk = |at: u64| [20_u64.to_be_bytes().as_slice(), &at.to_be_bytes()].concat();
+    for (at, tenants) in [(0_u64, &[20][..]), (7, &[20][..]), (4, &[21][..])] {
+        let item = OtherLine::Open {
+            tree: 11,
+            owner: None,
+            is_entry: false,
+            key: bk(at),
+            now: now_plain(7),
+            contents: raw_tx(tenants, &[]),
+            kept: Vec::new(),
+        };
+        assert_eq!(
+            encode_others(&[], &[item], &[20], Lsn(7)),
+            Err(StoreError::BadRecords)
+        );
+    }
+}
+
+#[test]
+fn record_26_meta_replay_and_brought() {
     let reader = FormatReader::new();
     let m1 = encode_meta_last_lsn(Lsn(6), Lsn(7)).unwrap();
-    let m2 = encode_meta_timelines(&[TimelineEntry { timeline: 1, first: Lsn(1), last: None, lane: 1 }], Lsn(7)).unwrap();
+    let m2 = encode_meta_timelines(
+        &[TimelineEntry {
+            timeline: 1,
+            first: Lsn(1),
+            last: None,
+            lane: 1,
+        }],
+        Lsn(7),
+    )
+    .unwrap();
     let m3 = encode_meta_tenant_keys(&TenantKeys {
         sealing_key_id: [1; 16],
         fingerprint_key_id: [2; 16],
         access_log_key_id: [3; 16],
-        question_keys: vec![MonthlyKey { month: 684, key_id: [4; 16] }],
+        question_keys: vec![MonthlyKey {
+            month: 684,
+            key_id: [4; 16],
+        }],
     })
     .unwrap();
-    let m4 = encode_meta_erasing(&[ErasureEntry { key_id: [5; 16], phase: ErasurePhase::Scrubbing }]).unwrap();
-    let meta_lines: Vec<OtherLine> = [(MetaKey::LastLsn, m1), (MetaKey::Timelines, m2), (MetaKey::TenantKeys, m3), (MetaKey::UnfinishedErasures, m4)]
-        .into_iter()
-        .map(|(mk, body)| OtherLine::Open { tree: 1, owner: None, is_entry: false, key: meta_key(20, mk).unwrap(), now: now_plain(7), contents: body, kept: Vec::new() })
-        .collect();
+    let m4 = encode_meta_erasing(&[ErasureEntry {
+        key_id: [5; 16],
+        phase: ErasurePhase::Scrubbing,
+    }])
+    .unwrap();
+    let meta_lines: Vec<OtherLine> = [
+        (MetaKey::LastLsn, m1),
+        (MetaKey::Timelines, m2),
+        (MetaKey::TenantKeys, m3),
+        (MetaKey::UnfinishedErasures, m4),
+    ]
+    .into_iter()
+    .map(|(mk, body)| OtherLine::Open {
+        tree: 1,
+        owner: None,
+        is_entry: false,
+        key: meta_key(20, mk).unwrap(),
+        now: now_plain(7),
+        contents: body,
+        kept: Vec::new(),
+    })
+    .collect();
     let meta_rec = encode_others(&[], &meta_lines, &[20], Lsn(7)).unwrap();
     let mut mtables = MockTables::default();
-    reader.repeat(Lsn(7), &build_tx(vec![20], &[meta_rec]), &mut mtables).unwrap();
+    reader
+        .repeat(Lsn(7), &build_tx(vec![20], &[meta_rec]), &mut mtables)
+        .unwrap();
     assert_eq!(mtables.data.len(), 4);
 
     let brought_key = [20_u64.to_be_bytes().as_slice(), &4_u64.to_be_bytes()].concat();
     let brought_body = raw_tx(&[20], &[]);
     let brought_rec = encode_others(
         &[],
-        &[OtherLine::Open { tree: 11, owner: None, is_entry: false, key: brought_key.clone(), now: now_plain(7), contents: brought_body.clone(), kept: Vec::new() }],
+        &[OtherLine::Open {
+            tree: 11,
+            owner: None,
+            is_entry: false,
+            key: brought_key.clone(),
+            now: now_plain(7),
+            contents: brought_body.clone(),
+            kept: Vec::new(),
+        }],
         &[20],
         Lsn(7),
     )
     .unwrap();
     let mut btables = MockTables::default();
-    reader.repeat(Lsn(7), &build_tx(vec![20], &[brought_rec]), &mut btables).unwrap();
-    assert_eq!(btables.data.get(&(Table::Brought, brought_key)), Some(&Value { kind: Kind::Ordinary, lsn: Lsn(7), older: None, contents: brought_body }));
+    reader
+        .repeat(Lsn(7), &build_tx(vec![20], &[brought_rec]), &mut btables)
+        .unwrap();
+    assert_eq!(
+        btables.data.get(&(Table::Brought, brought_key)),
+        Some(&Value {
+            kind: Kind::Ordinary,
+            lsn: Lsn(7),
+            older: None,
+            contents: brought_body
+        })
+    );
+}
 
+#[test]
+fn record_26_meta_rejects_bad_payloads() {
     let mut bad_lsn = Vec::new();
     put_var_u64(8, &mut bad_lsn);
     let mut bad_tl = vec![1];
@@ -1457,9 +1737,27 @@ fn record_26_meta_and_brought_replay() {
     let mut bad_er = vec![1];
     bad_er.extend_from_slice(&[1; 16]);
     bad_er.push(3);
-    for (mk, body) in [(MetaKey::LastLsn, bad_lsn), (MetaKey::Timelines, bad_tl), (MetaKey::TenantKeys, vec![0; 47]), (MetaKey::UnfinishedErasures, bad_er)] {
+    for (mk, body) in [
+        (MetaKey::LastLsn, bad_lsn),
+        (MetaKey::Timelines, bad_tl),
+        (MetaKey::TenantKeys, vec![0; 47]),
+        (MetaKey::UnfinishedErasures, bad_er),
+    ] {
         assert_eq!(
-            encode_others(&[], &[OtherLine::Open { tree: 1, owner: None, is_entry: false, key: meta_key(20, mk).unwrap(), now: now_plain(7), contents: body, kept: Vec::new() }], &[20], Lsn(7)),
+            encode_others(
+                &[],
+                &[OtherLine::Open {
+                    tree: 1,
+                    owner: None,
+                    is_entry: false,
+                    key: meta_key(20, mk).unwrap(),
+                    now: now_plain(7),
+                    contents: body,
+                    kept: Vec::new()
+                }],
+                &[20],
+                Lsn(7)
+            ),
             Err(StoreError::BadRecords)
         );
     }
@@ -1470,11 +1768,10 @@ fn record_26_meta_and_brought_replay() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn canonical_encoders_round_trip_and_reject_invalid_inputs() {
+fn canonical_commit_and_origin_validation() {
     let reader = FormatReader::new();
     let rk = text_rk("c-9");
     let full0 = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"todo")]);
-    let sealed0 = part0(1, vec![sealed_key_col(1, 0x11)]);
 
     // encode_commit invalid inputs.
     let mut bad = commit_header(vec![], 0);
@@ -1495,14 +1792,38 @@ fn canonical_encoders_round_trip_and_reject_invalid_inputs() {
 
     // Origin variants (none, layer, all 5 OriginKinds, both).
     let origins = [
-        Origin { layer: None, added_by: None },
-        Origin { layer: Some(21), added_by: None },
-        Origin { layer: None, added_by: Some((OriginKind::Hook, 1)) },
-        Origin { layer: None, added_by: Some((OriginKind::Worker, 2)) },
-        Origin { layer: None, added_by: Some((OriginKind::Action, 3)) },
-        Origin { layer: None, added_by: Some((OriginKind::Trigger, 4)) },
-        Origin { layer: None, added_by: Some((OriginKind::Core, 5)) },
-        Origin { layer: Some(21), added_by: Some((OriginKind::Hook, 9)) },
+        Origin {
+            layer: None,
+            added_by: None,
+        },
+        Origin {
+            layer: Some(21),
+            added_by: None,
+        },
+        Origin {
+            layer: None,
+            added_by: Some((OriginKind::Hook, 1)),
+        },
+        Origin {
+            layer: None,
+            added_by: Some((OriginKind::Worker, 2)),
+        },
+        Origin {
+            layer: None,
+            added_by: Some((OriginKind::Action, 3)),
+        },
+        Origin {
+            layer: None,
+            added_by: Some((OriginKind::Trigger, 4)),
+        },
+        Origin {
+            layer: None,
+            added_by: Some((OriginKind::Core, 5)),
+        },
+        Origin {
+            layer: Some(21),
+            added_by: Some((OriginKind::Hook, 9)),
+        },
     ];
     for origin in origins {
         let ins = encode_insert(
@@ -1524,8 +1845,19 @@ fn canonical_encoders_round_trip_and_reject_invalid_inputs() {
         p.extend_from_slice(&raw_now(1, None, None));
         put_bytes(&full0, &mut p);
         p.push(0);
-        assert_eq!(reader.first(Lsn(7), &raw_tx(&[20], &[raw_record(2, &p)])), None);
+        assert_eq!(
+            reader.first(Lsn(7), &raw_tx(&[20], &[raw_record(2, &p)])),
+            None
+        );
     }
+}
+
+#[test]
+fn canonical_insert_parts_and_sealed_check() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+    let full0 = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"todo")]);
+    let sealed0 = part0(1, vec![sealed_key_col(1, 0x11)]);
 
     // encode_insert part 1 and part 128 opaque, plus invalid version 0 / sealed_both.
     let ins_p1 = encode_insert(
@@ -1546,8 +1878,16 @@ fn canonical_encoders_round_trip_and_reject_invalid_inputs() {
         Lsn(7),
     )
     .unwrap();
-    assert!(reader.first(Lsn(7), &build_tx(vec![20], &[ins_p1])).is_some());
-    assert!(reader.first(Lsn(7), &build_tx(vec![20], &[ins_p128])).is_some());
+    assert!(
+        reader
+            .first(Lsn(7), &build_tx(vec![20], &[ins_p1]))
+            .is_some()
+    );
+    assert!(
+        reader
+            .first(Lsn(7), &build_tx(vec![20], &[ins_p128]))
+            .is_some()
+    );
     assert_eq!(
         encode_insert(
             no_origin(),
@@ -1563,7 +1903,7 @@ fn canonical_encoders_round_trip_and_reject_invalid_inputs() {
                 kind: 1,
                 carried: Lsn(4),
                 note: None,
-                contents: full0.clone(),
+                contents: full0,
             }],
             Lsn(7),
         ),
@@ -1572,45 +1912,198 @@ fn canonical_encoders_round_trip_and_reject_invalid_inputs() {
 }
 
 #[test]
-fn canonical_update_round_trip_and_errors() {
+fn canonical_update_round_trip_and_delta() {
     let reader = FormatReader::new();
     let rk = text_rk("c-9");
     let row_k = row_part_key(20, 1024, &rk, 0).unwrap();
     let full0 = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"todo")]);
     let full0_v2 = part0(2, vec![plain_col(1, b"c-9"), plain_col(2, b"done")]);
+
+    let upd_whole = encode_update(
+        false,
+        no_origin(),
+        &place(20, 1024, rk.clone(), 0),
+        NowSpec {
+            kind: 1,
+            lsn: Lsn(7),
+            note: Some(Lsn(7)),
+        },
+        false,
+        &full0,
+        &full0_v2,
+        &[KeptEntry {
+            at: Lsn(7),
+            kind: 1,
+            carried: Lsn(5),
+            note: None,
+            contents: full0.clone(),
+        }],
+        Lsn(7),
+    )
+    .unwrap();
+    let upd_computed = encode_update(
+        true,
+        no_origin(),
+        &place(20, 1024, rk.clone(), 0),
+        now_plain(7),
+        true,
+        &part0(1, vec![plain_col(2, b"todo")]),
+        &part0(2, vec![plain_col(2, b"done")]),
+        &[],
+        Lsn(7),
+    )
+    .unwrap();
+    assert_eq!(upd_computed[0], 23);
+    assert!(
+        reader
+            .first(Lsn(7), &build_tx(vec![20], &[upd_whole]))
+            .is_some()
+    );
+    let mut u_tables = MockTables::default();
+    let _ = u_tables.data.insert(
+        (Table::Row, row_k.clone()),
+        Value {
+            kind: Kind::Ordinary,
+            lsn: Lsn(5),
+            older: None,
+            contents: full0,
+        },
+    );
+    reader
+        .repeat(
+            Lsn(7),
+            &build_tx(vec![20], std::slice::from_ref(&upd_computed)),
+            &mut u_tables,
+        )
+        .unwrap();
+    assert_eq!(
+        u_tables
+            .data
+            .get(&(Table::Row, row_k.clone()))
+            .unwrap()
+            .contents,
+        full0_v2
+    );
+
+    let mut abs_tables = MockTables::default();
+    let _ = abs_tables.data.insert(
+        (Table::Row, row_k),
+        Value {
+            kind: Kind::Absent,
+            lsn: Lsn(5),
+            older: None,
+            contents: Vec::new(),
+        },
+    );
+    assert_damaged(
+        &reader.repeat(
+            Lsn(7),
+            &build_tx(vec![20], &[upd_computed]),
+            &mut abs_tables,
+        ),
+        "delta update on Absent row",
+    );
+}
+
+#[test]
+fn canonical_update_errors() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+    let full0 = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"todo")]);
     let sealed0 = part0(1, vec![sealed_key_col(1, 0x11)]);
     let sealed0_v2 = part0(2, vec![sealed_key_col(1, 0x22)]);
 
-    let upd_whole = encode_update(
-        false, no_origin(), &place(20, 1024, rk.clone(), 0),
-        NowSpec { kind: 1, lsn: Lsn(7), note: Some(Lsn(7)) }, false, &full0, &full0_v2,
-        &[KeptEntry { at: Lsn(7), kind: 1, carried: Lsn(5), note: None, contents: full0.clone() }], Lsn(7),
-    ).unwrap();
-    let upd_computed = encode_update(
-        true, no_origin(), &place(20, 1024, rk.clone(), 0), now_plain(7), true,
-        &part0(1, vec![plain_col(2, b"todo")]), &part0(2, vec![plain_col(2, b"done")]), &[], Lsn(7),
-    ).unwrap();
-    assert_eq!(upd_computed[0], 23);
-    assert!(reader.first(Lsn(7), &build_tx(vec![20], &[upd_whole])).is_some());
-    let mut u_tables = MockTables::default();
-    let _ = u_tables.data.insert((Table::Row, row_k.clone()), Value { kind: Kind::Ordinary, lsn: Lsn(5), older: None, contents: full0.clone() });
-    reader.repeat(Lsn(7), &build_tx(vec![20], std::slice::from_ref(&upd_computed)), &mut u_tables).unwrap();
-    assert_eq!(u_tables.data.get(&(Table::Row, row_k.clone())).unwrap().contents, full0_v2);
-
-    let mut abs_tables = MockTables::default();
-    let _ = abs_tables.data.insert((Table::Row, row_k), Value { kind: Kind::Absent, lsn: Lsn(5), older: None, contents: Vec::new() });
-    assert_damaged(&reader.repeat(Lsn(7), &build_tx(vec![20], &[upd_computed]), &mut abs_tables), "delta update on Absent row");
-
-    let upd_128 = encode_update(false, no_origin(), &place(20, 1024, rk.clone(), 128), now_plain(7), true, b"old", b"new", &[], Lsn(7)).unwrap();
-    let rk128 = [20_u64.to_be_bytes().as_slice(), &1024_u32.to_be_bytes(), &rk, &[128]].concat();
+    let upd_128 = encode_update(
+        false,
+        no_origin(),
+        &place(20, 1024, rk.clone(), 128),
+        now_plain(7),
+        true,
+        b"old",
+        b"new",
+        &[],
+        Lsn(7),
+    )
+    .unwrap();
+    let rk128 = [
+        20_u64.to_be_bytes().as_slice(),
+        &1024_u32.to_be_bytes(),
+        &rk,
+        &[128],
+    ]
+    .concat();
     let mut t128 = MockTables::default();
-    let _ = t128.data.insert((Table::Row, rk128), Value { kind: Kind::Ordinary, lsn: Lsn(5), older: None, contents: b"old".to_vec() });
-    assert_damaged(&reader.repeat(Lsn(7), &build_tx(vec![20], &[upd_128]), &mut t128), "part 128 delta update");
+    let _ = t128.data.insert(
+        (Table::Row, rk128),
+        Value {
+            kind: Kind::Ordinary,
+            lsn: Lsn(5),
+            older: None,
+            contents: b"old".to_vec(),
+        },
+    );
+    assert_damaged(
+        &reader.repeat(Lsn(7), &build_tx(vec![20], &[upd_128]), &mut t128),
+        "part 128 delta update",
+    );
 
-    assert!(encode_update(false, no_origin(), &place(20, 1024, rk.clone(), 0), now_plain(7), false, &sealed0, &sealed0_v2, &[], Lsn(7)).is_ok());
-    assert_eq!(encode_update(false, no_origin(), &place(20, 1024, rk.clone(), 0), now_plain(7), false, &full0, &sealed0_v2, &[], Lsn(7)), Err(StoreError::BadRecords));
-    assert_eq!(encode_update(false, no_origin(), &place(20, 1024, rk.clone(), 0), now_plain(7), true, &part0(1, vec![plain_col(2, b"a")]), &part0(2, vec![plain_col(3, b"b")]), &[], Lsn(7)), Err(StoreError::BadRecords));
-    assert_eq!(encode_update(false, no_origin(), &place(20, 1024, rk, 0), NowSpec { kind: 1, lsn: Lsn(7), note: Some(Lsn(7)) }, true, &part0(1, vec![plain_col(2, b"a")]), &part0(2, vec![plain_col(2, b"b")]), &[KeptEntry { at: Lsn(7), kind: 3, carried: Lsn(7), note: None, contents: Vec::new() }], Lsn(7)), Err(StoreError::BadRecords));
+    let pl = place(20, 1024, rk, 0);
+    assert!(
+        encode_update(
+            false,
+            no_origin(),
+            &pl,
+            now_plain(7),
+            false,
+            &sealed0,
+            &sealed0_v2,
+            &[],
+            Lsn(7)
+        )
+        .is_ok()
+    );
+    for (now, is_delta, old_b, new_b, kept) in [
+        (now_plain(7), false, &full0[..], &sealed0_v2[..], &[][..]),
+        (
+            now_plain(7),
+            true,
+            &part0(1, vec![plain_col(2, b"a")]),
+            &part0(2, vec![plain_col(3, b"b")]),
+            &[],
+        ),
+        (
+            NowSpec {
+                kind: 1,
+                lsn: Lsn(7),
+                note: Some(Lsn(7)),
+            },
+            true,
+            &part0(1, vec![plain_col(2, b"a")]),
+            &part0(2, vec![plain_col(2, b"b")]),
+            &[KeptEntry {
+                at: Lsn(7),
+                kind: 3,
+                carried: Lsn(7),
+                note: None,
+                contents: Vec::new(),
+            }],
+        ),
+    ] {
+        assert_eq!(
+            encode_update(
+                false,
+                no_origin(),
+                &pl,
+                now,
+                is_delta,
+                old_b,
+                new_b,
+                kept,
+                Lsn(7)
+            ),
+            Err(StoreError::BadRecords)
+        );
+    }
 }
 
 #[test]
@@ -1619,62 +2112,195 @@ fn canonical_delete_round_trip_and_errors() {
     let rk = text_rk("c-9");
     let row_k = row_part_key(20, 1024, &rk, 0).unwrap();
     let full0 = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"todo")]);
-    let del0 = encode_delete(no_origin(), &place(20, 1024, rk.clone(), 0), NowSpec { kind: 0, lsn: Lsn(7), note: None }, &[], &full0, Lsn(7)).unwrap();
+    let del0 = encode_delete(
+        no_origin(),
+        &place(20, 1024, rk.clone(), 0),
+        NowSpec {
+            kind: 0,
+            lsn: Lsn(7),
+            note: None,
+        },
+        &[],
+        &full0,
+        Lsn(7),
+    )
+    .unwrap();
     let del2 = encode_delete(
-        no_origin(), &place(20, 1024, rk.clone(), 0), NowSpec { kind: 2, lsn: Lsn(7), note: Some(Lsn(7)) },
-        &[KeptEntry { at: Lsn(7), kind: 1, carried: Lsn(5), note: None, contents: full0.clone() }], &[], Lsn(7),
-    ).unwrap();
+        no_origin(),
+        &place(20, 1024, rk.clone(), 0),
+        NowSpec {
+            kind: 2,
+            lsn: Lsn(7),
+            note: Some(Lsn(7)),
+        },
+        &[KeptEntry {
+            at: Lsn(7),
+            kind: 1,
+            carried: Lsn(5),
+            note: None,
+            contents: full0.clone(),
+        }],
+        &[],
+        Lsn(7),
+    )
+    .unwrap();
     assert_eq!(
         encode_delete(
-            no_origin(), &place(20, 1024, rk, 0), NowSpec { kind: 0, lsn: Lsn(7), note: None },
-            &[KeptEntry { at: Lsn(7), kind: 1, carried: Lsn(5), note: None, contents: full0.clone() }], &full0, Lsn(7),
+            no_origin(),
+            &place(20, 1024, rk, 0),
+            NowSpec {
+                kind: 0,
+                lsn: Lsn(7),
+                note: None
+            },
+            &[KeptEntry {
+                at: Lsn(7),
+                kind: 1,
+                carried: Lsn(5),
+                note: None,
+                contents: full0.clone()
+            }],
+            &full0,
+            Lsn(7),
         ),
         Err(StoreError::BadRecords)
     );
     let mut d_tables = MockTables::default();
-    let _ = d_tables.data.insert((Table::Row, row_k.clone()), Value { kind: Kind::Ordinary, lsn: Lsn(5), older: None, contents: full0 });
-    reader.repeat(Lsn(7), &build_tx(vec![20], &[del0]), &mut d_tables).unwrap();
+    let _ = d_tables.data.insert(
+        (Table::Row, row_k.clone()),
+        Value {
+            kind: Kind::Ordinary,
+            lsn: Lsn(5),
+            older: None,
+            contents: full0,
+        },
+    );
+    reader
+        .repeat(Lsn(7), &build_tx(vec![20], &[del0]), &mut d_tables)
+        .unwrap();
     assert!(!d_tables.data.contains_key(&(Table::Row, row_k.clone())));
-    reader.repeat(Lsn(7), &build_tx(vec![20], &[del2]), &mut d_tables).unwrap();
+    reader
+        .repeat(Lsn(7), &build_tx(vec![20], &[del2]), &mut d_tables)
+        .unwrap();
     let abs_val = d_tables.data.get(&(Table::Row, row_k)).unwrap();
     assert_eq!(abs_val.kind, Kind::Absent);
     assert_eq!(abs_val.contents, Vec::<u8>::new());
 }
 
 #[test]
-fn canonical_combine_round_trip_and_errors() {
+fn canonical_combine_round_trip() {
     let reader = FormatReader::new();
     let rk = text_rk("c-9");
     let row_k = row_part_key(20, 1024, &rk, 0).unwrap();
     let full0_v2 = part0(2, vec![plain_col(1, b"c-9"), plain_col(2, b"done")]);
     let mut abs_tables = MockTables::default();
-    let _ = abs_tables.data.insert((Table::Row, row_k), Value { kind: Kind::Absent, lsn: Lsn(5), older: None, contents: Vec::new() });
+    let _ = abs_tables.data.insert(
+        (Table::Row, row_k),
+        Value {
+            kind: Kind::Absent,
+            lsn: Lsn(5),
+            older: None,
+            contents: Vec::new(),
+        },
+    );
     let g = partn(1, vec![plain_col(3, &zz(1))]);
     let r = partn(1, vec![plain_col(3, &zz(2))]);
+    let pl = place(20, 1024, rk, 0);
     for op in 1..=4_u8 {
-        let c = encode_combine(no_origin(), &place(20, 1024, rk.clone(), 0), now_plain(7), op, &g, &r, Some(&full0_v2), &[], Lsn(7)).unwrap();
+        let c = encode_combine(
+            no_origin(),
+            &pl,
+            now_plain(7),
+            op,
+            &g,
+            &r,
+            Some(&full0_v2),
+            &[],
+            Lsn(7),
+        )
+        .unwrap();
         assert!(reader.first(Lsn(7), &build_tx(vec![20], &[c])).is_some());
     }
     let cg_list = partn(1, vec![sealed_list_col(3, 1)]);
     let cr_list = partn(1, vec![sealed_list_col(3, 2)]);
-    let c_sealed = encode_combine(no_origin(), &place(20, 1024, rk.clone(), 0), now_plain(7), 4, &cg_list, &cr_list, None, &[], Lsn(7)).unwrap();
-    assert!(reader.first(Lsn(7), &build_tx(vec![20], &[c_sealed])).is_some());
-    let c_delta = encode_combine(no_origin(), &place(20, 1024, rk.clone(), 0), now_plain(7), 1, &g, &r, None, &[], Lsn(7)).unwrap();
-    assert_damaged(&reader.repeat(Lsn(7), &build_tx(vec![20], std::slice::from_ref(&c_delta)), &mut MockTables::default()), "delta combine on empty row");
-    assert_damaged(&reader.repeat(Lsn(7), &build_tx(vec![20], &[c_delta]), &mut abs_tables), "delta combine on Absent row");
+    let c_sealed = encode_combine(
+        no_origin(),
+        &pl,
+        now_plain(7),
+        4,
+        &cg_list,
+        &cr_list,
+        None,
+        &[],
+        Lsn(7),
+    )
+    .unwrap();
+    assert!(
+        reader
+            .first(Lsn(7), &build_tx(vec![20], &[c_sealed]))
+            .is_some()
+    );
+    let c_delta =
+        encode_combine(no_origin(), &pl, now_plain(7), 1, &g, &r, None, &[], Lsn(7)).unwrap();
+    assert_damaged(
+        &reader.repeat(
+            Lsn(7),
+            &build_tx(vec![20], std::slice::from_ref(&c_delta)),
+            &mut MockTables::default(),
+        ),
+        "delta combine on empty row",
+    );
+    assert_damaged(
+        &reader.repeat(Lsn(7), &build_tx(vec![20], &[c_delta]), &mut abs_tables),
+        "delta combine on Absent row",
+    );
+}
 
-    let bad_combines = [
-        encode_combine(no_origin(), &place(20, 1024, rk.clone(), 0), now_plain(7), 0, &g, &r, None, &[], Lsn(7)),
-        encode_combine(no_origin(), &place(20, 1024, rk.clone(), 0), now_plain(7), 5, &g, &r, None, &[], Lsn(7)),
-        encode_combine(no_origin(), &place(20, 1024, rk.clone(), 0), now_plain(7), 1, &partn(1, vec![empty_col(3)]), &partn(1, vec![empty_col(3)]), None, &[], Lsn(7)),
-        encode_combine(no_origin(), &place(20, 1024, rk.clone(), 0), now_plain(7), 1, &partn(1, vec![plain_col(1, b"a"), plain_col(2, b"b")]), &partn(1, vec![plain_col(1, b"a"), plain_col(2, b"b")]), None, &[], Lsn(7)),
-        encode_combine(no_origin(), &place(20, 1024, rk.clone(), 0), now_plain(7), 1, &partn(1, vec![plain_col(2, &zz(1))]), &partn(1, vec![plain_col(3, &zz(2))]), None, &[], Lsn(7)),
-        encode_combine(no_origin(), &place(20, 1024, rk.clone(), 0), now_plain(7), 1, &partn(1, vec![RawColumn { id: 3, flag: ColumnFlag::Erased, bytes: Vec::new() }]), &partn(1, vec![RawColumn { id: 3, flag: ColumnFlag::Erased, bytes: Vec::new() }]), None, &[], Lsn(7)),
-        encode_combine(no_origin(), &place(20, 1024, rk.clone(), 0), NowSpec { kind: 1, lsn: Lsn(7), note: Some(Lsn(7)) }, 1, &g, &r, None, &[KeptEntry { at: Lsn(7), kind: 2, carried: Lsn(5), note: None, contents: Vec::new() }], Lsn(7)),
-        encode_combine(no_origin(), &place(20, 1024, rk, 0), now_plain(7), 1, &part0(1, vec![plain_col(3, &zz(1))]), &part0(1, vec![plain_col(3, &zz(2))]), None, &[], Lsn(7)),
-    ];
-    for res in bad_combines {
-        assert_eq!(res, Err(StoreError::BadRecords));
+#[test]
+fn canonical_combine_errors() {
+    let rk = text_rk("c-9");
+    let pl = place(20, 1024, rk, 0);
+    let g = partn(1, vec![plain_col(3, &zz(1))]);
+    let r = partn(1, vec![plain_col(3, &zz(2))]);
+    let empty = partn(1, vec![empty_col(3)]);
+    let two = partn(1, vec![plain_col(1, b"a"), plain_col(2, b"b")]);
+    let erased = partn(
+        1,
+        vec![RawColumn {
+            id: 3,
+            flag: ColumnFlag::Erased,
+            bytes: Vec::new(),
+        }],
+    );
+    let bad_id = partn(1, vec![plain_col(2, &zz(1))]);
+    let p0_g = part0(1, vec![plain_col(3, &zz(1))]);
+    let p0_r = part0(1, vec![plain_col(3, &zz(2))]);
+    let kept = [KeptEntry {
+        at: Lsn(7),
+        kind: 2,
+        carried: Lsn(5),
+        note: None,
+        contents: Vec::new(),
+    }];
+    let note7 = NowSpec {
+        kind: 1,
+        lsn: Lsn(7),
+        note: Some(Lsn(7)),
+    };
+    for (now, op, given, res, k) in [
+        (now_plain(7), 0_u8, &g[..], &r[..], &[][..]),
+        (now_plain(7), 5, &g, &r, &[]),
+        (now_plain(7), 1, &empty, &empty, &[]),
+        (now_plain(7), 1, &two, &two, &[]),
+        (now_plain(7), 1, &bad_id, &r, &[]),
+        (now_plain(7), 1, &erased, &erased, &[]),
+        (note7, 1, &g, &r, &kept),
+        (now_plain(7), 1, &p0_g, &p0_r, &[]),
+    ] {
+        assert_eq!(
+            encode_combine(no_origin(), &pl, now, op, given, res, None, k, Lsn(7)),
+            Err(StoreError::BadRecords)
+        );
     }
 }
 
@@ -1683,19 +2309,73 @@ fn seen_rules_enforce_kept_and_note_ordering() {
     let reader = FormatReader::new();
     let rk = text_rk("c-9");
     let full0 = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"todo")]);
-    let kept_tx = KeptEntry { at: Lsn(7), kind: 1, carried: Lsn(5), note: None, contents: full0 };
-    let c_keep = encode_combine(no_origin(), &place(20, 1024, rk.clone(), 0), NowSpec { kind: 1, lsn: Lsn(7), note: Some(Lsn(7)) }, 1, &partn(1, vec![plain_col(3, &zz(1))]), &partn(1, vec![plain_col(3, &zz(2))]), None, std::slice::from_ref(&kept_tx), Lsn(7)).unwrap();
-    let c_note_only = encode_combine(no_origin(), &place(20, 1024, rk, 0), NowSpec { kind: 1, lsn: Lsn(7), note: Some(Lsn(7)) }, 1, &partn(1, vec![plain_col(3, &zz(1))]), &partn(1, vec![plain_col(3, &zz(3))]), None, &[], Lsn(7)).unwrap();
-    assert!(reader.first(Lsn(7), &build_tx(vec![20], &[c_keep.clone(), c_note_only.clone()])).is_some());
-    assert_eq!(reader.first(Lsn(7), &build_tx(vec![20], &[c_keep.clone(), c_keep])), None);
-    assert_eq!(reader.first(Lsn(7), &build_tx(vec![20], &[c_note_only])), None);
+    let kept_tx = KeptEntry {
+        at: Lsn(7),
+        kind: 1,
+        carried: Lsn(5),
+        note: None,
+        contents: full0,
+    };
+    let c_keep = encode_combine(
+        no_origin(),
+        &place(20, 1024, rk.clone(), 0),
+        NowSpec {
+            kind: 1,
+            lsn: Lsn(7),
+            note: Some(Lsn(7)),
+        },
+        1,
+        &partn(1, vec![plain_col(3, &zz(1))]),
+        &partn(1, vec![plain_col(3, &zz(2))]),
+        None,
+        std::slice::from_ref(&kept_tx),
+        Lsn(7),
+    )
+    .unwrap();
+    let c_note_only = encode_combine(
+        no_origin(),
+        &place(20, 1024, rk, 0),
+        NowSpec {
+            kind: 1,
+            lsn: Lsn(7),
+            note: Some(Lsn(7)),
+        },
+        1,
+        &partn(1, vec![plain_col(3, &zz(1))]),
+        &partn(1, vec![plain_col(3, &zz(3))]),
+        None,
+        &[],
+        Lsn(7),
+    )
+    .unwrap();
+    assert!(
+        reader
+            .first(
+                Lsn(7),
+                &build_tx(vec![20], &[c_keep.clone(), c_note_only.clone()])
+            )
+            .is_some()
+    );
+    assert_eq!(
+        reader.first(Lsn(7), &build_tx(vec![20], &[c_keep.clone(), c_keep])),
+        None
+    );
+    assert_eq!(
+        reader.first(Lsn(7), &build_tx(vec![20], &[c_note_only])),
+        None
+    );
 }
 
 #[test]
-fn canonical_control_records_round_trip_and_errors() {
+fn canonical_control_records_round_trip() {
     let reader = FormatReader::new();
     let rk = text_rk("c-9");
-    let tl = [TimelineEntry { timeline: 1, first: Lsn(1), last: None, lane: 1 }];
+    let tl = [TimelineEntry {
+        timeline: 1,
+        first: Lsn(1),
+        last: None,
+        lane: 1,
+    }];
     let control = vec![
         encode_lane_opened(2, 1, Lsn(6), Lsn(7)).unwrap(),
         encode_lane_opened(2, 0, Lsn(0), Lsn(7)).unwrap(),
@@ -1712,7 +2392,7 @@ fn canonical_control_records_round_trip_and_errors() {
         encode_tenant_left(20, 4).unwrap(),
         encode_schema_event(2, None).unwrap(),
         encode_schema_event(2, Some((1, 3))).unwrap(),
-        encode_erasure(&[[1; 16], [2; 16]], &[place(20, 1024, rk.clone(), 0)]).unwrap(),
+        encode_erasure(&[[1; 16], [2; 16]], &[place(20, 1024, rk, 0)]).unwrap(),
         encode_erasure(&[[1; 16]], &[]).unwrap(),
         encode_undo(1, Lsn(5), Lsn(7)).unwrap(),
         encode_clock(1, -500).unwrap(),
@@ -1720,9 +2400,45 @@ fn canonical_control_records_round_trip_and_errors() {
         encode_restore_mark(20, [9; 8]).unwrap(),
     ];
     let control_tx = build_tx(vec![20], &control);
-    assert_eq!(reader.first(Lsn(7), &control_tx), Some((control_tx.len(), vec![20])));
-    reader.repeat(Lsn(7), &control_tx, &mut MockTables::default()).unwrap();
+    assert_eq!(
+        reader.first(Lsn(7), &control_tx),
+        Some((control_tx.len(), vec![20]))
+    );
+    reader
+        .repeat(Lsn(7), &control_tx, &mut MockTables::default())
+        .unwrap();
+}
 
+#[test]
+fn canonical_control_records_errors() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+    let tl = [TimelineEntry {
+        timeline: 1,
+        first: Lsn(1),
+        last: None,
+        lane: 1,
+    }];
+    let bad_tl1 = [TimelineEntry {
+        timeline: 1,
+        first: Lsn(1),
+        last: Some(Lsn(5)),
+        lane: 1,
+    }];
+    let bad_tl2 = [
+        TimelineEntry {
+            timeline: 1,
+            first: Lsn(1),
+            last: Some(Lsn(4)),
+            lane: 1,
+        },
+        TimelineEntry {
+            timeline: 2,
+            first: Lsn(3),
+            last: None,
+            lane: 1,
+        },
+    ];
     let invalid = [
         encode_lane_opened(2, 1, Lsn(7), Lsn(7)),
         encode_branch_started(20, 20, Lsn(5), 1, Lsn(1), Lsn(7)),
@@ -1737,8 +2453,8 @@ fn canonical_control_records_round_trip_and_errors() {
         encode_layer_event(14, u64::MAX, None),
         encode_tenant_arrived(20, [1; 16], 3, &[], 0, Lsn(7)),
         encode_tenant_arrived(u64::MAX, [1; 16], 3, &tl, 0, Lsn(7)),
-        encode_tenant_arrived(20, [1; 16], 3, &[TimelineEntry { timeline: 1, first: Lsn(1), last: Some(Lsn(5)), lane: 1 }], 0, Lsn(7)),
-        encode_tenant_arrived(20, [1; 16], 3, &[TimelineEntry { timeline: 1, first: Lsn(1), last: Some(Lsn(4)), lane: 1 }, TimelineEntry { timeline: 2, first: Lsn(3), last: None, lane: 1 }], 0, Lsn(7)),
+        encode_tenant_arrived(20, [1; 16], 3, &bad_tl1, 0, Lsn(7)),
+        encode_tenant_arrived(20, [1; 16], 3, &bad_tl2, 0, Lsn(7)),
         encode_tenant_left(u64::MAX, 4),
         encode_erasure(&[], &[]),
         encode_erasure(&[[2; 16], [1; 16]], &[]),
@@ -1759,42 +2475,154 @@ fn canonical_control_records_round_trip_and_errors() {
 }
 
 #[test]
-fn replay_independent_past_gating_and_error_propagation() {
+fn replay_independent_past_gating() {
     let reader = FormatReader::new();
     let rk = text_rk("c-9");
     let row_k = row_part_key(20, 1024, &rk, 0).unwrap();
     let old_part = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"old")]);
     let new_part = part0(2, vec![plain_col(1, b"c-9"), plain_col(2, b"new")]);
     let upd = encode_update(
-        false, no_origin(), &place(20, 1024, rk.clone(), 0), NowSpec { kind: 1, lsn: Lsn(7), note: Some(Lsn(6)) },
-        false, &old_part, &new_part, &[KeptEntry { at: Lsn(6), kind: 1, carried: Lsn(3), note: None, contents: old_part.clone() }], Lsn(7),
-    ).unwrap();
+        false,
+        no_origin(),
+        &place(20, 1024, rk, 0),
+        NowSpec {
+            kind: 1,
+            lsn: Lsn(7),
+            note: Some(Lsn(6)),
+        },
+        false,
+        &old_part,
+        &new_part,
+        &[KeptEntry {
+            at: Lsn(6),
+            kind: 1,
+            carried: Lsn(3),
+            note: None,
+            contents: old_part.clone(),
+        }],
+        Lsn(7),
+    )
+    .unwrap();
     let tx = build_tx(vec![20], &[upd]);
 
     let mut past_only = MockTables::default();
     let _ = past_only.ignored.insert(Table::Row);
     reader.repeat(Lsn(7), &tx, &mut past_only).unwrap();
-    assert!(past_only.ops.borrow().iter().all(|(_, t)| *t == Table::Past));
+    assert!(
+        past_only
+            .ops
+            .borrow()
+            .iter()
+            .all(|(_, t)| *t == Table::Past)
+    );
     let pk = past_key(Table::Row, &row_k, Lsn(6)).unwrap();
-    assert_eq!(past_only.data.get(&(Table::Past, pk)), Some(&Value { kind: Kind::Ordinary, lsn: Lsn(3), older: None, contents: old_part }));
+    assert_eq!(
+        past_only.data.get(&(Table::Past, pk)),
+        Some(&Value {
+            kind: Kind::Ordinary,
+            lsn: Lsn(3),
+            older: None,
+            contents: old_part
+        })
+    );
 
     let mut row_only = MockTables::default();
     let _ = row_only.ignored.insert(Table::Past);
     reader.repeat(Lsn(7), &tx, &mut row_only).unwrap();
     assert!(row_only.ops.borrow().iter().all(|(_, t)| *t == Table::Row));
-    assert_eq!(row_only.data.get(&(Table::Row, row_k)).unwrap().contents, new_part);
+    assert_eq!(
+        row_only.data.get(&(Table::Row, row_k)).unwrap().contents,
+        new_part
+    );
+}
 
-    let delta_upd = encode_update(false, no_origin(), &place(20, 1024, rk.clone(), 0), now_plain(7), true, &part0(1, vec![plain_col(2, b"old")]), &part0(2, vec![plain_col(2, b"new")]), &[], Lsn(7)).unwrap();
-    let mut fail_get = MockTables { fail_get: Some(StoreError::Io("get fail".to_owned())), ..Default::default() };
-    assert_eq!(reader.repeat(Lsn(7), &build_tx(vec![20], &[delta_upd]), &mut fail_get), Err(StoreError::Io("get fail".to_owned())));
-    let mut fail_put = MockTables { fail_put: Some(StoreError::Io("put fail".to_owned())), ..Default::default() };
-    assert_eq!(reader.repeat(Lsn(7), &tx, &mut fail_put), Err(StoreError::Io("put fail".to_owned())));
-    let del = encode_delete(no_origin(), &place(20, 1024, rk, 0), NowSpec { kind: 0, lsn: Lsn(7), note: None }, &[], &new_part, Lsn(7)).unwrap();
-    let mut fail_del = MockTables { fail_delete: Some(StoreError::Io("del fail".to_owned())), ..Default::default() };
-    assert_eq!(reader.repeat(Lsn(7), &build_tx(vec![20], &[del]), &mut fail_del), Err(StoreError::Io("del fail".to_owned())));
+#[test]
+fn replay_store_error_propagation() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+    let old_part = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"old")]);
+    let new_part = part0(2, vec![plain_col(1, b"c-9"), plain_col(2, b"new")]);
+    let pl = place(20, 1024, rk, 0);
+    let upd = encode_update(
+        false,
+        no_origin(),
+        &pl,
+        NowSpec {
+            kind: 1,
+            lsn: Lsn(7),
+            note: Some(Lsn(6)),
+        },
+        false,
+        &old_part,
+        &new_part,
+        &[KeptEntry {
+            at: Lsn(6),
+            kind: 1,
+            carried: Lsn(3),
+            note: None,
+            contents: old_part.clone(),
+        }],
+        Lsn(7),
+    )
+    .unwrap();
+    let delta_upd = encode_update(
+        false,
+        no_origin(),
+        &pl,
+        now_plain(7),
+        true,
+        &part0(1, vec![plain_col(2, b"old")]),
+        &part0(2, vec![plain_col(2, b"new")]),
+        &[],
+        Lsn(7),
+    )
+    .unwrap();
+    let del = encode_delete(
+        no_origin(),
+        &pl,
+        NowSpec {
+            kind: 0,
+            lsn: Lsn(7),
+            note: None,
+        },
+        &[],
+        &new_part,
+        Lsn(7),
+    )
+    .unwrap();
     let drop_rec = encode_range_drop(20, 4, &20_u64.to_be_bytes(), &21_u64.to_be_bytes()).unwrap();
-    let mut fail_drop = MockTables { fail_drop_range: Some(StoreError::Io("drop fail".to_owned())), ..Default::default() };
-    assert_eq!(reader.repeat(Lsn(7), &build_tx(vec![20], &[drop_rec]), &mut fail_drop), Err(StoreError::Io("drop fail".to_owned())));
+    let mut fail_get = MockTables {
+        fail_get: Some(StoreError::Io("get fail".to_owned())),
+        ..Default::default()
+    };
+    assert_eq!(
+        reader.repeat(Lsn(7), &build_tx(vec![20], &[delta_upd]), &mut fail_get),
+        Err(StoreError::Io("get fail".to_owned()))
+    );
+    let mut fail_put = MockTables {
+        fail_put: Some(StoreError::Io("put fail".to_owned())),
+        ..Default::default()
+    };
+    assert_eq!(
+        reader.repeat(Lsn(7), &build_tx(vec![20], &[upd]), &mut fail_put),
+        Err(StoreError::Io("put fail".to_owned()))
+    );
+    let mut fail_del = MockTables {
+        fail_delete: Some(StoreError::Io("del fail".to_owned())),
+        ..Default::default()
+    };
+    assert_eq!(
+        reader.repeat(Lsn(7), &build_tx(vec![20], &[del]), &mut fail_del),
+        Err(StoreError::Io("del fail".to_owned()))
+    );
+    let mut fail_drop = MockTables {
+        fail_drop_range: Some(StoreError::Io("drop fail".to_owned())),
+        ..Default::default()
+    };
+    assert_eq!(
+        reader.repeat(Lsn(7), &build_tx(vec![20], &[drop_rec]), &mut fail_drop),
+        Err(StoreError::Io("drop fail".to_owned()))
+    );
 }
 
 #[test]
@@ -1896,6 +2724,1043 @@ fn replay_matches_memory_store() {
     .unwrap();
     let view = mem.view().unwrap();
     for (tbl, k) in [(Table::Row, row_k), (Table::Index, ik), (Table::Unique, uk)] {
-        assert_eq!(replayed.data.get(&(tbl, k.clone())).cloned(), view.get(tbl, &k).unwrap());
+        assert_eq!(
+            replayed.data.get(&(tbl, k.clone())).cloned(),
+            view.get(tbl, &k).unwrap()
+        );
     }
+}
+
+// ---------------------------------------------------------------------------
+// 5. Coverage tests for remaining records.rs branches
+// ---------------------------------------------------------------------------
+
+fn record_payload(rec: &[u8]) -> (u8, &[u8]) {
+    let kind = rec[0];
+    let mut s = &rec[1..];
+    let mut len = 0_usize;
+    let mut shift = 0_u32;
+    loop {
+        let b = s[0];
+        s = &s[1..];
+        len |= usize::from(b & 0x7F) << shift;
+        if b & 0x80 == 0 {
+            break;
+        }
+        shift += 7;
+    }
+    assert_eq!(s.len(), len, "framed kind {kind}");
+    (kind, s)
+}
+
+#[test]
+fn records_cov_kind_origin_and_now_errors() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+    let full0 = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"old")]);
+    let full0_v2 = part0(2, vec![plain_col(1, b"c-9"), plain_col(2, b"new")]);
+    let row_k = row_part_key(20, 1024, &rk, 0).unwrap();
+    let pl = place(20, 1024, rk.clone(), 0);
+    let g = partn(1, vec![plain_col(3, &zz(1))]);
+    let r = partn(1, vec![plain_col(3, &zz(2))]);
+    for bad_kind in [5_u8, 63] {
+        let mut p2 = raw_place(&[0], 20, 1024, &rk, 0);
+        p2.extend_from_slice(&raw_now(bad_kind, None, None));
+        put_bytes(&full0, &mut p2);
+        p2.push(0);
+        let tx2 = raw_tx(&[20], &[raw_record(2, &p2)]);
+        assert_eq!(reader.first(Lsn(7), &tx2), None);
+        assert_damaged(
+            &reader.repeat(Lsn(7), &tx2, &mut MockTables::default()),
+            "kind r2",
+        );
+        let mut p26 = vec![0, 1, 0, 2];
+        put_bytes(&row_k, &mut p26);
+        p26.extend_from_slice(&raw_now(bad_kind, None, None));
+        p26.push(0);
+        let tx26 = raw_tx(&[20], &[raw_record(26, &p26)]);
+        assert_eq!(reader.first(Lsn(7), &tx26), None);
+        assert_damaged(
+            &reader.repeat(Lsn(7), &tx26, &mut MockTables::default()),
+            "kind r26",
+        );
+    }
+    let bad_orig = Origin {
+        layer: Some(u64::MAX),
+        added_by: None,
+    };
+    let bad_now_k = NowSpec {
+        kind: 64,
+        lsn: Lsn(7),
+        note: None,
+    };
+    let bad_now_l = NowSpec {
+        kind: 1,
+        lsn: Lsn(8),
+        note: None,
+    };
+    for (orig, now, tx_lsn) in [
+        (bad_orig, now_plain(7), Lsn(7)),
+        (no_origin(), now_plain(0), Lsn(0)),
+        (no_origin(), bad_now_k, Lsn(7)),
+        (no_origin(), bad_now_l, Lsn(7)),
+    ] {
+        assert_eq!(
+            encode_insert(orig, &pl, now, &full0, &[], tx_lsn),
+            Err(StoreError::BadRecords)
+        );
+        assert_eq!(
+            encode_update(false, orig, &pl, now, false, &full0, &full0_v2, &[], tx_lsn),
+            Err(StoreError::BadRecords)
+        );
+        assert_eq!(
+            encode_combine(orig, &pl, now, 1, &g, &r, None, &[], tx_lsn),
+            Err(StoreError::BadRecords)
+        );
+    }
+    for (orig, kind, lsn, note, tx_lsn) in [
+        (bad_orig, 0, Lsn(7), None, Lsn(7)),
+        (no_origin(), 0, Lsn(5), None, Lsn(7)),
+        (no_origin(), 0, Lsn(7), Some(Lsn(7)), Lsn(7)),
+        (no_origin(), 0, Lsn(0), None, Lsn(0)),
+    ] {
+        let n = NowSpec { kind, lsn, note };
+        assert_eq!(
+            encode_delete(orig, &pl, n, &[], &full0, tx_lsn),
+            Err(StoreError::BadRecords)
+        );
+    }
+}
+
+#[test]
+fn records_cov_kept_encoding_and_field_errors() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+    let full0 = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"old")]);
+    let full0_v2 = part0(2, vec![plain_col(1, b"c-9"), plain_col(2, b"new")]);
+    let row_k = row_part_key(20, 1024, &rk, 0).unwrap();
+    let pl = place(20, 1024, rk.clone(), 0);
+    let g = partn(1, vec![plain_col(3, &zz(1))]);
+    let r = partn(1, vec![plain_col(3, &zz(2))]);
+    let n6 = NowSpec {
+        kind: 1,
+        lsn: Lsn(7),
+        note: Some(Lsn(6)),
+    };
+    let bad_entries = [
+        (6_u64, 64_u8, 5_u64, Vec::new()),
+        (8, 2, 5, Vec::new()),
+        (6, 2, 5, vec![1]),
+    ]
+    .map(|(at, kind, carried, contents)| KeptEntry {
+        at: Lsn(at),
+        kind,
+        carried: Lsn(carried),
+        note: None,
+        contents,
+    });
+    for entry in &bad_entries {
+        let k = std::slice::from_ref(entry);
+        assert_eq!(
+            encode_insert(no_origin(), &pl, n6, &full0, k, Lsn(7)),
+            Err(StoreError::BadRecords)
+        );
+        assert_eq!(
+            encode_update(
+                false,
+                no_origin(),
+                &pl,
+                n6,
+                false,
+                &full0,
+                &full0_v2,
+                k,
+                Lsn(7)
+            ),
+            Err(StoreError::BadRecords)
+        );
+        assert_eq!(
+            encode_combine(no_origin(), &pl, n6, 1, &g, &r, None, k, Lsn(7)),
+            Err(StoreError::BadRecords)
+        );
+    }
+    let del_n = NowSpec {
+        kind: 2,
+        lsn: Lsn(7),
+        note: Some(Lsn(6)),
+    };
+    assert_eq!(
+        encode_delete(
+            no_origin(),
+            &pl,
+            del_n,
+            std::slice::from_ref(&bad_entries[2]),
+            &[],
+            Lsn(7)
+        ),
+        Err(StoreError::BadRecords)
+    );
+    let kept_note = KeptEntry {
+        at: Lsn(6),
+        kind: 1,
+        carried: Lsn(5),
+        note: Some(Lsn(4)),
+        contents: full0.clone(),
+    };
+    let ins_k = encode_insert(no_origin(), &pl, n6, &full0_v2, &[kept_note], Lsn(7)).unwrap();
+    let ins_tx = build_tx(vec![20], &[ins_k]);
+    assert_eq!(
+        reader.first(Lsn(7), &ins_tx),
+        Some((ins_tx.len(), vec![20]))
+    );
+    let mut tables = MockTables::default();
+    reader.repeat(Lsn(7), &ins_tx, &mut tables).unwrap();
+    let pk = past_key(Table::Row, &row_k, Lsn(6)).unwrap();
+    assert_eq!(
+        tables.data.get(&(Table::Past, pk)),
+        Some(&Value {
+            kind: Kind::Ordinary,
+            lsn: Lsn(5),
+            older: Some(Lsn(4)),
+            contents: full0,
+        })
+    );
+}
+
+#[test]
+fn records_cov_kept_field_bounds() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+    let full0_v2 = part0(2, vec![plain_col(1, b"c-9"), plain_col(2, b"new")]);
+    for (at, carried, note) in [
+        (6_u64, 0_u64, None),
+        (6, 7, None),
+        (6, 5, Some(0)),
+        (6, 5, Some(6)),
+    ] {
+        let mut p = raw_place(&[0], 20, 1024, &rk, 0);
+        p.extend_from_slice(&raw_now(1, None, Some(at)));
+        put_bytes(&full0_v2, &mut p);
+        p.push(1);
+        p.push(2 | 64 | if note.is_some() { 128 } else { 0 });
+        put_var_u64(at, &mut p);
+        put_var_u64(carried, &mut p);
+        if let Some(n) = note {
+            put_var_u64(n, &mut p);
+        }
+        let tx = raw_tx(&[20], &[raw_record(2, &p)]);
+        assert_eq!(reader.first(Lsn(7), &tx), None);
+        assert_damaged(
+            &reader.repeat(Lsn(7), &tx, &mut MockTables::default()),
+            "kept fields",
+        );
+    }
+}
+
+#[test]
+fn records_cov_overflow_varint_and_encoder_errors() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+    let full0 = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"old")]);
+    let mut bad_tbl = vec![0_u8];
+    put_var_u64(20, &mut bad_tbl);
+    put_var_u64(u64::from(u32::MAX) + 1, &mut bad_tbl);
+    put_bytes(&rk, &mut bad_tbl);
+    bad_tbl.push(0);
+    bad_tbl.extend_from_slice(&raw_now(1, None, None));
+    put_bytes(&full0, &mut bad_tbl);
+    bad_tbl.push(0);
+    let tx_tbl = raw_tx(&[20], &[raw_record(2, &bad_tbl)]);
+    assert_eq!(reader.first(Lsn(7), &tx_tbl), None);
+    assert_damaged(
+        &reader.repeat(Lsn(7), &tx_tbl, &mut MockTables::default()),
+        "table overflow",
+    );
+
+    let bad_zz = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02];
+    let tx_suffix = once_key(20, OnceTarget::TxIdentity([0xCD; 18])).unwrap()[8..].to_vec();
+    let mut p9 = Vec::new();
+    put_bytes(&tx_suffix, &mut p9);
+    put_bytes(&bad_zz, &mut p9);
+    let mut p25 = vec![1_u8];
+    p25.extend_from_slice(&bad_zz);
+    for tx in [
+        raw_record(1, &bad_zz),
+        raw_tx(&[20], &[raw_record(9, &p9)]),
+        raw_tx(&[20], &[raw_record(25, &p25)]),
+    ] {
+        assert_eq!(reader.first(Lsn(7), &tx), None);
+        assert_damaged(
+            &reader.repeat(Lsn(7), &tx, &mut MockTables::default()),
+            "bad zigzag",
+        );
+    }
+
+    let ix = index_key(20, 5, &text_rk("x"), &rk).unwrap();
+    let bad_kept = KeptEntry {
+        at: Lsn(6),
+        kind: 2,
+        carried: Lsn(5),
+        note: None,
+        contents: vec![1],
+    };
+    let n6 = NowSpec {
+        kind: 1,
+        lsn: Lsn(7),
+        note: Some(Lsn(6)),
+    };
+    let bad_k = NowSpec {
+        kind: 64,
+        lsn: Lsn(7),
+        note: None,
+    };
+    assert_eq!(
+        encode_others(&[], &[], &[20], Lsn(0)),
+        Err(StoreError::BadRecords)
+    );
+    assert_eq!(
+        encode_others(&[], &[], &[u64::MAX], Lsn(7)),
+        Err(StoreError::BadRecords)
+    );
+    for (tree, now, contents, kept) in [
+        (99_u8, now_plain(7), &[][..], &[][..]),
+        (4, bad_k, &[], &[]),
+        (4, now_plain(7), b"x", &[]),
+        (4, n6, &[], std::slice::from_ref(&bad_kept)),
+    ] {
+        let line = OtherLine::Open {
+            tree,
+            owner: None,
+            is_entry: false,
+            key: ix.clone(),
+            now,
+            contents: contents.to_vec(),
+            kept: kept.to_vec(),
+        };
+        assert_eq!(
+            encode_others(&[], &[line], &[20], Lsn(7)),
+            Err(StoreError::BadRecords)
+        );
+    }
+    let tl = [TimelineEntry {
+        timeline: 1,
+        first: Lsn(1),
+        last: None,
+        lane: 1,
+    }];
+    assert_eq!(
+        encode_lane_opened(2, 1, Lsn(0), Lsn(0)),
+        Err(StoreError::BadRecords)
+    );
+    assert_eq!(
+        encode_branch_started(23, 20, Lsn(1), 1, Lsn(1), Lsn(0)),
+        Err(StoreError::BadRecords)
+    );
+    assert_eq!(
+        encode_tenant_arrived(20, [1; 16], 3, &tl, 0, Lsn(0)),
+        Err(StoreError::BadRecords)
+    );
+    assert_eq!(encode_undo(1, Lsn(1), Lsn(0)), Err(StoreError::BadRecords));
+}
+
+#[test]
+fn records_cov_row_modes_merge_and_past_put_errors() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+    let row_k = row_part_key(20, 1024, &rk, 0).unwrap();
+    let full0 = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"old")]);
+    let full0_v2 = part0(2, vec![plain_col(1, b"c-9"), plain_col(2, b"new")]);
+    let g = partn(1, vec![plain_col(3, &zz(1))]);
+    let r = partn(1, vec![plain_col(3, &zz(2))]);
+    let pl = place(20, 1024, rk.clone(), 0);
+    for kind in [3_u8, 23] {
+        let mut p = raw_place(&[0], 20, 1024, &rk, 0);
+        p.extend_from_slice(&raw_now(1, None, None));
+        p.push(2);
+        put_bytes(&full0, &mut p);
+        put_bytes(&full0_v2, &mut p);
+        p.push(0);
+        let tx = raw_tx(&[20], &[raw_record(kind, &p)]);
+        assert_eq!(reader.first(Lsn(7), &tx), None);
+        assert_damaged(
+            &reader.repeat(Lsn(7), &tx, &mut MockTables::default()),
+            "update mode",
+        );
+    }
+    let mut pc = raw_place(&[0], 20, 1024, &rk, 0);
+    pc.extend_from_slice(&raw_now(1, None, None));
+    pc.push(1);
+    put_bytes(&g, &mut pc);
+    put_bytes(&r, &mut pc);
+    pc.extend_from_slice(&[2, 0]);
+    let tx_cm = raw_tx(&[20], &[raw_record(5, &pc)]);
+    assert_eq!(reader.first(Lsn(7), &tx_cm), None);
+    assert_damaged(
+        &reader.repeat(Lsn(7), &tx_cm, &mut MockTables::default()),
+        "combine mode",
+    );
+    let delta_upd = encode_update(
+        false,
+        no_origin(),
+        &pl,
+        now_plain(7),
+        true,
+        &part0(1, vec![plain_col(2, b"old")]),
+        &part0(2, vec![plain_col(2, b"new")]),
+        &[],
+        Lsn(7),
+    )
+    .unwrap();
+    let delta_comb =
+        encode_combine(no_origin(), &pl, now_plain(7), 1, &g, &r, None, &[], Lsn(7)).unwrap();
+    for rec in [delta_upd, delta_comb] {
+        let mut corrupt = MockTables::default();
+        let _ = corrupt.data.insert(
+            (Table::Row, row_k.clone()),
+            Value {
+                kind: Kind::Ordinary,
+                lsn: Lsn(3),
+                older: None,
+                contents: vec![0xFF, 0xFF],
+            },
+        );
+        assert_damaged(
+            &reader.repeat(Lsn(7), &build_tx(vec![20], &[rec]), &mut corrupt),
+            "corrupt merge base",
+        );
+    }
+}
+
+#[test]
+fn records_cov_put_errors_and_delete_fits() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+    let full0 = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"old")]);
+    let full0_v2 = part0(2, vec![plain_col(1, b"c-9"), plain_col(2, b"new")]);
+    let pl = place(20, 1024, rk.clone(), 0);
+    let past_err = StoreError::Io("past fail".to_owned());
+    let kept_old = KeptEntry {
+        at: Lsn(6),
+        kind: 1,
+        carried: Lsn(4),
+        note: None,
+        contents: full0.clone(),
+    };
+    let n6 = NowSpec {
+        kind: 1,
+        lsn: Lsn(7),
+        note: Some(Lsn(6)),
+    };
+    let d6 = NowSpec {
+        kind: 2,
+        lsn: Lsn(7),
+        note: Some(Lsn(6)),
+    };
+    let ins_k = encode_insert(
+        no_origin(),
+        &pl,
+        n6,
+        &full0_v2,
+        std::slice::from_ref(&kept_old),
+        Lsn(7),
+    )
+    .unwrap();
+    let del_k = encode_delete(no_origin(), &pl, d6, &[kept_old], &[], Lsn(7)).unwrap();
+    for rec in [ins_k, del_k] {
+        let mut t = MockTables {
+            fail_put: Some(past_err.clone()),
+            ..Default::default()
+        };
+        let _ = t.ignored.insert(Table::Row);
+        assert_eq!(
+            reader.repeat(Lsn(7), &build_tx(vec![20], &[rec]), &mut t),
+            Err(past_err.clone())
+        );
+    }
+    let plk = plugin_key(20, 9, b"idx").unwrap();
+    let oth_k = encode_others(
+        &[],
+        &[OtherLine::Open {
+            tree: 6,
+            owner: None,
+            is_entry: false,
+            key: plk.clone(),
+            now: n6,
+            contents: b"new".to_vec(),
+            kept: vec![KeptEntry {
+                at: Lsn(6),
+                kind: 1,
+                carried: Lsn(4),
+                note: None,
+                contents: b"old".to_vec(),
+            }],
+        }],
+        &[20],
+        Lsn(7),
+    )
+    .unwrap();
+    for ignore in [Table::Plugin, Table::Past] {
+        let mut t = MockTables {
+            fail_put: Some(past_err.clone()),
+            ..Default::default()
+        };
+        let _ = t.ignored.insert(ignore);
+        assert_eq!(
+            reader.repeat(
+                Lsn(7),
+                &build_tx(vec![20], std::slice::from_ref(&oth_k)),
+                &mut t
+            ),
+            Err(past_err.clone())
+        );
+    }
+    let tx_suffix = once_key(20, OnceTarget::TxIdentity([0xCD; 18])).unwrap()[8..].to_vec();
+    let mut once_c = Vec::new();
+    put_var_i64(1, &mut once_c);
+    once_c.extend_from_slice(&[0x11; 16]);
+    once_c.extend_from_slice(&[1, 1]);
+    let once_rec = encode_once(&tx_suffix, &once_c).unwrap();
+    let mut t_once = MockTables {
+        fail_put: Some(past_err.clone()),
+        ..Default::default()
+    };
+    assert_eq!(
+        reader.repeat(Lsn(7), &build_tx(vec![20], &[once_rec]), &mut t_once),
+        Err(past_err)
+    );
+}
+
+#[test]
+fn records_cov_delete_seen_and_r26_fits() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+    let full0 = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"old")]);
+    let plk = plugin_key(20, 9, b"idx").unwrap();
+    let mut p_del_seen = raw_place(&[0], 20, 1024, &rk, 0);
+    p_del_seen.extend_from_slice(&raw_now(2, None, Some(7)));
+    p_del_seen.push(0);
+    put_bytes(&full0, &mut p_del_seen);
+    let tx_del_seen = raw_tx(&[20], &[raw_record(4, &p_del_seen)]);
+    assert_eq!(reader.first(Lsn(7), &tx_del_seen), None);
+    assert_damaged(
+        &reader.repeat(Lsn(7), &tx_del_seen, &mut MockTables::default()),
+        "delete seen",
+    );
+    let mut p_oth_fit = vec![0, 1, 0, 6];
+    put_bytes(&plk, &mut p_oth_fit);
+    p_oth_fit.extend_from_slice(&raw_now(1, None, None));
+    put_bytes(b"new", &mut p_oth_fit);
+    p_oth_fit.extend_from_slice(&[1, 1 | 64]);
+    put_var_u64(6, &mut p_oth_fit);
+    put_var_u64(4, &mut p_oth_fit);
+    put_bytes(b"old", &mut p_oth_fit);
+    let tx_oth_fit = raw_tx(&[20], &[raw_record(26, &p_oth_fit)]);
+    assert_eq!(reader.first(Lsn(7), &tx_oth_fit), None);
+    assert_damaged(
+        &reader.repeat(Lsn(7), &tx_oth_fit, &mut MockTables::default()),
+        "r26 fits",
+    );
+}
+
+#[test]
+fn records_cov_bad_parts_and_trailing_bytes() {
+    let rk = text_rk("c-9");
+    let full0 = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"old")]);
+    let g = partn(1, vec![plain_col(3, &zz(1))]);
+    let pl = place(20, 1024, rk.clone(), 0);
+    let del2 = NowSpec {
+        kind: 2,
+        lsn: Lsn(7),
+        note: None,
+    };
+    let del0 = NowSpec {
+        kind: 0,
+        lsn: Lsn(7),
+        note: None,
+    };
+    let k = [KeptEntry {
+        at: Lsn(6),
+        kind: 1,
+        carried: Lsn(4),
+        note: None,
+        contents: full0.clone(),
+    }];
+    assert_eq!(
+        encode_combine(
+            no_origin(),
+            &pl,
+            now_plain(7),
+            1,
+            &g,
+            &[0xFF, 0xFF],
+            None,
+            &[],
+            Lsn(7)
+        ),
+        Err(StoreError::BadRecords)
+    );
+    assert_eq!(
+        encode_update(
+            false,
+            no_origin(),
+            &pl,
+            now_plain(7),
+            false,
+            &full0,
+            &[0xFF, 0xFF],
+            &[],
+            Lsn(7)
+        ),
+        Err(StoreError::BadRecords)
+    );
+    assert_eq!(
+        encode_delete(no_origin(), &pl, del2, &k, &[], Lsn(7)),
+        Err(StoreError::BadRecords)
+    );
+    assert_eq!(
+        encode_delete(no_origin(), &pl, del0, &[], &[0xFF, 0xFF], Lsn(7)),
+        Err(StoreError::BadRecords)
+    );
+    assert_eq!(
+        encode_range_drop(20, 99, &20_u64.to_be_bytes(), &21_u64.to_be_bytes()),
+        Err(StoreError::BadRecords)
+    );
+}
+
+#[test]
+fn records_cov_trailing_bytes() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+    let actor = int_rk(1);
+    let mut c1 = Vec::new();
+    put_var_i64(1, &mut c1);
+    put_var_u64(1, &mut c1);
+    put_var_u64(20, &mut c1);
+    put_var_u64(1, &mut c1);
+    put_bytes(&actor, &mut c1);
+    put_bytes(&[], &mut c1);
+    put_var_u64(0, &mut c1);
+    c1.extend_from_slice(&77_u64.to_le_bytes());
+    put_var_u64(4, &mut c1);
+    put_var_u64(1, &mut c1);
+    put_var_u64(0, &mut c1);
+    c1.push(0);
+    assert_eq!(reader.first(Lsn(7), &raw_record(1, &c1)), None);
+    let tx_suffix = once_key(20, OnceTarget::TxIdentity([0xCD; 18])).unwrap()[8..].to_vec();
+    let mut once_c = Vec::new();
+    put_var_i64(1, &mut once_c);
+    once_c.extend_from_slice(&[0x11; 16]);
+    once_c.extend_from_slice(&[1, 1]);
+    let mut p9 = Vec::new();
+    put_bytes(&tx_suffix, &mut p9);
+    put_bytes(&once_c, &mut p9);
+    p9.push(0);
+    assert_eq!(
+        reader.first(Lsn(7), &raw_tx(&[20], &[raw_record(9, &p9)])),
+        None
+    );
+    let mut p22 = Vec::new();
+    put_var_u64(20, &mut p22);
+    p22.push(4);
+    put_bytes(&20_u64.to_be_bytes(), &mut p22);
+    put_bytes(&21_u64.to_be_bytes(), &mut p22);
+    p22.push(0);
+    assert_eq!(
+        reader.first(Lsn(7), &raw_tx(&[20], &[raw_record(22, &p22)])),
+        None
+    );
+    let uk = unique_key(20, 6, &text_rk("u")).unwrap();
+    let mut uk_tail = Vec::new();
+    put_bytes(&rk, &mut uk_tail);
+    uk_tail.push(0);
+    let line = OtherLine::Open {
+        tree: 3,
+        owner: None,
+        is_entry: false,
+        key: uk,
+        now: now_plain(7),
+        contents: uk_tail,
+        kept: Vec::new(),
+    };
+    assert_eq!(
+        encode_others(&[], &[line], &[20], Lsn(7)),
+        Err(StoreError::BadRecords)
+    );
+}
+
+#[test]
+fn records_cov_inner_truncation_row_and_once() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+    let full0 = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"old")]);
+    let full0_v2 = part0(2, vec![plain_col(1, b"c-9"), plain_col(2, b"new")]);
+    let g = partn(1, vec![plain_col(3, &zz(1))]);
+    let r = partn(1, vec![plain_col(3, &zz(2))]);
+    let orig = Origin {
+        layer: Some(21),
+        added_by: Some((OriginKind::Hook, 9)),
+    };
+    let pl = place(20, 1024, rk, 0);
+    let kept_exp = KeptEntry {
+        at: Lsn(5),
+        kind: 1,
+        carried: Lsn(4),
+        note: Some(Lsn(3)),
+        contents: full0.clone(),
+    };
+    let tx_suffix = once_key(20, OnceTarget::TxIdentity([0xCD; 18])).unwrap()[8..].to_vec();
+    let mut once_c = Vec::new();
+    put_var_i64(1, &mut once_c);
+    once_c.extend_from_slice(&[0x11; 16]);
+    once_c.extend_from_slice(&[1, 0]);
+    put_bytes(b"ok", &mut once_c);
+    let n1 = NowSpec {
+        kind: 1,
+        lsn: Lsn(6),
+        note: Some(Lsn(5)),
+    };
+    let n2 = NowSpec {
+        kind: 2,
+        lsn: Lsn(6),
+        note: Some(Lsn(5)),
+    };
+    let n_no = NowSpec {
+        kind: 1,
+        lsn: Lsn(6),
+        note: None,
+    };
+    let k_ref = std::slice::from_ref(&kept_exp);
+    let samples = [
+        encode_commit(&commit_header(vec![20], 0)).unwrap(),
+        encode_insert(orig, &pl, n1, &full0_v2, k_ref, Lsn(7)).unwrap(),
+        encode_update(
+            false,
+            orig,
+            &pl,
+            n1,
+            false,
+            &full0,
+            &full0_v2,
+            k_ref,
+            Lsn(7),
+        )
+        .unwrap(),
+        encode_update(true, orig, &pl, n_no, false, &full0, &full0_v2, &[], Lsn(7)).unwrap(),
+        encode_delete(orig, &pl, n2, k_ref, &[], Lsn(7)).unwrap(),
+        encode_combine(orig, &pl, n_no, 1, &g, &r, Some(&full0_v2), &[], Lsn(7)).unwrap(),
+        encode_once(&tx_suffix, &once_c).unwrap(),
+    ];
+    for rec in &samples {
+        let (kind, body) = record_payload(rec);
+        for cut in 0..body.len() {
+            let trunc = raw_record(kind, &body[..cut]);
+            let tx = if kind == 1 {
+                trunc
+            } else {
+                raw_tx(&[20], &[trunc])
+            };
+            assert_eq!(reader.first(Lsn(7), &tx), None, "kind {kind} cut {cut}");
+            assert_damaged(
+                &reader.repeat(Lsn(7), &tx, &mut MockTables::default()),
+                "row trunc",
+            );
+        }
+    }
+    for cut in 0..once_c.len() {
+        let mut p9 = Vec::new();
+        put_bytes(&tx_suffix, &mut p9);
+        put_bytes(&once_c[..cut], &mut p9);
+        let tx9 = raw_tx(&[20], &[raw_record(9, &p9)]);
+        assert_eq!(reader.first(Lsn(7), &tx9), None, "r9 cut {cut}");
+        assert_damaged(
+            &reader.repeat(Lsn(7), &tx9, &mut MockTables::default()),
+            "r9 trunc",
+        );
+    }
+}
+
+#[test]
+fn records_cov_inner_truncation_control_and_r26() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+    let pl = place(20, 1024, rk, 0);
+    let tl = [TimelineEntry {
+        timeline: 1,
+        first: Lsn(1),
+        last: None,
+        lane: 1,
+    }];
+    let plk = plugin_key(20, 9, b"p").unwrap();
+    let key_id = [0x42_u8; 16];
+    let r26 = encode_others(
+        &[vec![key_id]],
+        &[
+            OtherLine::Sealed {
+                set_index: 0,
+                owner: Some(20),
+                tree: 4,
+                sealed: vec![0xAA; 32],
+            },
+            OtherLine::Open {
+                tree: 6,
+                owner: Some(20),
+                is_entry: false,
+                key: plk,
+                now: now_plain(7),
+                contents: b"v".to_vec(),
+                kept: Vec::new(),
+            },
+        ],
+        &[20, 21],
+        Lsn(7),
+    )
+    .unwrap();
+    let samples = [
+        (
+            vec![20],
+            encode_branch_started(23, 20, Lsn(6), 1, Lsn(1), Lsn(7)).unwrap(),
+        ),
+        (vec![20], encode_layer_event(11, 23, None).unwrap()),
+        (vec![20], encode_layer_event(13, 24, Some(1)).unwrap()),
+        (vec![20], encode_layer_event(15, 24, Some(1)).unwrap()),
+        (
+            vec![20],
+            encode_tenant_arrived(20, [1; 16], 3, &tl, 9, Lsn(7)).unwrap(),
+        ),
+        (vec![20], encode_tenant_left(20, 4).unwrap()),
+        (vec![20], encode_schema_event(2, None).unwrap()),
+        (vec![20], encode_schema_event(2, Some((1, 3))).unwrap()),
+        (
+            vec![20],
+            encode_erasure(&[[1; 16]], std::slice::from_ref(&pl)).unwrap(),
+        ),
+        (
+            vec![20],
+            encode_range_drop(20, 4, &20_u64.to_be_bytes(), &21_u64.to_be_bytes()).unwrap(),
+        ),
+        (vec![20], encode_undo(1, Lsn(5), Lsn(7)).unwrap()),
+        (vec![20], encode_clock(1, -500).unwrap()),
+        (vec![20, 21], r26),
+        (vec![20], encode_lane_opened(2, 1, Lsn(6), Lsn(7)).unwrap()),
+        (vec![20], encode_restore_mark(20, [9; 8]).unwrap()),
+    ];
+    for (tenants, rec) in &samples {
+        let (kind, body) = record_payload(rec);
+        for cut in 0..body.len() {
+            let tx = raw_tx(tenants, &[raw_record(kind, &body[..cut])]);
+            assert_eq!(reader.first(Lsn(7), &tx), None, "kind {kind} cut {cut}");
+            assert_damaged(
+                &reader.repeat(Lsn(7), &tx, &mut MockTables::default()),
+                "ctrl trunc",
+            );
+        }
+    }
+}
+
+#[test]
+fn records_cov_malformed_counts_and_headers() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+    let full0 = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"old")]);
+    let full0_v2 = part0(2, vec![plain_col(1, b"c-9"), plain_col(2, b"new")]);
+    let ix = index_key(20, 5, &text_rk("x"), &rk).unwrap();
+    let key_id = [0x42_u8; 16];
+    let mut bad_who = Vec::new();
+    put_var_i64(1, &mut bad_who);
+    put_var_u64(1, &mut bad_who);
+    put_var_u64(20, &mut bad_who);
+    put_var_u64(u64::MAX, &mut bad_who);
+    assert_eq!(reader.first(Lsn(7), &raw_record(1, &bad_who)), None);
+    let mut bad_lines = vec![0_u8];
+    put_var_u64(u64::MAX, &mut bad_lines);
+    assert_eq!(
+        reader.first(Lsn(7), &raw_tx(&[20], &[raw_record(26, &bad_lines)])),
+        None
+    );
+    let mut bad_places = Vec::new();
+    put_var_u64(1, &mut bad_places);
+    bad_places.extend_from_slice(&[1_u8; 16]);
+    put_var_u64(u64::MAX, &mut bad_places);
+    assert_eq!(
+        reader.first(Lsn(7), &raw_tx(&[20], &[raw_record(21, &bad_places)])),
+        None
+    );
+    let mut bad_set = vec![
+        0, 1, 1, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01, 4,
+    ];
+    put_bytes(&[0; 32], &mut bad_set);
+    assert_eq!(
+        reader.first(Lsn(7), &raw_tx(&[20], &[raw_record(26, &bad_set)])),
+        None
+    );
+    let mut bad_tree = vec![0, 1, 0, 99];
+    put_bytes(&ix, &mut bad_tree);
+    bad_tree.extend_from_slice(&raw_now(1, None, None));
+    bad_tree.push(0);
+    assert_eq!(
+        reader.first(Lsn(7), &raw_tx(&[20], &[raw_record(26, &bad_tree)])),
+        None
+    );
+    let mut bad_owner = vec![1, 1];
+    bad_owner.extend_from_slice(&key_id);
+    bad_owner.extend_from_slice(&[1, 3, 0]);
+    put_var_u64(u64::MAX, &mut bad_owner);
+    bad_owner.push(4);
+    put_bytes(&[0; 32], &mut bad_owner);
+    assert_eq!(
+        reader.first(Lsn(7), &raw_tx(&[20, 21], &[raw_record(26, &bad_owner)])),
+        None
+    );
+    let mut bad_orig = vec![1_u8];
+    put_var_u64(u64::MAX, &mut bad_orig);
+    let mut p_orig = raw_place(&bad_orig, 20, 1024, &rk, 0);
+    p_orig.extend_from_slice(&raw_now(1, None, None));
+    put_bytes(&full0, &mut p_orig);
+    p_orig.push(0);
+    assert_eq!(
+        reader.first(Lsn(7), &raw_tx(&[20], &[raw_record(2, &p_orig)])),
+        None
+    );
+    for bad_now in [
+        raw_now(1, Some(7), None),
+        raw_now(1, Some(0), None),
+        raw_now(1, None, Some(8)),
+        raw_now(1, None, Some(0)),
+    ] {
+        let mut p = raw_place(&[0], 20, 1024, &rk, 0);
+        p.extend_from_slice(&bad_now);
+        put_bytes(&full0, &mut p);
+        p.push(0);
+        assert_eq!(
+            reader.first(Lsn(7), &raw_tx(&[20], &[raw_record(2, &p)])),
+            None
+        );
+    }
+    for bad_at in [0_u64, 7] {
+        let mut p = raw_place(&[0], 20, 1024, &rk, 0);
+        p.extend_from_slice(&raw_now(1, None, Some(bad_at)));
+        put_bytes(&full0_v2, &mut p);
+        p.extend_from_slice(&[1, 2 | 64]);
+        put_var_u64(bad_at, &mut p);
+        put_var_u64(1, &mut p);
+        assert_eq!(
+            reader.first(Lsn(7), &raw_tx(&[20], &[raw_record(2, &p)])),
+            None
+        );
+    }
+    let mut bad_ids = vec![1, 1];
+    bad_ids.extend_from_slice(&[1; 15]);
+    assert_eq!(
+        reader.first(Lsn(7), &raw_tx(&[20], &[raw_record(26, &bad_ids)])),
+        None
+    );
+    assert_eq!(
+        reader.first(Lsn(7), &raw_tx(&[20], &[raw_record(21, &[0, 0])])),
+        None
+    );
+}
+
+#[test]
+fn records_cov_final_reachable_edges() {
+    let reader = FormatReader::new();
+    let rk = text_rk("c-9");
+    let full0 = part0(1, vec![plain_col(1, b"c-9"), plain_col(2, b"old")]);
+    let full0_v2 = part0(2, vec![plain_col(1, b"c-9"), plain_col(2, b"new")]);
+    let g = partn(1, vec![plain_col(3, &zz(1))]);
+    let r = partn(1, vec![plain_col(3, &zz(2))]);
+
+    // take_kept: count = 2 where entry 1 leaves 0 bytes (L590) or 1 byte `2 | 64` (L593).
+    for (entry1, tail) in [
+        (&[2_u8 | 64 | 128, 5, 4, 3][..], &[][..]),
+        (&[2_u8 | 64, 5, 4][..], &[2 | 64][..]),
+    ] {
+        let mut p = raw_place(&[0], 20, 1024, &rk, 0);
+        p.extend_from_slice(&raw_now(1, None, Some(6)));
+        put_bytes(&full0_v2, &mut p);
+        p.push(2);
+        p.extend_from_slice(entry1);
+        p.extend_from_slice(tail);
+        let tx = raw_tx(&[20], &[raw_record(2, &p)]);
+        assert_eq!(reader.first(Lsn(7), &tx), None);
+        assert_damaged(
+            &reader.repeat(Lsn(7), &tx, &mut MockTables::default()),
+            "take_kept eof",
+        );
+    }
+
+    // Record 5 combine mode 1 with corrupt whole row part (L862).
+    let mut pc = raw_place(&[0], 20, 1024, &rk, 0);
+    pc.extend_from_slice(&raw_now(1, None, None));
+    pc.push(1);
+    put_bytes(&g, &mut pc);
+    put_bytes(&r, &mut pc);
+    pc.push(1);
+    put_bytes(&[0xFF, 0xFF], &mut pc);
+    pc.push(0);
+    let tx_c = raw_tx(&[20], &[raw_record(5, &pc)]);
+    assert_eq!(reader.first(Lsn(7), &tx_c), None);
+    assert_damaged(
+        &reader.repeat(Lsn(7), &tx_c, &mut MockTables::default()),
+        "combine whole",
+    );
+
+    // Record 4 delete with trailing byte (L926).
+    let mut pd = raw_place(&[0], 20, 1024, &rk, 0);
+    pd.extend_from_slice(&raw_now(0, None, None));
+    pd.push(0);
+    put_bytes(&full0, &mut pd);
+    pd.push(0);
+    let tx_d = raw_tx(&[20], &[raw_record(4, &pd)]);
+    assert_eq!(reader.first(Lsn(7), &tx_d), None);
+    assert_damaged(
+        &reader.repeat(Lsn(7), &tx_d, &mut MockTables::default()),
+        "delete tail",
+    );
+
+    // Record 26 unique contents with truncated varint length or empty row key (L1220).
+    let uk = unique_key(20, 6, &text_rk("u")).unwrap();
+    for bad_contents in [vec![0x80], vec![0]] {
+        let bad_uk = OtherLine::Open {
+            tree: 3,
+            owner: None,
+            is_entry: false,
+            key: uk.clone(),
+            now: now_plain(7),
+            contents: bad_contents,
+            kept: Vec::new(),
+        };
+        assert_eq!(
+            encode_others(&[], &[bad_uk], &[20], Lsn(7)),
+            Err(StoreError::BadRecords)
+        );
+    }
+
+    // Record 26 sealed line with truncated varint set_index (L1320).
+    let bad_si = [0, 1, 1, 0x80, 0x80, 0x80, 0x80];
+    let tx_si = raw_tx(&[20], &[raw_record(26, &bad_si)]);
+    assert_eq!(reader.first(Lsn(7), &tx_si), None);
+    assert_damaged(
+        &reader.repeat(Lsn(7), &tx_si, &mut MockTables::default()),
+        "r26 set_index varint",
+    );
+
+    // encode_other_line unexpected contents when now.kind == 2 on Index (L1456).
+    let ix = index_key(20, 5, &text_rk("x"), &rk).unwrap();
+    let bad_body = OtherLine::Open {
+        tree: 4,
+        owner: None,
+        is_entry: false,
+        key: ix,
+        now: NowSpec {
+            kind: 2,
+            lsn: Lsn(7),
+            note: None,
+        },
+        contents: b"x".to_vec(),
+        kept: Vec::new(),
+    };
+    assert_eq!(
+        encode_others(&[], &[bad_body], &[20], Lsn(7)),
+        Err(StoreError::BadRecords)
+    );
 }
