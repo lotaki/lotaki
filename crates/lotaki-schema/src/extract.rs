@@ -1671,12 +1671,14 @@ fn atomic_write(out_path: &Path, bytes: &[u8]) -> Result<(), SchemaError> {
             .open(&tmp_path),
     )?;
     let mut guard = TempGuard(Some(tmp_path.clone()));
-    io_res(
-        &tmp_path,
-        tmp_file.write_all(bytes).and_then(|()| tmp_file.sync_all()),
-    )?;
-    drop(tmp_file);
-    io_res(out_path, fs::rename(&tmp_path, out_path))?;
+    let write_res = tmp_file
+        .write_all(bytes)
+        .and_then(|()| tmp_file.sync_all())
+        .and_then(|()| {
+            drop(tmp_file);
+            fs::rename(&tmp_path, out_path)
+        });
+    io_res(out_path, write_res)?;
     guard.0 = None;
     let dir = io_res(parent, File::open(parent))?;
     io_res(parent, dir.sync_all())
