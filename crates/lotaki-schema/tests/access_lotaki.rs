@@ -227,6 +227,10 @@ fn accepts_plugin_blocks_and_rejects_tabs_in_indented_blocks() {
         "\tagent triage:\n  model = \"x\"\n",
         "tab on plugin header line",
     );
+    assert_drift(
+        "agent triage { model = \"x\"",
+        "unclosed brace in plugin block",
+    );
     assert_ok(
         "agent triage:\n  model = \"x\"\n  tools:\n    search:\n      limit = 5\n  next = \"y\"\n",
         "spaces-only deeply nested plugin block",

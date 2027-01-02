@@ -2723,3 +2723,520 @@ fn write_schema_file_covers_main_rs_cfg_test_inline_mod_and_atomic_errors() {
         "write in read-only dir must fail: {create_err:?}"
     );
 }
+
+#[test]
+fn schema_file_rejects_every_table_column_and_item_type_mismatch() {
+    let base_bytes = encode_schema_file(&rich_schema()).expect("encode rich");
+    let bad = || JVal::Num("0".to_owned());
+    let obj = |pairs: Vec<(&str, JVal)>| {
+        JVal::Obj(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+    };
+    let set_first_elem_field = |t: &mut [(String, JVal)], arr_key: &str, field: &str, val: JVal| {
+        let JVal::Arr(items) = &mut t.iter_mut().find(|(k, _)| k == arr_key).expect(arr_key).1
+        else {
+            panic!("{arr_key} must be array");
+        };
+        let JVal::Obj(item) = &mut items[0] else {
+            panic!("{arr_key}[0] must be object");
+        };
+        j_set_field(item, field, val);
+    };
+
+    assert_rich_mut_err(&base_bytes, "choice variants non-array", |r| {
+        j_set_field(
+            r,
+            "choices",
+            JVal::Arr(vec![obj(vec![
+                ("name", JVal::Str("st".to_owned())),
+                ("variants", bad()),
+            ])]),
+        );
+    });
+    assert_rich_mut_err(&base_bytes, "root tables non-array", |r| {
+        j_set_field(r, "tables", bad());
+    });
+    assert_rich_mut_err(&base_bytes, "table element non-object", |r| {
+        j_set_field(r, "tables", JVal::Arr(vec![bad()]));
+    });
+    for key in [
+        "columns",
+        "indexes",
+        "links",
+        "meaning",
+        "search",
+        "unique_groups",
+        "history",
+        "is_people",
+        "merge",
+        "name",
+        "shared",
+        "ttl",
+    ] {
+        assert_rich_mut_err(&base_bytes, &format!("table.{key}"), |r| {
+            j_mutate_rich_table(r, |t| j_set_field(t, key, bad()));
+        });
+    }
+    assert_rich_mut_err(&base_bytes, "column element non-object", |r| {
+        j_mutate_rich_table(r, |t| j_set_field(t, "columns", JVal::Arr(vec![bad()])));
+    });
+    for key in ["protection", "name", "never_log", "optional", "unique"] {
+        assert_rich_mut_err(&base_bytes, &format!("column.{key}"), |r| {
+            j_mutate_rich_table(r, |t| set_first_elem_field(t, "columns", key, bad()));
+        });
+    }
+    for key in ["can_hide", "personal", "personal_by", "sealed"] {
+        assert_rich_mut_err(&base_bytes, &format!("protection.{key}"), |r| {
+            j_mutate_rich_table(r, |t| {
+                let JVal::Arr(cols) = &mut t.iter_mut().find(|(k, _)| k == "columns").expect("c").1
+                else {
+                    panic!("columns must be array");
+                };
+                let JVal::Obj(col0) = &mut cols[0] else {
+                    panic!("col0 must be object");
+                };
+                let JVal::Obj(prot) = &mut col0
+                    .iter_mut()
+                    .find(|(k, _)| k == "protection")
+                    .expect("protection")
+                    .1
+                else {
+                    panic!("protection must be object");
+                };
+                j_set_field(prot, key, bad());
+            });
+        });
+    }
+}
+
+#[test]
+fn schema_file_rejects_every_nested_entry_and_ty_field_mismatch() {
+    let base_bytes = encode_schema_file(&rich_schema()).expect("encode rich");
+    let bad = || JVal::Num("0".to_owned());
+    let obj = |pairs: Vec<(&str, JVal)>| {
+        JVal::Obj(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+    };
+    let set_first_elem_field = |t: &mut [(String, JVal)], arr_key: &str, field: &str, val: JVal| {
+        let JVal::Arr(items) = &mut t.iter_mut().find(|(k, _)| k == arr_key).expect(arr_key).1
+        else {
+            panic!("{arr_key} must be array");
+        };
+        let JVal::Obj(item) = &mut items[0] else {
+            panic!("{arr_key}[0] must be object");
+        };
+        j_set_field(item, field, val);
+    };
+
+    for (arr, key, val) in [
+        ("indexes", "columns", bad()),
+        ("indexes", "name", bad()),
+        ("indexes", "unique", bad()),
+        ("links", "delete_with", bad()),
+        ("links", "name", bad()),
+        ("links", "source_columns", bad()),
+        ("links", "target_table", bad()),
+        ("meaning", "from", bad()),
+        ("meaning", "name", bad()),
+        ("meaning", "size", JVal::Str("bad".to_owned())),
+        ("search", "columns", bad()),
+        ("search", "name", bad()),
+    ] {
+        assert_rich_mut_err(&base_bytes, &format!("{arr}.{key}"), |r| {
+            j_mutate_rich_table(r, |t| set_first_elem_field(t, arr, key, val));
+        });
+    }
+    for (label, bad_ty) in [
+        (
+            "scalar scale+type non-str",
+            obj(vec![
+                ("kind", JVal::Str("scalar".to_owned())),
+                (
+                    "scalar",
+                    obj(vec![("scale", JVal::Num("2".to_owned())), ("type", bad())]),
+                ),
+            ]),
+        ),
+        (
+            "scalar decimal scale non-u32",
+            obj(vec![
+                ("kind", JVal::Str("scalar".to_owned())),
+                (
+                    "scalar",
+                    obj(vec![
+                        ("scale", JVal::Str("bad".to_owned())),
+                        ("type", JVal::Str("decimal".to_owned())),
+                    ]),
+                ),
+            ]),
+        ),
+        (
+            "scalar type non-str",
+            obj(vec![
+                ("kind", JVal::Str("scalar".to_owned())),
+                ("scalar", obj(vec![("type", bad())])),
+            ]),
+        ),
+        ("ty single-key kind non-str", obj(vec![("kind", bad())])),
+        (
+            "ty scalar kind non-str",
+            obj(vec![("kind", bad()), ("scalar", obj(Vec::new()))]),
+        ),
+        (
+            "ty array bad scalar",
+            obj(vec![
+                ("kind", JVal::Str("array".to_owned())),
+                ("scalar", JVal::Str("bad".to_owned())),
+            ]),
+        ),
+        (
+            "ty choice name non-str",
+            obj(vec![
+                ("kind", JVal::Str("choice".to_owned())),
+                ("name", bad()),
+            ]),
+        ),
+        (
+            "ty named kind non-str",
+            obj(vec![
+                ("kind", bad()),
+                ("name", JVal::Str("status".to_owned())),
+            ]),
+        ),
+    ] {
+        assert_rich_mut_err(&base_bytes, label, |r| {
+            j_mutate_rich_table(r, |t| set_first_elem_field(t, "columns", "ty", bad_ty));
+        });
+    }
+}
+
+type ExtractErrCase = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
+#[test]
+fn extract_covers_remaining_lexer_parser_and_resolve_error_paths() {
+    let ok = extract_schema_from_sources(
+        &[src(
+            "./src/lib.rs",
+            "const R_UNDER: u64 = r#_raw;\n#[derive(Table)] struct T { #[key] id: Id<T> }\napp! { A { tables: [T] } }\n#[allow(dead_code)]",
+        )],
+        None,
+    )
+    .expect("curdir prefix, raw underscore ident, trailing attr");
+    assert_eq!(ok.tables.len(), 1);
+
+    let cases: &[ExtractErrCase] = &[
+        ("unclosed byte string", "const B: &[u8] = b\"unclosed", &[]),
+        ("unclosed inner attr", "#![allow(dead_code)", &[]),
+        ("unclosed outer attr", "#[allow(dead_code)", &[]),
+        ("non-ident attr path", "#[123] struct X;", &[]),
+        ("unclosed attr args", "#[allow(dead_code]", &[]),
+        ("unclosed use brace", "use { a", &[]),
+        ("bad item in use brace", "use { 123 };", &[]),
+        ("non-ident use head", "use 123;", &[]),
+        ("non-ident use segment", "use a::123;", &[]),
+        ("non-ident use alias", "use a as 123;", &[]),
+        ("use super self at root", "use super::self;", &[]),
+        (
+            "non-path field type",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, x: 123 } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "non-path type arg",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, x: Option<;> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "unclosed generic angle",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, x: Option<String } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "unclosed tuple struct",
+            "#[derive(Table)] struct Tup(Id<Tup>",
+            &[],
+        ),
+        (
+            "unclosed table struct body",
+            "#[derive(Table)] struct T { #[key] id: Id<T>",
+            &[],
+        ),
+        (
+            "bad field attr",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, #[ x: i64 } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "bad field vis",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, pub(crate x: i64 } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "non-ident field name",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, 123: i64 } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "non-ident choice name",
+            "#[derive(Choice)] enum 123 {}",
+            &[],
+        ),
+        ("unclosed choice body", "#[derive(Choice)] enum E { A", &[]),
+        ("bad variant attr", "#[derive(Choice)] enum E { #[ A }", &[]),
+        (
+            "non-ident variant name",
+            "#[derive(Choice)] enum E { 123 }",
+            &[],
+        ),
+        ("unclosed app parens", "app!(A { tables: [T] }", &[]),
+        ("non-delim app macro", "app! 123", &[]),
+        ("non-ident app name", "app! { 123 {} }", &[]),
+        ("missing app body brace", "app! { A }", &[]),
+        ("non-ident app field", "app! { A { 123: [] } }", &[]),
+        ("missing app colon", "app! { A { tables [] } }", &[]),
+        ("non-bracket app tables", "app! { A { tables: 123 } }", &[]),
+        ("non-path app table", "app! { A { tables: [123] } }", &[]),
+        (
+            "non-path app table seg",
+            "app! { A { tables: [a::123] } }",
+            &[],
+        ),
+        (
+            "non-str app access",
+            "app! { A { tables: [T], access: 123 } }",
+            &[],
+        ),
+        ("unclosed fn tail", "fn f() {", &[]),
+        (
+            "lex error in child mod",
+            "mod bad;",
+            &[("src/bad.rs", "/* unclosed")],
+        ),
+        ("unclosed cfg test tail", "#[cfg(test)] fn f() {", &[]),
+        (
+            "parse error in child mod",
+            "mod bad;",
+            &[("src/bad.rs", "use 123;")],
+        ),
+        ("unclosed inline mod", "mod inline {", &[]),
+        ("parse error in inline mod", "mod inline { use 123; }", &[]),
+        ("missing use semi", "use crate::foo", &[]),
+        ("unclosed plain struct", "struct Plain {", &[]),
+        ("unclosed plain enum", "enum Plain {", &[]),
+        (
+            "super link from root",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, l: Link<super::Foo> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "link missing parent mod",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, l: Link<crate::no_mod::Item> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "link missing leaf in mod",
+            "mod em;\n#[derive(Table)] struct T { #[key] id: Id<T>, l: Link<crate::em::Missing> } app! { A { tables: [T] } }",
+            &[("src/em.rs", "use crate::T;\n")],
+        ),
+    ];
+    assert_extract_invalid_cases(cases);
+}
+
+fn assert_extract_invalid_cases(cases: &[ExtractErrCase]) {
+    for (label, lib, extras) in cases {
+        let mut files = vec![src("src/lib.rs", lib)];
+        for (p, c) in *extras {
+            files.push(src(p, c));
+        }
+        let res = extract_schema_from_sources(&files, None);
+        assert!(
+            matches!(res, Err(SchemaError::InvalidSchema { .. })),
+            "{label}: expected InvalidSchema, got {res:?}"
+        );
+    }
+}
+
+#[test]
+fn extract_covers_remaining_table_attr_error_paths() {
+    assert_extract_invalid_cases(&[
+        (
+            "table history missing eq",
+            "#[derive(Table)] #[table(history \"90d\")] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "table history non-str",
+            "#[derive(Table)] #[table(history = 123)] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "table ttl missing eq",
+            "#[derive(Table)] #[table(ttl \"24h\")] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "table ttl non-str",
+            "#[derive(Table)] #[table(ttl = 123)] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "table unique missing parens",
+            "#[derive(Table)] #[table(unique)] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "table unique non-ident",
+            "#[derive(Table)] #[table(unique(123))] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "table index missing parens",
+            "#[derive(Table)] #[table(index)] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "table index non-ident",
+            "#[derive(Table)] #[table(index(123))] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "table search missing parens",
+            "#[derive(Table)] #[table(search)] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "table search non-ident",
+            "#[derive(Table)] #[table(search(123))] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "table meaning missing parens",
+            "#[derive(Table)] #[table(meaning)] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "table meaning non-ident arg",
+            "#[derive(Table)] #[table(meaning(123))] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "table meaning from missing parens",
+            "#[derive(Table)] #[table(meaning(from))] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "table meaning from non-ident",
+            "#[derive(Table)] #[table(meaning(from(123)))] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "table meaning size missing eq",
+            "#[derive(Table)] #[table(meaning(size 768))] struct T { #[key] id: Id<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+    ]);
+}
+
+#[test]
+fn extract_covers_remaining_field_attr_error_paths() {
+    assert_extract_invalid_cases(&[
+        (
+            "personal non-ident arg",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, #[personal(123)] x: Guarded<String> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "personal missing eq",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, #[personal(by owner)] x: Guarded<String> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "personal non-ident owner",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, #[personal(by = 123)] x: Guarded<String> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "link non-ident arg",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, #[link(123)] l: Link<T> } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "merge non-ident arg",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, #[merge(123)] x: i64 } app! { A { tables: [T] } }",
+            &[],
+        ),
+        (
+            "vec decimal scale 39",
+            "#[derive(Table)] struct T { #[key] id: Id<T>, xs: Vec<Decimal<39>> } app! { A { tables: [T] } }",
+            &[],
+        ),
+    ]);
+}
+
+#[test]
+fn write_schema_file_covers_remaining_disk_and_atomic_write_errors() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    struct RestorePerms {
+        dir: PathBuf,
+        mode: u32,
+    }
+
+    impl Drop for RestorePerms {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.dir, fs::Permissions::from_mode(self.mode));
+        }
+    }
+
+    let out_dir = TempDir::new("lotaki-wsf-err-out");
+    let out_file = out_dir.path.join("schema.json");
+    for (label, lib) in [
+        ("disk lex error", "/* unclosed"),
+        ("disk bad attr", "#[unclosed"),
+        ("disk cfg test unclosed", "#[cfg(test)] fn f() {"),
+        ("disk bad vis", "pub(crate struct X {}"),
+        ("disk trailing attr", "#[allow(dead_code)]"),
+        ("disk non-ident mod", "mod 123;"),
+        ("disk unclosed inline mod", "mod inline {"),
+        ("disk unclosed fn", "fn f() {"),
+        ("disk empty app", "app! { A { tables: [] } }"),
+    ] {
+        let crate_dir = TempDir::new("lotaki-wsf-err-crate");
+        crate_dir.write("src/lib.rs", lib);
+        let res = write_schema_file(&crate_dir.path, None, &out_file);
+        assert!(
+            matches!(res, Err(SchemaError::InvalidSchema { .. })),
+            "{label}: expected InvalidSchema, got {res:?}"
+        );
+    }
+
+    let valid_crate = TempDir::new("lotaki-wsf-io-crate");
+    valid_crate.write(
+        "src/lib.rs",
+        "#[derive(Table)] pub struct T { #[key] pub id: Id<T> }\napp! { A { tables: [T] } }\n",
+    );
+    let file_blocker = out_dir.write("blocker", "not a dir");
+    let mkdir_err = write_schema_file(&valid_crate.path, None, &file_blocker.join("schema.json"));
+    assert!(
+        matches!(mkdir_err, Err(SchemaError::Io { .. })),
+        "create_dir_all under regular file must fail: {mkdir_err:?}"
+    );
+
+    let wo_dir = TempDir::new("lotaki-wsf-wo");
+    let orig_mode = fs::metadata(&wo_dir.path)
+        .expect("metadata")
+        .permissions()
+        .mode();
+    let _restore = RestorePerms {
+        dir: wo_dir.path.clone(),
+        mode: orig_mode,
+    };
+    fs::set_permissions(&wo_dir.path, fs::Permissions::from_mode(0o300)).expect("chmod 0300");
+    let dir_open_err = write_schema_file(&valid_crate.path, None, &wo_dir.path.join("schema.json"));
+    assert!(
+        matches!(dir_open_err, Err(SchemaError::Io { .. })),
+        "opening write-only parent dir for fsync must fail: {dir_open_err:?}"
+    );
+}
